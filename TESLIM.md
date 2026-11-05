@@ -26,9 +26,9 @@ Proje klasöründe PowerShell'de:
 | Komut | Ne yapar |
 |---|---|
 | `.\yonet.ps1 durum` | Sistem ayakta mı, veritabanı ve WhatsApp bağlı mı |
-| `.\yonet.ps1 guncelle` | Testleri çalıştırır, geçerse son hali canlıya gönderir |
+| `.\yonet.ps1 guncelle` | Testleri çalıştırır, geçerse kayıtlı değişiklikleri GitHub'a yükler; Railway kendiliğinden canlıya alır |
 | `.\yonet.ps1 durdur` | Canlı sistemi durdurur (mesajlar işlenmez) |
-| `.\yonet.ps1 baslat` | Durdurulan sistemi yeniden açar |
+| `.\yonet.ps1 baslat` | Durdurulan sistemi son sürümle yeniden açar |
 | `.\yonet.ps1 yeniden` | Çalışan sistemi yeniden başlatır |
 | `.\yonet.ps1 kayitlar` | Son 100 sunucu kaydı |
 | `.\yonet.ps1 yerel` | Bilgisayarda çalıştırır: http://127.0.0.1:8077/panel |

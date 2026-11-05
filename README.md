@@ -54,8 +54,11 @@ copy .env.example .env      # değerleri doldur
 
 ## Canlıya alma
 
+Railway servisi GitHub deposuna (orkeflow/whatsapp-siparis-asistani, `main`) bağlıdır: `main`'e her yüklemede kendiliğinden canlıya alınır.
+
 ```powershell
-railway up --service siparis-asistani --detach
+git commit -am "değişiklik"
+.\yonet.ps1 guncelle      # testler + git push
 ```
 
 Railway değişkenleri `.env` ile aynıdır; `DATABASE_URL=${{Postgres.DATABASE_URL}}`.

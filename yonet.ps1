@@ -1,5 +1,5 @@
 # Sipariş asistanını tek komutla yönet.
-#   .\yonet.ps1 guncelle   -> bilgisayardaki son hali canlıya gönderir (deploy)
+#   .\yonet.ps1 guncelle   -> testleri çalıştırır, kayıtlı değişiklikleri GitHub'a yükler; Railway kendiliğinden canlıya alır
 #   .\yonet.ps1 durdur     -> canlıdaki sistemi durdurur (mesaj alınmaz)
 #   .\yonet.ps1 baslat     -> durdurulan sistemi yeniden başlatır
 #   .\yonet.ps1 yeniden    -> çalışırken yeniden başlatır
@@ -18,9 +18,14 @@ $env:RAILWAY_API_TOKEN = ((Get-Content $master | Where-Object { $_ -match '^RAIL
 $ortak = @("-p", $PROJE, "-e", "production", "-s", $SERVIS)
 
 switch ($islem) {
-    "guncelle" { .\.venv\Scripts\python -m pytest -q; if ($LASTEXITCODE -ne 0) { throw "Testler geçmedi, canlıya gönderilmedi." }; railway up @ortak -d }
+    "guncelle" {
+        .\.venv\Scripts\python -m pytest -q -p no:warnings; if ($LASTEXITCODE -ne 0) { throw "Testler geçmedi, yüklenmedi." }
+        if (git status --porcelain) { throw "Kaydedilmemiş değişiklik var. Önce git commit ile kaydedin." }
+        git push origin main; if ($LASTEXITCODE -ne 0) { throw "GitHub'a yüklenemedi." }
+        "GitHub'a yüklendi. Railway 1-2 dakika içinde canlıya alır."
+    }
     "durdur"   { railway down @ortak -y }
-    "baslat"   { railway up @ortak -d }
+    "baslat"   { railway redeploy @ortak -y }
     "yeniden"  { railway restart @ortak -y }
     "durum"    { Invoke-RestMethod "$ADRES/saglik" | Format-List }
     "kayitlar" { railway logs @ortak --lines 100 }
