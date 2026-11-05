@@ -2,7 +2,7 @@
 
 Hiçbir mesaj WhatsApp'a gitmez. Varsayılan: yerel örnek veri + geçici SQLite.
 Kullanım:  python senaryolar.py            (yerel)
-           python senaryolar.py --canli    (.env'deki veritabanı ve Google Sheet ile)
+           python senaryolar.py --canli    (.env'deki Railway veritabanı ile)
 """
 from __future__ import annotations
 

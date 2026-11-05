@@ -17,7 +17,7 @@
 2. **Ne kazandırır:** Günde 25 sipariş ve sipariş başı 4 dakika (telefon + not + listeye giriş) varsayımıyla günde yaklaşık 80-90 dakika; mesajlar otomatik moddaysa daha fazla.
 3. **Ne yapmaz:** Stoğu kendiliğinden düşmez, sesli mesaj ve fotoğraf okumaz, ödeme ve cari hesap takibi yapmaz, emin olmadığı ürünü tahmin etmez, size sormadan mesaj göndermez (onay modunda).
 4. **Gün sonu:** Her akşam kaç sipariş geldiğini, hangi bayinin ne kadar aldığını, toplam tutarı ve en çok istenen ürünü özetler.
-5. **Aylık maliyet:** Yaklaşık 5-10 $ (yoğun kullanımda 30-35 $) (Railway sunucu + veritabanı 5-8 $; Kapso ücretsiz paket ayda 2.000 mesaj (fazlası Pro 25 $); WhatsApp'ta bayinin başlattığı konuşmalara cevap ücretsiz, gün sonu raporu gibi şablon mesajlar ayda 1 $'ın altında; Google Sheet ücretsiz).
+5. **Aylık maliyet:** Yaklaşık 5-10 $ (yoğun kullanımda 30-35 $) (Railway sunucu + veritabanı 5-8 $; Kapso ücretsiz paket ayda 2.000 mesaj (fazlası Pro 25 $); WhatsApp'ta bayinin başlattığı konuşmalara cevap ücretsiz, gün sonu raporu gibi şablon mesajlar ayda 1 $'ın altında).
 
 ## Çalıştırma ve durdurma
 
