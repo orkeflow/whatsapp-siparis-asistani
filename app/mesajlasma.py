@@ -1,0 +1,175 @@
+"""WhatsApp gönderimi, gelen webhook'u çözme ve giden mesajların taslak/otomatik yönetimi."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import time
+
+import httpx
+
+
+class GonderimHatasi(Exception):
+    pass
+
+
+class MetaGonderici:
+    """Meta WhatsApp Cloud API ile düz metin mesajı gönderir."""
+
+    def __init__(self, ayar):
+        self.ayar = ayar
+
+    def gonder(self, alici: str, metin: str) -> str:
+        url = f"https://graph.facebook.com/{self.ayar.WHATSAPP_API_SURUM}/{self.ayar.WHATSAPP_PHONE_NUMBER_ID}/messages"
+        r = httpx.post(url, timeout=20, headers={"Authorization": f"Bearer {self.ayar.WHATSAPP_TOKEN}"},
+                       json={"messaging_product": "whatsapp", "to": alici, "type": "text",
+                             "text": {"preview_url": False, "body": metin[:4000]}})
+        if r.status_code >= 300:
+            raise GonderimHatasi(f"Meta {r.status_code}: {r.text[:300]}")
+        return r.json().get("messages", [{}])[0].get("id", "")
+
+
+class KapsoGonderici:
+    """Kapso'nun Meta uyumlu kapısı: gövde Meta Cloud API ile aynı, kimlik X-API-Key başlığında."""
+
+    ADRES = "https://api.kapso.ai/meta/whatsapp/v24.0"
+
+    def __init__(self, ayar):
+        self.ayar = ayar
+
+    def gonder(self, alici: str, metin: str) -> str:
+        r = httpx.post(f"{self.ADRES}/{self.ayar.KAPSO_PHONE_NUMBER_ID}/messages", timeout=20,
+                       headers={"X-API-Key": self.ayar.KAPSO_API_KEY},
+                       json={"messaging_product": "whatsapp", "to": alici, "type": "text",
+                             "text": {"preview_url": False, "body": metin[:4000]}})
+        if r.status_code >= 300:
+            raise GonderimHatasi(f"Kapso {r.status_code}: {r.text[:300]}")
+        return r.json().get("messages", [{}])[0].get("id", "")
+
+
+def gonderici_olustur(ayar):
+    if not ayar.whatsapp_hazir:
+        return None
+    return KapsoGonderici(ayar) if ayar.GONDERIM_YOLU == "kapso" else MetaGonderici(ayar)
+
+
+# --- gelen mesaj --------------------------------------------------------------
+
+def imza_dogru(app_secret: str, govde: bytes, imza_basligi: str | None) -> bool:
+    if not app_secret:
+        return True  # sır tanımlı değilse doğrulama yapılamaz (yalnız kurulum aşamasında)
+    if not imza_basligi or not imza_basligi.startswith("sha256="):
+        return False
+    beklenen = hmac.new(app_secret.encode(), govde, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(beklenen, imza_basligi.split("=", 1)[1])
+
+
+def kapso_imza_dogru(sir: str, govde: bytes, imza: str | None) -> bool:
+    """Kapso: X-Webhook-Signature = ham gövdenin HMAC-SHA256'sı (hex)."""
+    if not sir or not imza:
+        return False
+    beklenen = hmac.new(sir.encode(), govde, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(beklenen, imza.removeprefix("sha256="))
+
+
+def _metin_cikar(m: dict) -> str:
+    tur = m.get("type")
+    if tur == "text":
+        return (m.get("text") or {}).get("body", "")
+    if tur == "button":
+        return (m.get("button") or {}).get("text", "")
+    if tur == "interactive":
+        i = m.get("interactive") or {}
+        return (i.get("button_reply") or i.get("list_reply") or {}).get("title", "")
+    return ""
+
+
+def kapso_gelen_mesajlar(govde: dict) -> list[dict]:
+    """Kapso v2 olayı (tek ya da toplu) ya da Kapso'nun ilettiği ham Meta gövdesi."""
+    if "entry" in govde:
+        return gelen_mesajlar(govde)
+    olaylar = govde.get("data", []) if govde.get("batch") else [govde]
+    sonuc = []
+    for o in olaylar:
+        m = (o or {}).get("message") or {}
+        if not m or (m.get("kapso") or {}).get("direction", "inbound") != "inbound":
+            continue
+        sonuc.append({"telefon": m.get("from") or (o.get("conversation") or {}).get("phone_number", ""),
+                      "metin": _metin_cikar(m), "mesaj_id": m.get("id", ""), "tur": m.get("type")})
+    return sonuc
+
+
+def gelen_mesajlar(govde: dict) -> list[dict]:
+    """Meta webhook gövdesinden [{telefon, metin, mesaj_id, tur}] çıkarır. Durum bildirimlerini atlar."""
+    sonuc = []
+    for entry in govde.get("entry", []) or []:
+        for change in entry.get("changes", []) or []:
+            value = change.get("value", {}) or {}
+            for m in value.get("messages", []) or []:
+                sonuc.append({"telefon": m.get("from", ""), "metin": _metin_cikar(m), "mesaj_id": m.get("id", ""), "tur": m.get("type")})
+    return sonuc
+
+
+# --- giden mesaj yönetimi -----------------------------------------------------
+
+class Postaci:
+    """Asistanın ürettiği cevapları gönderim moduna göre taslağa koyar ya da gönderir.
+
+    gonderim_modu = "onay"     -> bayiye giden her mesaj panelde taslak bekler, insan "Gönder"e basar
+    gonderim_modu = "otomatik" -> doğrudan gönderilir (kayıt yine tutulur)
+    Hata bildirimleri yöneticiye (sana) gider; müşteri adına sayılmaz.
+    """
+
+    def __init__(self, ayar, katalog, depo, gonderici):
+        self.ayar, self.k, self.depo, self.gonderici = ayar, katalog, depo, gonderici
+
+    def mod(self) -> str:
+        m = (self.k.ayar_degeri("gonderim_modu", "onay") or "onay").lower()
+        return "otomatik" if m.startswith("oto") else "onay"
+
+    def ilet(self, cevaplar: list[dict]) -> list[dict]:
+        sonuc = []
+        for c in cevaplar:
+            tur = c["tur"]
+            alici = c.get("alici")
+            if tur == "hata_bildirimi":
+                alici = alici or self.ayar.YONETICI_TELEFON
+                if not alici:
+                    continue  # hata zaten log tablosunda ve panelde
+                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur))
+                continue
+            if tur == "icmal":
+                alici = alici or self.k.ayar_degeri("toptanci_telefon") or self.ayar.YONETICI_TELEFON
+            if not alici:
+                tid = self.depo.taslak_ekle("eksik", c["metin"], tur, "alici_eksik")
+                sonuc.append({"id": tid, "durum": "alici_eksik"})
+            elif self.mod() == "otomatik":
+                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur))
+            else:
+                tid = self.depo.taslak_ekle(alici, c["metin"], tur, "bekliyor")
+                sonuc.append({"id": tid, "durum": "bekliyor"})
+        return sonuc
+
+    def _gonder_ve_kaydet(self, alici: str, metin: str, tur: str) -> dict:
+        tid = self.depo.taslak_ekle(alici, metin, tur, "gonderiliyor")
+        return self.taslak_gonder(tid)
+
+    def taslak_gonder(self, taslak_id: int) -> dict:
+        t = self.depo.taslak_al(taslak_id)
+        if not t:
+            return {"id": taslak_id, "durum": "bulunamadi"}
+        if t["durum"] == "gonderildi":
+            return {"id": taslak_id, "durum": "gonderildi"}  # iki kez gönderme
+        if not self.gonderici:
+            self.depo.taslak_guncelle(taslak_id, "bekliyor", "WhatsApp bağlantısı henüz kurulmadı")
+            return {"id": taslak_id, "durum": "bekliyor", "hata": "WhatsApp bağlantısı henüz kurulmadı"}
+        bas = time.perf_counter()
+        try:
+            wa_id = self.gonderici.gonder(t["alici"], t["metin"])
+            self.depo.taslak_guncelle(taslak_id, "gonderildi")
+            self.depo.log("mesaj_gonder", {"taslak": taslak_id, "alici": t["alici"]}, wa_id, int((time.perf_counter() - bas) * 1000))
+            return {"id": taslak_id, "durum": "gonderildi"}
+        except Exception as e:
+            self.depo.taslak_guncelle(taslak_id, "hata", str(e)[:500])
+            self.depo.log("mesaj_gonder", {"taslak": taslak_id, "alici": t["alici"]}, None,
+                          int((time.perf_counter() - bas) * 1000), f"{type(e).__name__}: {e}")
+            return {"id": taslak_id, "durum": "hata", "hata": str(e)[:300]}

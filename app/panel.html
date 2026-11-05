@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sipariş Paneli</title>
+<style>
+  :root {
+    --zemin: #f5f6f8; --kart: #ffffff; --yazi: #1d2330; --soluk: #6b7385; --cizgi: #e4e7ec;
+    --ana: #128c7e; --ana-acik: #e3f4f1; --uyari: #b45309; --uyari-acik: #fef3e2; --kirmizi: #b42318; --kirmizi-acik: #fde8e7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --zemin: #11151c; --kart: #1a2029; --yazi: #e8ebf0; --soluk: #98a1b3; --cizgi: #2a3240;
+      --ana: #2bb5a3; --ana-acik: #16302d; --uyari: #f0a64a; --uyari-acik: #33281a; --kirmizi: #f07167; --kirmizi-acik: #3a1d1c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--zemin); color: var(--yazi); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 18px 16px 6px; max-width: 1200px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+  h1 { font-size: 20px; margin: 0; }
+  .durum { color: var(--soluk); font-size: 13px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .cikis { color: var(--soluk); font-size: 13px; text-decoration: none; border: 1px solid var(--cizgi); border-radius: 6px; padding: 1px 10px; }
+  .cikis:hover { color: var(--yazi); }
+  #durum { display: flex; gap: 10px; flex-wrap: wrap; }
+  .rozet { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: var(--ana-acik); color: var(--ana); }
+  .rozet.uyari { background: var(--uyari-acik); color: var(--uyari); }
+  .rozet.kirmizi { background: var(--kirmizi-acik); color: var(--kirmizi); }
+  main { max-width: 1200px; margin: 0 auto; padding: 8px 16px 40px; display: grid; gap: 14px; }
+  .kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .kpi div { background: var(--kart); border: 1px solid var(--cizgi); border-radius: 10px; padding: 12px 14px; }
+  .kpi b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .kpi span { color: var(--soluk); font-size: 12px; }
+  .izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
+  @media (max-width: 500px) { .izgara { grid-template-columns: 1fr; } }
+  section { background: var(--kart); border: 1px solid var(--cizgi); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+  section h2 { font-size: 15px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .tablo { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--cizgi); vertical-align: top; }
+  th { color: var(--soluk); font-weight: 500; }
+  td.sayi, th.sayi { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bos { color: var(--soluk); padding: 10px 0; }
+  .kalem { color: var(--soluk); font-size: 12px; }
+  pre { white-space: pre-wrap; margin: 0; font: inherit; font-size: 12.5px; background: var(--zemin); padding: 8px; border-radius: 6px; }
+  button { font: inherit; font-size: 12.5px; border: 1px solid var(--cizgi); background: var(--kart); color: var(--yazi); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button.ana { background: var(--ana); border-color: var(--ana); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .taslak { border-bottom: 1px solid var(--cizgi); padding: 8px 0; display: grid; gap: 6px; }
+  .taslak .ust { display: flex; justify-content: space-between; gap: 8px; color: var(--soluk); font-size: 12px; flex-wrap: wrap; }
+  .eylem { display: flex; gap: 6px; }
+  .ust-dugme { color: var(--soluk); font-size: 13px; border: 1px solid var(--cizgi); border-radius: 6px; padding: 1px 10px; background: none; }
+  .ust-dugme:hover { color: var(--yazi); }
+  dialog { border: 1px solid var(--cizgi); border-radius: 14px; padding: 0; width: min(560px, calc(100vw - 32px)); background: var(--kart); color: var(--yazi); }
+  dialog::backdrop { background: rgba(10, 14, 20, .55); }
+  dialog form { padding: 22px 22px 18px; display: grid; gap: 14px; }
+  dialog h2 { margin: 0; font-size: 18px; }
+  dialog p.aciklama { margin: -8px 0 0; color: var(--soluk); font-size: 13px; }
+  .alanlar { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+  .alanlar .tam { grid-column: 1 / -1; }
+  @media (max-width: 520px) { .alanlar { grid-template-columns: 1fr; } }
+  .alan label { display: block; font-size: 12.5px; color: var(--soluk); margin-bottom: 4px; }
+  .alan input { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--cizgi); border-radius: 8px; background: var(--zemin); color: var(--yazi); }
+  .alan input:focus { outline: 2px solid var(--ana); outline-offset: 1px; border-color: transparent; }
+  .alan small { display: block; color: var(--soluk); font-size: 11.5px; margin-top: 3px; }
+  .alan .hata-yazi { color: var(--kirmizi); font-size: 12px; margin-top: 3px; min-height: 0; }
+  .alan.hatali input { border-color: var(--kirmizi); }
+  .gunler { display: flex; flex-wrap: wrap; gap: 6px; }
+  .gunler label { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--cizgi); border-radius: 999px; padding: 4px 11px; font-size: 13px; color: var(--yazi); cursor: pointer; margin: 0; }
+  .gunler input { width: auto; margin: 0; accent-color: var(--ana); }
+  .dugmeler { display: flex; justify-content: flex-end; gap: 8px; }
+  .dugmeler button { font-size: 14px; padding: 8px 16px; border-radius: 8px; }
+  .genel-hata { color: var(--kirmizi); font-size: 13px; }
+  nav.sekmeler { max-width: 1200px; margin: 6px auto 0; padding: 0 16px; display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--cizgi); }
+  nav.sekmeler a { padding: 9px 14px; color: var(--soluk); text-decoration: none; font-size: 14px; border-bottom: 2px solid transparent; white-space: nowrap; }
+  nav.sekmeler a.secili { color: var(--yazi); border-bottom-color: var(--ana); font-weight: 600; }
+  .sekme { display: grid; gap: 14px; }
+  .sekme[hidden] { display: none; }
+  .arac { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .arac input[type=search], .arac input[type=date], .arac select { font: inherit; font-size: 13px; padding: 6px 9px; border: 1px solid var(--cizgi); border-radius: 7px; background: var(--zemin); color: var(--yazi); }
+  .arac input[type=search] { min-width: 200px; flex: 1; }
+  .arac .bosluk { flex: 1; }
+  .arac label.kucuk { font-size: 13px; color: var(--soluk); display: inline-flex; gap: 5px; align-items: center; }
+  a.dugme { font-size: 12.5px; border: 1px solid var(--cizgi); background: var(--kart); color: var(--yazi); border-radius: 6px; padding: 4px 10px; text-decoration: none; }
+  input.hucre { width: 90px; font: inherit; font-size: 13px; padding: 4px 6px; text-align: right; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--yazi); font-variant-numeric: tabular-nums; }
+  input.hucre:hover { border-color: var(--cizgi); }
+  input.hucre:focus { border-color: var(--ana); outline: none; background: var(--zemin); }
+  input.hucre.tamam { background: var(--ana-acik); }
+  input.hucre.hatali { border-color: var(--kirmizi); background: var(--kirmizi-acik); }
+  input.hucre.eksik::placeholder { color: var(--uyari); }
+  tr.pasif td { opacity: .55; }
+  select.durum-sec { font: inherit; font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--cizgi); border-radius: 6px; background: var(--kart); color: var(--yazi); }
+  .toplam-satir td { font-weight: 600; border-bottom: 0; }
+  .mesaj-kart { border-bottom: 1px solid var(--cizgi); padding: 12px 0; display: grid; gap: 6px; }
+  .mesaj-kart:last-child { border-bottom: 0; }
+  .mesaj-kart textarea { width: 100%; min-height: 64px; font: inherit; font-size: 13.5px; padding: 8px 10px; border: 1px solid var(--cizgi); border-radius: 8px; background: var(--zemin); color: var(--yazi); resize: vertical; }
+  .mesaj-kart .ust { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+  .mesaj-kart .ust b { font-size: 14px; }
+  .mesaj-kart code { font-size: 11.5px; color: var(--soluk); }
+  .rapor { display: grid; gap: 4px; max-height: 320px; overflow: auto; font-size: 13px; }
+  .rapor div { padding: 4px 0; border-bottom: 1px solid var(--cizgi); }
+  .alan select, .alan textarea { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--cizgi); border-radius: 8px; background: var(--zemin); color: var(--yazi); }
+  .alan.hatali select, .alan.hatali textarea { border-color: var(--kirmizi); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="baslik">Sipariş Paneli</h1>
+  <div class="durum"><span id="durum">Yükleniyor...</span><button type="button" class="ust-dugme" id="firma-ac">Firma bilgileri</button><a class="cikis" href="/cikis">Çıkış</a></div>
+</header>
+<nav class="sekmeler" aria-label="Bölümler">
+  <a href="#ozet" data-sekme="ozet">Özet</a><a href="#siparisler" data-sekme="siparisler">Siparişler</a><a href="#urunler" data-sekme="urunler">Ürünler</a><a href="#bayiler" data-sekme="bayiler">Bayiler</a><a href="#mesajlar" data-sekme="mesajlar">Mesaj metinleri</a>
+</nav>
+<dialog id="firma-penceresi" aria-labelledby="firma-baslik">
+  <form id="firma-formu" method="dialog" novalidate>
+    <h2 id="firma-baslik">Firma bilgileri</h2>
+    <p class="aciklama" id="firma-aciklama">Bu bilgiler paneldeki başlıkta, bayilere giden mesajlarda ve gün sonu raporunda kullanılır.</p>
+    <div class="alanlar">
+      <div class="alan tam" data-alan="firma_adi"><label for="f-firma_adi">Firma adı *</label><input id="f-firma_adi" name="firma_adi" maxlength="80" autocomplete="organization" required><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="yetkili_adi"><label for="f-yetkili_adi">Yetkili adı</label><input id="f-yetkili_adi" name="yetkili_adi" maxlength="80" autocomplete="name"><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="firma_telefon"><label for="f-firma_telefon">İletişim telefonu</label><input id="f-firma_telefon" name="firma_telefon" type="tel" inputmode="tel" placeholder="05XX XXX XX XX"><small>Bayilere gerektiğinde verilecek numara</small><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="toptanci_telefon"><label for="f-toptanci_telefon">Gün sonu raporunun gideceği WhatsApp numarası *</label><input id="f-toptanci_telefon" name="toptanci_telefon" type="tel" inputmode="tel" placeholder="05XX XXX XX XX" required><small>Her akşam gün sonu raporu bu numaraya gider</small><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="calisma_gunleri"><label>Çalışma günleri *</label>
+        <div class="gunler" id="f-gunler"></div><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="calisma_baslangic"><label for="f-calisma_baslangic">Mesai başlangıcı *</label><input id="f-calisma_baslangic" name="calisma_baslangic" type="time" required><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="calisma_bitis"><label for="f-calisma_bitis">Mesai bitişi *</label><input id="f-calisma_bitis" name="calisma_bitis" type="time" required><small>Bu saatten sonra gelen siparişler sabah işlenir</small><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="icmal_saati"><label for="f-icmal_saati">Gün sonu rapor saati *</label><input id="f-icmal_saati" name="icmal_saati" type="time" required><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="gonderim_modu" id="f-mod-kutu" hidden><label for="f-gonderim_modu">Bayiye giden mesajlar (yalnız yönetici görür)</label>
+        <select id="f-gonderim_modu"><option value="onay">Panelde onayımı beklesin</option><option value="otomatik">Otomatik gönderilsin</option></select><div class="hata-yazi"></div></div>
+    </div>
+    <div class="genel-hata" id="firma-genel-hata" role="alert"></div>
+    <div class="dugmeler"><button type="button" id="firma-kapat">Daha sonra</button><button type="submit" class="ana" id="firma-kaydet">Kaydet</button></div>
+  </form>
+</dialog>
+<main>
+ <div class="sekme" id="sekme-ozet">
+  <div class="kpi">
+    <div><b id="k-siparis">-</b><span>Bugünkü sipariş</span></div>
+    <div><b id="k-tutar">-</b><span>Bugünkü tutar (TL)</span></div>
+    <div><b id="k-bekleyen">-</b><span>Bekleyen onay</span></div>
+    <div><b id="k-stok">-</b><span>Stokta olmayan talep</span></div>
+  </div>
+
+  <section>
+    <h2>Gönderilmeyi bekleyen mesajlar <span class="eylem"><button id="icmal-btn">Gün sonu icmalini şimdi hazırla</button></span></h2>
+    <div id="taslaklar"></div>
+  </section>
+
+  <div class="izgara">
+    <section><h2>Bugünkü siparişler</h2><div class="tablo" id="siparisler"></div></section>
+    <section><h2>Bekleyen onaylar</h2><div class="tablo" id="bekleyen"></div></section>
+    <section><h2>Stokta olmayan talepler</h2><div class="tablo" id="stok"></div></section>
+    <section><h2>Bayi bazında toplam</h2><div class="tablo" id="bayiler"></div></section>
+  </div>
+
+  <section><h2>Son hatalar</h2><div class="tablo" id="hatalar"></div></section>
+ </div>
+
+ <div class="sekme" id="sekme-siparisler" hidden>
+  <section>
+    <div class="arac">
+      <label class="kucuk">Başlangıç <input type="date" id="s-bas"></label>
+      <label class="kucuk">Bitiş <input type="date" id="s-bit"></label>
+      <select id="s-durum" aria-label="Durum"><option value="">Bütün durumlar</option></select>
+      <input type="search" id="s-ara" placeholder="Bayi adı, sipariş no ya da telefon ara">
+      <a class="dugme" id="s-excel" href="#">Excel olarak indir</a>
+    </div>
+    <div class="tablo" id="y-siparisler"></div>
+  </section>
+ </div>
+
+ <div class="sekme" id="sekme-urunler" hidden>
+  <section>
+    <div class="arac">
+      <input type="search" id="u-ara" placeholder="Ürün adı, kod ya da kısa isim ara">
+      <label class="kucuk"><input type="checkbox" id="u-pasif"> Pasifleri de göster</label>
+      <span class="bosluk"></span>
+      <button class="ana" id="u-yeni">Yeni ürün</button>
+      <a class="dugme" href="/panel/urunler.xlsx">Excel olarak indir</a>
+      <button id="u-yukle-btn">Excel'den yükle</button><input type="file" id="u-dosya" accept=".xlsx" hidden>
+    </div>
+    <p class="kalem" style="margin:0 0 8px">Fiyat ve stok hücrelerine tıklayıp yeni değeri yazın, Enter'a basınca kaydedilir. Boş bırakılan fiyat ya da stok "eksik" sayılır. Onaylanan siparişler stoktan kendiliğinden düşer.</p>
+    <div class="tablo" id="y-urunler"></div>
+  </section>
+ </div>
+
+ <div class="sekme" id="sekme-bayiler" hidden>
+  <section>
+    <div class="arac">
+      <input type="search" id="b-ara" placeholder="Bayi adı ya da telefon ara">
+      <span class="bosluk"></span>
+      <button class="ana" id="b-yeni">Yeni bayi</button>
+      <a class="dugme" href="/panel/bayiler.xlsx">Excel olarak indir</a>
+      <button id="b-yukle-btn">Excel'den yükle</button><input type="file" id="b-dosya" accept=".xlsx" hidden>
+    </div>
+    <p class="kalem" style="margin:0 0 8px">Yalnız listedeki aktif bayiler sipariş verebilir. Diğer numaralara "kayıtlı değilsiniz" cevabı gider.</p>
+    <div class="tablo" id="y-bayiler"></div>
+  </section>
+ </div>
+
+ <div class="sekme" id="sekme-mesajlar" hidden>
+  <section>
+    <p class="kalem" style="margin:0 0 4px">Bayilere giden cevapları buradan değiştirebilirsiniz. Süslü parantez içindeki alanlar (örneğin {toplam}) mesaj gönderilirken gerçek bilgiyle dolar. Her mesajda {firma} ve {firma_telefon} de kullanılabilir.</p>
+    <div id="y-mesajlar"></div>
+  </section>
+ </div>
+</main>
+
+<dialog id="urun-penceresi" aria-labelledby="urun-baslik">
+  <form id="urun-formu" novalidate>
+    <h2 id="urun-baslik">Ürün</h2>
+    <div class="alanlar">
+      <div class="alan" data-alan="kod"><label for="u-kod">Kod *</label><input id="u-kod" maxlength="30" autocomplete="off"><small>Sonradan değiştirilemez</small><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="birim"><label for="u-birim">Birim *</label><select id="u-birim"></select><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="ad"><label for="u-ad">Ürün adı *</label><input id="u-ad" maxlength="120"><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="fiyat"><label for="u-fiyat">Fiyat (TL)</label><input id="u-fiyat" inputmode="decimal" placeholder="eksik"><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="stok"><label for="u-stok">Stok</label><input id="u-stok" inputmode="decimal" placeholder="eksik"><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="es_anlamlilar"><label for="u-es">Kısa isimler</label><textarea id="u-es" rows="2" maxlength="500"></textarea><small>Bayilerin bu ürün için kullandığı isimler, virgülle ayırın. Örnek: ay yağı 5, ayçiçek 5lt</small><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="alternatif_kod"><label for="u-alt">Stok bitince önerilecek ürün</label><select id="u-alt"></select><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="aktif"><label for="u-aktif">Durum</label><select id="u-aktif"><option value="evet">Aktif, sipariş alınır</option><option value="hayir">Pasif, sipariş alınmaz</option></select><div class="hata-yazi"></div></div>
+    </div>
+    <div class="genel-hata" data-genel role="alert"></div>
+    <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Kaydet</button></div>
+  </form>
+</dialog>
+
+<dialog id="bayi-penceresi" aria-labelledby="bayi-baslik">
+  <form id="bayi-formu" novalidate>
+    <h2 id="bayi-baslik">Bayi</h2>
+    <div class="alanlar">
+      <div class="alan tam" data-alan="bayi_adi"><label for="b-ad">Bayi adı *</label><input id="b-ad" maxlength="100"><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="telefon"><label for="b-tel">WhatsApp numarası *</label><input id="b-tel" type="tel" inputmode="tel" placeholder="05XX XXX XX XX"><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="iskonto_orani"><label for="b-isk">İskonto (%)</label><input id="b-isk" inputmode="decimal" placeholder="0"><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="aktif"><label for="b-aktif">Durum</label><select id="b-aktif"><option value="evet">Aktif, sipariş verebilir</option><option value="hayir">Pasif, sipariş veremez</option></select><div class="hata-yazi"></div></div>
+    </div>
+    <div class="genel-hata" data-genel role="alert"></div>
+    <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Kaydet</button></div>
+  </form>
+</dialog>
+
+<dialog id="sonuc-penceresi" aria-labelledby="sonuc-baslik">
+  <form method="dialog">
+    <h2 id="sonuc-baslik">Excel yükleme</h2>
+    <div id="sonuc-icerik"></div>
+    <div class="dugmeler"><button class="ana">Tamam</button></div>
+  </form>
+</dialog>
+<script>
+const TL = n => (n == null ? "eksik" : Number(n).toLocaleString("tr-TR", {maximumFractionDigits: 2}));
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const tablo = (basliklar, satirlar, bosYazi) => satirlar.length
+  ? `<table><thead><tr>${basliklar.map(b => `<th class="${b.s ? "sayi" : ""}">${b.a}</th>`).join("")}</tr></thead><tbody>${satirlar.join("")}</tbody></table>`
+  : `<div class="bos">${bosYazi}</div>`;
+const DURUM = {yeni: "Yeni", sabah_islenecek: "Sabah işlenecek", hazirlaniyor: "Hazırlanıyor", teslim: "Teslim edildi",
+  ONAY: "Bayi onayı bekleniyor", SORU: "Bayiye soru soruldu", bekliyor: "Onayınızı bekliyor", hata: "Gönderilemedi", alici_eksik: "Alıcı numarası eksik"};
+const TUR = {bayi_cevap: "Bayiye cevap", icmal: "Gün sonu icmali", hata_bildirimi: "Hata bildirimi"};
+
+async function yukle() {
+  try {
+    const r = await fetch("/panel/veri", {cache: "no-store"});
+    if (r.status === 401) { location.href = "/giris"; return; }
+    if (!r.ok) throw new Error(r.status);
+    const v = await r.json();
+    ROL = v.rol; GONDERIM_MODU = v.gonderim_modu;
+    document.getElementById("baslik").textContent = v.firma + " · Sipariş Paneli";
+    document.title = v.firma + " · Sipariş Paneli";
+    document.getElementById("durum").innerHTML =
+      `<span>${esc(v.zaman)}</span>` +
+      `<span class="rozet ${v.mesai ? "" : "uyari"}">${v.mesai ? "Çalışma saatinde" : "Çalışma saati dışında"}</span>` +
+      `<span class="rozet ${v.gonderim_modu === "onay" ? "uyari" : ""}">${v.gonderim_modu === "onay" ? "Mesajlar onayla gider" : "Mesajlar otomatik gider"}</span>` +
+      `<span class="rozet ${v.whatsapp ? "" : "kirmizi"}">${v.whatsapp ? "WhatsApp bağlı" : "WhatsApp bağlı değil"}</span>`;
+    document.getElementById("k-siparis").textContent = v.ozet.siparis;
+    document.getElementById("k-tutar").textContent = TL(v.ozet.tutar);
+    document.getElementById("k-bekleyen").textContent = v.ozet.bekleyen;
+    document.getElementById("k-stok").textContent = v.ozet.stok_yok;
+
+    document.getElementById("siparisler").innerHTML = tablo(
+      [{a: "No"}, {a: "Saat"}, {a: "Bayi"}, {a: "Kalemler"}, {a: "Toplam", s: 1}, {a: "Durum"}],
+      v.siparisler.map(s => `<tr><td>${esc(s.siparis_no)}</td><td>${esc(s.tarih.slice(11))}</td><td>${esc(s.bayi_adi)}</td>
+        <td class="kalem">${s.kalemler.map(k => `${esc(k.miktar)} ${esc(k.birim)} ${esc(k.ad)}`).join("<br>")}</td>
+        <td class="sayi">${TL(s.toplam)}</td><td>${esc(DURUM[s.durum] || s.durum)}</td></tr>`),
+      "Bugün henüz sipariş yok.");
+
+    document.getElementById("bekleyen").innerHTML = tablo(
+      [{a: "Bayi"}, {a: "Durum"}, {a: "Kalem", s: 1}, {a: "Son mesaj"}],
+      v.bekleyen.map(b => `<tr><td>${esc(b.bayi)}<div class="kalem">${esc(b.telefon)}</div></td><td>${esc(DURUM[b.durum] || b.durum)}</td>
+        <td class="sayi">${b.kalem_sayisi}</td><td>${esc(b.guncellendi.replace("T", " ").slice(5, 16))}</td></tr>`),
+      "Onay bekleyen sipariş yok.");
+
+    document.getElementById("stok").innerHTML = tablo(
+      [{a: "Saat"}, {a: "Bayi"}, {a: "Ürün"}, {a: "İstenen", s: 1}, {a: "Stok", s: 1}],
+      v.stok_yok.map(s => `<tr><td>${esc(s.tarih.slice(11, 16))}</td><td>${esc(s.bayi_adi)}</td><td>${esc(s.urun_adi)}</td>
+        <td class="sayi">${TL(s.istenen)}</td><td class="sayi">${TL(s.stok)}</td></tr>`),
+      "Bugün stokta olmayan ürün talebi yok.");
+
+    document.getElementById("bayiler").innerHTML = tablo(
+      [{a: "Bayi"}, {a: "Bugün", s: 1}, {a: "Bugün TL", s: 1}, {a: "Bu ay", s: 1}, {a: "Bu ay TL", s: 1}],
+      v.bayiler.map(b => `<tr><td>${esc(b.bayi)}</td><td class="sayi">${b.bugun_adet}</td><td class="sayi">${TL(b.bugun_tutar)}</td>
+        <td class="sayi">${b.ay_adet}</td><td class="sayi">${TL(b.ay_tutar)}</td></tr>`),
+      "Bu ay henüz sipariş yok.");
+
+    document.getElementById("taslaklar").innerHTML = v.taslaklar.length ? v.taslaklar.map(t => `
+      <div class="taslak"><div class="ust"><span>${esc(TUR[t.tur] || t.tur)} · ${esc(t.alici)} · ${esc(t.tarih.replace("T", " ").slice(0, 16))}</span>
+        <span class="rozet ${t.durum === "bekliyor" ? "uyari" : "kirmizi"}">${esc(DURUM[t.durum] || t.durum)}${t.hata ? ": " + esc(t.hata) : ""}</span></div>
+        <pre>${esc(t.metin)}</pre>
+        <div class="eylem">${t.durum !== "alici_eksik" ? `<button class="ana" data-gonder="${t.id}">Gönder</button>` : ""}<button data-iptal="${t.id}">Gönderme</button></div></div>`).join("")
+      : `<div class="bos">Gönderilmeyi bekleyen mesaj yok.</div>`;
+
+    document.getElementById("hatalar").innerHTML = tablo(
+      [{a: "Zaman"}, {a: "Adım"}, {a: "Hata"}],
+      v.hatalar.map(h => `<tr><td>${esc(h.tarih.replace("T", " ").slice(5, 16))}</td><td>${esc(h.adim)}</td><td class="kalem">${esc(String(h.hata).split("\n")[0])}</td></tr>`),
+      "Hata yok.");
+  } catch (e) {
+    document.getElementById("durum").innerHTML = `<span class="rozet kirmizi">Veri alınamadı (${esc(e.message)})</span>`;
+  }
+}
+
+let ROL = "", GONDERIM_MODU = "onay";
+const GUNLER = [[1, "Pzt"], [2, "Sal"], [3, "Çar"], [4, "Per"], [5, "Cum"], [6, "Cmt"], [7, "Paz"]];
+const pencere = document.getElementById("firma-penceresi");
+const telGoster = t => (t && t.length === 12 && t.startsWith("90")) ? "0" + t.slice(2, 5) + " " + t.slice(5, 8) + " " + t.slice(8, 10) + " " + t.slice(10) : (t || "");
+
+async function firmaAc(ilkKurulum) {
+  const r = await fetch("/panel/firma", {cache: "no-store"});
+  if (r.status === 401) { location.href = "/giris"; return; }
+  const v = await r.json();
+  for (const a of ["firma_adi", "yetkili_adi", "calisma_baslangic", "calisma_bitis", "icmal_saati"])
+    document.getElementById("f-" + a).value = v[a] || "";
+  document.getElementById("f-firma_telefon").value = telGoster(v.firma_telefon);
+  document.getElementById("f-toptanci_telefon").value = telGoster(v.toptanci_telefon);
+  const secili = new Set(String(v.calisma_gunleri || "1,2,3,4,5").split(",").map(Number));
+  document.getElementById("f-gunler").innerHTML = GUNLER.map(([n, ad]) =>
+    `<label><input type="checkbox" value="${n}" ${secili.has(n) ? "checked" : ""}>${ad}</label>`).join("");
+  document.getElementById("firma-aciklama").textContent = ilkKurulum
+    ? "Hoş geldiniz. Başlamadan önce firma bilgilerinizi kontrol edip kaydedin. Bu bilgiler panelde, bayilere giden mesajlarda ve gün sonu raporunda kullanılır."
+    : "Bu bilgiler paneldeki başlıkta, bayilere giden mesajlarda ve gün sonu raporunda kullanılır.";
+  document.getElementById("f-mod-kutu").hidden = ROL !== "yonetici";
+  document.getElementById("f-gonderim_modu").value = GONDERIM_MODU;
+  hatalariTemizle();
+  pencere.showModal();
+}
+
+function hatalariTemizle() {
+  document.querySelectorAll("#firma-formu .alan").forEach(a => { a.classList.remove("hatali"); a.querySelector(".hata-yazi").textContent = ""; });
+  document.getElementById("firma-genel-hata").textContent = "";
+}
+
+document.getElementById("firma-ac").addEventListener("click", () => firmaAc(false));
+document.getElementById("firma-kapat").addEventListener("click", () => pencere.close());
+document.getElementById("firma-formu").addEventListener("submit", async e => {
+  e.preventDefault();
+  hatalariTemizle();
+  const f = e.target, dugme = document.getElementById("firma-kaydet");
+  const govde = Object.fromEntries(["firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon", "calisma_baslangic", "calisma_bitis", "icmal_saati"]
+    .map(a => [a, f.elements[a].value.trim()]));
+  govde.calisma_gunleri = [...document.querySelectorAll("#f-gunler input:checked")].map(i => Number(i.value));
+  dugme.disabled = true; dugme.textContent = "Kaydediliyor...";
+  try {
+    const r = await fetch("/panel/firma", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(govde)});
+    if (r.status === 401) { location.href = "/giris"; return; }
+    const v = await r.json();
+    if (!r.ok) {
+      for (const [alan, yazi] of Object.entries(v.hatalar || {})) {
+        const kutu = document.querySelector(`#firma-formu .alan[data-alan="${alan}"]`);
+        if (kutu) { kutu.classList.add("hatali"); kutu.querySelector(".hata-yazi").textContent = yazi; }
+        else document.getElementById("firma-genel-hata").textContent = yazi;
+      }
+      return;
+    }
+    if (ROL === "yonetici" && document.getElementById("f-gonderim_modu").value !== GONDERIM_MODU)
+      await fetch("/panel/gonderim-modu", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({mod: document.getElementById("f-gonderim_modu").value})});
+    pencere.close();
+    yukle();
+  } catch {
+    document.getElementById("firma-genel-hata").textContent = "Bağlantı sorunu, lütfen tekrar deneyin.";
+  } finally {
+    dugme.disabled = false; dugme.textContent = "Kaydet";
+  }
+});
+
+fetch("/panel/firma", {cache: "no-store"}).then(r => r.ok ? r.json() : null).then(v => { if (v && !v.kurulum_tamam) firmaAc(true); });
+
+document.addEventListener("click", async e => {
+  const g = e.target.dataset.gonder, i = e.target.dataset.iptal;
+  if (!g && !i && e.target.id !== "icmal-btn") return;
+  e.target.disabled = true;
+  const yol = g ? `/panel/taslak/${g}/gonder` : i ? `/panel/taslak/${i}/iptal` : "/panel/icmal";
+  const r = await fetch(yol, {method: "POST"});
+  if (r.status === 401) { location.href = "/giris"; return; }
+  yukle();
+});
+yukle();
+setInterval(yukle, 60000);
+</script>
+<script>
+/* ---------- sekmeler ---------- */
+const SEKMELER = ["ozet", "siparisler", "urunler", "bayiler", "mesajlar"];
+const YUKLEYICI = {siparisler: () => siparisYukle(), urunler: () => urunYukle(), bayiler: () => bayiYukle(), mesajlar: () => mesajYukle()};
+function sekmeAc() {
+  const ad = SEKMELER.includes(location.hash.slice(1)) ? location.hash.slice(1) : "ozet";
+  for (const s of SEKMELER) document.getElementById("sekme-" + s).hidden = s !== ad;
+  document.querySelectorAll("nav.sekmeler a").forEach(a => a.classList.toggle("secili", a.dataset.sekme === ad));
+  if (YUKLEYICI[ad]) YUKLEYICI[ad]();
+}
+window.addEventListener("hashchange", sekmeAc);
+
+async function istek(yol, secenek = {}) {
+  const r = await fetch(yol, {cache: "no-store", ...secenek});
+  if (r.status === 401) { location.href = "/giris"; throw new Error("giriş gerekli"); }
+  let v = null;
+  try { v = await r.json(); } catch {}
+  return {ok: r.ok, durum: r.status, v};
+}
+const jsonGonder = (yol, govde) => istek(yol, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(govde)});
+const sayiYaz = n => n == null ? "" : String(n).replace(".", ",");
+const ara = (metin, sorgu) => metin.toLocaleLowerCase("tr").includes(sorgu.toLocaleLowerCase("tr"));
+function gecikmeli(fn, ms = 250) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+function formHatalari(form, hatalar) {
+  form.querySelectorAll(".alan").forEach(a => { a.classList.remove("hatali"); const h = a.querySelector(".hata-yazi"); if (h) h.textContent = ""; });
+  const genel = form.querySelector("[data-genel]"); if (genel) genel.textContent = "";
+  for (const [alan, yazi] of Object.entries(hatalar || {})) {
+    const kutu = form.querySelector(`.alan[data-alan="${alan}"]`);
+    if (kutu) { kutu.classList.add("hatali"); kutu.querySelector(".hata-yazi").textContent = yazi; }
+    else if (genel) genel.textContent = yazi;
+  }
+}
+document.querySelectorAll("dialog [data-kapat]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
+
+/* ---------- siparişler ---------- */
+let DURUMLAR = {};
+const tarihStr = d => d.toISOString().slice(0, 10);
+(function () {
+  const bugun = new Date(), once = new Date(Date.now() - 6 * 864e5);
+  document.getElementById("s-bas").value = tarihStr(once);
+  document.getElementById("s-bit").value = tarihStr(bugun);
+})();
+function siparisParam() {
+  return new URLSearchParams({bas: document.getElementById("s-bas").value, bit: document.getElementById("s-bit").value,
+    durum: document.getElementById("s-durum").value, ara: document.getElementById("s-ara").value.trim()}).toString();
+}
+async function siparisYukle() {
+  const q = siparisParam();
+  document.getElementById("s-excel").href = "/panel/siparisler.xlsx?" + q;
+  const {v} = await istek("/panel/siparisler?" + q);
+  DURUMLAR = v.durumlar;
+  const sec = document.getElementById("s-durum");
+  if (sec.options.length === 1) sec.insertAdjacentHTML("beforeend", Object.entries(DURUMLAR).map(([k, a]) => `<option value="${k}">${esc(a)}</option>`).join(""));
+  const satirlar = v.siparisler.map(s => {
+    const temel = s.durum.replace("_fiyat_eksik", "");
+    return `<tr><td>${esc(s.siparis_no)}</td><td>${esc(s.tarih.slice(8, 10) + "." + s.tarih.slice(5, 7) + " " + s.tarih.slice(11, 16))}</td>
+      <td>${esc(s.bayi_adi)}</td><td class="kalem">${s.kalemler.map(k => `${esc(sayiYaz(k.miktar))} ${esc(k.birim)} ${esc(k.ad)}`).join("<br>")}</td>
+      <td class="sayi">${TL(s.toplam)}${s.durum.endsWith("_fiyat_eksik") ? '<div class="kalem">fiyat eksik</div>' : ""}</td>
+      <td><select class="durum-sec" data-siparis="${esc(s.siparis_no)}" aria-label="Durum">${Object.entries(DURUMLAR).map(([k, a]) =>
+        `<option value="${k}" ${k === temel ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></td></tr>`;
+  });
+  if (satirlar.length) satirlar.push(`<tr class="toplam-satir"><td colspan="4">${v.siparisler.length} sipariş (iptaller hariç toplam)</td><td class="sayi">${TL(v.toplam)}</td><td></td></tr>`);
+  document.getElementById("y-siparisler").innerHTML = tablo([{a: "No"}, {a: "Tarih"}, {a: "Bayi"}, {a: "Kalemler"}, {a: "Toplam", s: 1}, {a: "Durum"}],
+    satirlar, "Bu aralıkta sipariş yok.");
+}
+["s-bas", "s-bit", "s-durum"].forEach(id => document.getElementById(id).addEventListener("change", siparisYukle));
+document.getElementById("s-ara").addEventListener("input", gecikmeli(siparisYukle, 350));
+document.getElementById("y-siparisler").addEventListener("change", async e => {
+  const sec = e.target.closest("select[data-siparis]"); if (!sec) return;
+  if (sec.value === "iptal" && !confirm("Sipariş iptal edilsin mi? Ürünler stoğa geri eklenir.")) { siparisYukle(); return; }
+  sec.disabled = true;
+  const {ok} = await jsonGonder(`/panel/siparis/${encodeURIComponent(sec.dataset.siparis)}/durum`, {durum: sec.value});
+  if (!ok) alert("Durum değiştirilemedi.");
+  siparisYukle();
+});
+
+/* ---------- ürünler ---------- */
+let URUNLER = [], BIRIMLER = [];
+async function urunYukle() {
+  const {v} = await istek("/panel/urunler");
+  URUNLER = v.urunler; BIRIMLER = v.birimler;
+  urunCiz();
+}
+function urunCiz() {
+  const q = document.getElementById("u-ara").value.trim(), pasif = document.getElementById("u-pasif").checked;
+  const liste = URUNLER.filter(u => (pasif || u.aktif) && (!q || ara(u.kod + " " + u.ad + " " + u.es_anlamlilar, q)));
+  document.getElementById("y-urunler").innerHTML = tablo(
+    [{a: "Kod"}, {a: "Ürün"}, {a: "Birim"}, {a: "Fiyat (TL)", s: 1}, {a: "Stok", s: 1}, {a: ""}],
+    liste.map(u => `<tr class="${u.aktif ? "" : "pasif"}"><td>${esc(u.kod)}</td>
+      <td>${esc(u.ad)}${u.aktif ? "" : ' <span class="rozet kirmizi">pasif</span>'}${u.es_anlamlilar ? `<div class="kalem">${esc(u.es_anlamlilar)}</div>` : ""}</td>
+      <td>${esc(u.birim)}</td>
+      <td class="sayi"><input class="hucre ${u.fiyat == null ? "eksik" : ""}" data-kod="${esc(u.kod)}" data-alan="fiyat" value="${sayiYaz(u.fiyat)}" placeholder="eksik" inputmode="decimal" aria-label="${esc(u.ad)} fiyatı"></td>
+      <td class="sayi"><input class="hucre ${u.stok == null ? "eksik" : ""}" data-kod="${esc(u.kod)}" data-alan="stok" value="${sayiYaz(u.stok)}" placeholder="eksik" inputmode="decimal" aria-label="${esc(u.ad)} stoğu"></td>
+      <td><button data-urun-duzenle="${esc(u.kod)}">Düzenle</button></td></tr>`),
+    q ? "Aramaya uyan ürün yok." : "Henüz ürün yok. \"Yeni ürün\" ya da \"Excel'den yükle\" ile başlayın.");
+}
+document.getElementById("u-ara").addEventListener("input", gecikmeli(urunCiz, 150));
+document.getElementById("u-pasif").addEventListener("change", urunCiz);
+
+async function hucreKaydet(inp) {
+  if (inp.value === inp.defaultValue) return;
+  inp.classList.remove("tamam", "hatali");
+  const {ok, v} = await jsonGonder(`/panel/urunler/${encodeURIComponent(inp.dataset.kod)}/hizli`, {alan: inp.dataset.alan, deger: inp.value.trim()});
+  if (!ok) { inp.classList.add("hatali"); inp.title = Object.values(v?.hatalar || {}).join(" ") || "Kaydedilemedi"; return; }
+  const i = URUNLER.findIndex(u => u.kod === v.kod); if (i >= 0) URUNLER[i] = v;
+  inp.value = inp.defaultValue = sayiYaz(v[inp.dataset.alan]); inp.title = "";
+  inp.classList.toggle("eksik", v[inp.dataset.alan] == null);
+  inp.classList.add("tamam"); setTimeout(() => inp.classList.remove("tamam"), 1200);
+}
+document.getElementById("y-urunler").addEventListener("change", e => { if (e.target.matches("input.hucre")) hucreKaydet(e.target); });
+document.getElementById("y-urunler").addEventListener("keydown", e => {
+  if (e.target.matches("input.hucre") && e.key === "Enter") { e.preventDefault(); e.target.blur(); }
+  if (e.target.matches("input.hucre") && e.key === "Escape") { e.target.value = e.target.defaultValue; e.target.blur(); }
+});
+
+const urunPencere = document.getElementById("urun-penceresi"), urunForm = document.getElementById("urun-formu");
+let duzenlenenKod = "";
+function urunAc(u) {
+  duzenlenenKod = u ? u.kod : "";
+  document.getElementById("urun-baslik").textContent = u ? "Ürünü düzenle" : "Yeni ürün";
+  document.getElementById("u-kod").value = u?.kod || ""; document.getElementById("u-kod").readOnly = !!u;
+  document.getElementById("u-birim").innerHTML = BIRIMLER.map(b => `<option ${u?.birim === b ? "selected" : ""}>${b}</option>`).join("");
+  document.getElementById("u-ad").value = u?.ad || "";
+  document.getElementById("u-fiyat").value = sayiYaz(u?.fiyat);
+  document.getElementById("u-stok").value = sayiYaz(u?.stok);
+  document.getElementById("u-es").value = u?.es_anlamlilar || "";
+  document.getElementById("u-alt").innerHTML = `<option value="">Yok</option>` + URUNLER.filter(x => x.kod !== u?.kod)
+    .map(x => `<option value="${esc(x.kod)}" ${u?.alternatif_kod === x.kod ? "selected" : ""}>${esc(x.ad)} (${esc(x.kod)})</option>`).join("");
+  document.getElementById("u-aktif").value = u && !u.aktif ? "hayir" : "evet";
+  formHatalari(urunForm, {});
+  urunPencere.showModal();
+}
+document.getElementById("u-yeni").addEventListener("click", () => urunAc(null));
+document.getElementById("y-urunler").addEventListener("click", e => {
+  const kod = e.target.dataset.urunDuzenle; if (kod) urunAc(URUNLER.find(u => u.kod === kod));
+});
+urunForm.addEventListener("submit", async e => {
+  e.preventDefault();
+  const g = {kod: document.getElementById("u-kod").value, ad: document.getElementById("u-ad").value, birim: document.getElementById("u-birim").value,
+    fiyat: document.getElementById("u-fiyat").value, stok: document.getElementById("u-stok").value, es_anlamlilar: document.getElementById("u-es").value,
+    alternatif_kod: document.getElementById("u-alt").value, aktif: document.getElementById("u-aktif").value, eski_kod: duzenlenenKod};
+  const {ok, v} = await jsonGonder("/panel/urunler", g);
+  if (!ok) { formHatalari(urunForm, v?.hatalar || {genel: "Kaydedilemedi."}); return; }
+  urunPencere.close(); urunYukle();
+});
+
+/* ---------- bayiler ---------- */
+let BAYILER = [];
+async function bayiYukle() { const {v} = await istek("/panel/bayiler"); BAYILER = v.bayiler; bayiCiz(); }
+function bayiCiz() {
+  const q = document.getElementById("b-ara").value.trim();
+  const liste = BAYILER.filter(b => !q || ara(b.bayi_adi + " " + b.telefon + " " + telGoster(b.telefon), q));
+  document.getElementById("y-bayiler").innerHTML = tablo([{a: "Bayi"}, {a: "WhatsApp"}, {a: "İskonto", s: 1}, {a: "Durum"}, {a: ""}],
+    liste.map(b => `<tr class="${b.aktif ? "" : "pasif"}"><td>${esc(b.bayi_adi)}</td><td>${esc(telGoster(b.telefon))}</td>
+      <td class="sayi">%${esc(sayiYaz(b.iskonto_orani))}</td><td>${b.aktif ? "Aktif" : '<span class="rozet kirmizi">Pasif</span>'}</td>
+      <td><button data-bayi-duzenle="${esc(b.telefon)}">Düzenle</button></td></tr>`),
+    q ? "Aramaya uyan bayi yok." : "Henüz bayi yok. \"Yeni bayi\" ya da \"Excel'den yükle\" ile başlayın.");
+}
+document.getElementById("b-ara").addEventListener("input", gecikmeli(bayiCiz, 150));
+const bayiPencere = document.getElementById("bayi-penceresi"), bayiForm = document.getElementById("bayi-formu");
+let duzenlenenTel = "";
+function bayiAc(b) {
+  duzenlenenTel = b ? b.telefon : "";
+  document.getElementById("bayi-baslik").textContent = b ? "Bayiyi düzenle" : "Yeni bayi";
+  document.getElementById("b-ad").value = b?.bayi_adi || "";
+  document.getElementById("b-tel").value = b ? telGoster(b.telefon) : "";
+  document.getElementById("b-isk").value = b ? sayiYaz(b.iskonto_orani) : "";
+  document.getElementById("b-aktif").value = b && !b.aktif ? "hayir" : "evet";
+  formHatalari(bayiForm, {});
+  bayiPencere.showModal();
+}
+document.getElementById("b-yeni").addEventListener("click", () => bayiAc(null));
+document.getElementById("y-bayiler").addEventListener("click", e => {
+  const t = e.target.dataset.bayiDuzenle; if (t) bayiAc(BAYILER.find(b => b.telefon === t));
+});
+bayiForm.addEventListener("submit", async e => {
+  e.preventDefault();
+  const g = {bayi_adi: document.getElementById("b-ad").value, telefon: document.getElementById("b-tel").value,
+    iskonto_orani: document.getElementById("b-isk").value, aktif: document.getElementById("b-aktif").value, eski_telefon: duzenlenenTel};
+  const {ok, v} = await jsonGonder("/panel/bayiler", g);
+  if (!ok) { formHatalari(bayiForm, v?.hatalar || {genel: "Kaydedilemedi."}); return; }
+  bayiPencere.close(); bayiYukle();
+});
+
+/* ---------- Excel yükleme ---------- */
+function excelYukleyici(dugmeId, dosyaId, yol, sonra) {
+  const dosya = document.getElementById(dosyaId), dugme = document.getElementById(dugmeId);
+  dugme.addEventListener("click", () => dosya.click());
+  dosya.addEventListener("change", async () => {
+    const f = dosya.files[0]; dosya.value = ""; if (!f) return;
+    dugme.disabled = true; const eski = dugme.textContent; dugme.textContent = "Yükleniyor...";
+    try {
+      const {ok, v} = await istek(yol, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: f});
+      const icerik = document.getElementById("sonuc-icerik");
+      if (ok) {
+        icerik.innerHTML = `<p>Yükleme tamamlandı.</p><p><b>${v.eklenen}</b> yeni kayıt eklendi, <b>${v.guncellenen}</b> kayıt güncellendi.</p>
+          <p class="kalem">Dosyada olmayan kayıtlara dokunulmadı. Bir kaydı listeden çıkarmak için onu pasif yapın.</p>`;
+        sonra();
+      } else {
+        icerik.innerHTML = `<p class="genel-hata">Dosyada hata olduğu için hiçbir değişiklik kaydedilmedi. Lütfen düzeltip tekrar yükleyin:</p>
+          <div class="rapor">${Object.entries(v?.hatalar || {dosya: "Bilinmeyen hata"}).map(([k, h]) => `<div><b>${esc(k === "dosya" ? "Dosya" : k)}:</b> ${esc(h)}</div>`).join("")}</div>`;
+      }
+      document.getElementById("sonuc-penceresi").showModal();
+    } finally { dugme.disabled = false; dugme.textContent = eski; }
+  });
+}
+excelYukleyici("u-yukle-btn", "u-dosya", "/panel/urunler/yukle", urunYukle);
+excelYukleyici("b-yukle-btn", "b-dosya", "/panel/bayiler/yukle", bayiYukle);
+
+/* ---------- mesaj metinleri ---------- */
+async function mesajYukle() {
+  const {v} = await istek("/panel/mesajlar");
+  document.getElementById("y-mesajlar").innerHTML = v.mesajlar.map(m => `
+    <div class="mesaj-kart" data-mesaj="${m.anahtar}">
+      <div class="ust"><b>${esc(m.baslik)}</b>${m.degisti ? '<span class="rozet uyari">değiştirildi</span>' : ""}</div>
+      ${m.degiskenler ? `<code>Kullanılabilir alanlar: ${esc(m.degiskenler)} {firma} {firma_telefon}</code>` : ""}
+      <textarea maxlength="1500" aria-label="${esc(m.baslik)}">${esc(m.metin)}</textarea>
+      <div class="genel-hata"></div>
+      <div class="eylem"><button class="ana" data-mesaj-kaydet>Kaydet</button>${m.degisti ? "<button data-mesaj-varsayilan>Varsayılana dön</button>" : ""}</div>
+    </div>`).join("");
+}
+document.getElementById("y-mesajlar").addEventListener("click", async e => {
+  const kart = e.target.closest("[data-mesaj]"); if (!kart) return;
+  const kaydet = e.target.matches("[data-mesaj-kaydet]"), varsayilan = e.target.matches("[data-mesaj-varsayilan]");
+  if (!kaydet && !varsayilan) return;
+  if (varsayilan && !confirm("Bu mesaj kurulumdaki haline dönsün mü?")) return;
+  e.target.disabled = true;
+  const govde = varsayilan ? {varsayilana_don: true} : {metin: kart.querySelector("textarea").value};
+  const {ok, v} = await jsonGonder("/panel/mesajlar/" + kart.dataset.mesaj, govde);
+  e.target.disabled = false;
+  if (!ok) { kart.querySelector(".genel-hata").textContent = Object.values(v?.hatalar || {x: "Kaydedilemedi."}).join(" "); return; }
+  mesajYukle();
+});
+
+sekmeAc();
+</script>
+</body>
+</html>

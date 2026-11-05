@@ -1,0 +1,70 @@
+# WhatsApp Sipariş Asistanı
+
+Bayiler WhatsApp'tan serbest metinle sipariş yazar ("5 koli spagetti, 2 çuval şeker").
+Asistan ürünleri eşleştirir, belirsiz kalemi numaralı seçenekle sorar, stok ve iskonto
+hesaplar, özet gönderir; bayi **ONAY** yazınca siparişi numaralı olarak kaydeder.
+Gün sonunda toptancıya icmal hazırlar. Müşteri her şeyi tek sayfalık panelden görür.
+
+## Parçalar
+
+| Parça | Görevi |
+|---|---|
+| Railway | Sunucu (FastAPI) + Postgres: ürünler, bayiler, mesaj metinleri, ayarlar, siparişler, konuşma durumu, taslaklar, log |
+| Kapso | WhatsApp (Meta resmi altyapısı üzerinde): gelen mesaj `/webhook/kapso`, giden mesaj, müşteri bağlantı linki |
+| Panel | Müşteri her şeyi buradan yönetir: Özet, Siparişler, Ürünler, Bayiler, Mesaj metinleri, Firma bilgileri; Excel ile toplu yükleme/indirme |
+
+```
+app/
+  eslestirme.py   serbest metni satır/miktar/birim/ürüne çevirir, eş anlamlı + yazım hatası eşleştirme
+  akis.py         konuşma: kayıt kontrolü, soru, stok, özet, onay, kayıt, icmal
+  katalog.py      ürün/bayi/mesaj/ayar okuma (veritabanı), önbellek; örnek veri yükleme
+  depo.py         Postgres/SQLite: bütün tablolar, stok düşme/iade, mükerrer engeli
+  yonetim.py      ürün/bayi doğrulama, Excel içe/dışa aktarma, mesaj açıklamaları
+  oturum.py       panel girişi (yönetici + müşteri şifresi, imzalı çerez, deneme sınırı)
+  mesajlasma.py   Kapso/Meta gönderimi, webhook çözme, taslak/otomatik gönderim
+  main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu zamanlayıcısı
+  panel.html, giris.html
+araclar/musteri_linki.py   yeni müşteri için Kapso WhatsApp bağlantı linki
+senaryolar.py           5 örnek konuşmayı baştan sona çalıştırır
+tests/                  otomatik denemeler
+```
+
+## Kurallar nasıl sağlanıyor
+
+- **Müşteri adına gönderim yok:** `gonderim_modu=onay` iken (panelde Firma bilgileri, yalnız yönetici değiştirir) bayiye giden her
+  mesaj panelde taslak bekler, "Gönder"e basılınca gider. `otomatik` yapılırsa doğrudan gider.
+- **Mükerrer yok:** Meta mesaj kimliği bir kez işlenir; her sepetin tekil kimliği ikinci onayı
+  engeller; aynı gün aynı içerikli sipariş özetinde uyarı çıkar.
+- **Tahmin yok:** Eşleşme kesin değilse numaralı seçenek sorulur. Fiyat/stok boşsa "eksik" yazılır.
+- **Çökme yok:** Her mesaj ayrı yakalanır, `islem_log` tablosuna yazılır, `YONETICI_TELEFON`'a
+  bildirilir, panelde "Son hatalar"da görünür.
+- **Anahtarlar** yalnız `.env` (yerel) ve Railway değişkenlerinde.
+
+## Yerelde çalıştırma
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt -r requirements-dev.txt
+copy .env.example .env      # değerleri doldur
+.\.venv\Scripts\python -m pytest -q
+.\.venv\Scripts\python senaryolar.py
+.\.venv\Scripts\python -m uvicorn app.main:app --port 8077
+# panel: http://127.0.0.1:8077/panel  (şifre: PANEL_SIFRE)
+```
+
+## Canlıya alma
+
+```powershell
+railway up --service siparis-asistani --detach
+```
+
+Railway değişkenleri `.env` ile aynıdır; `DATABASE_URL=${{Postgres.DATABASE_URL}}`.
+Meta panelinde webhook adresi: `https://<railway-alan-adi>/webhook`, doğrulama metni `WHATSAPP_VERIFY_TOKEN`,
+abonelik alanı `messages`.
+
+## Bilinen sınırlar
+
+- Onaylanan sipariş stoktan düşer (stok eksiye inmez); panelde iptal edilen siparişin stoğu geri eklenir. Stoğu boş bırakılan ürünlerde stok takibi yapılmaz.
+- Sesli mesaj ve fotoğraf okunmaz; bayiden yazılı mesaj istenir.
+- Gün sonu icmali, toptancı son 24 saatte hatta yazmadıysa Meta kuralı gereği onaylı şablon
+  mesaj gerektirir (gerçek müşteriye geçerken şablon onaylatılır).

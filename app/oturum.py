@@ -1,0 +1,73 @@
+"""Panel girişi: iki şifre (yönetici ve müşteri), imzalı oturum çerezi, deneme sınırı.
+
+Oturum çerezi sunucuda saklanmaz; içindeki rol ve bitiş zamanı, şifrelerden türetilen bir
+anahtarla imzalanır. Şifrelerden biri değişirse bütün oturumlar kendiliğinden düşer.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import threading
+import time
+
+CEREZ = "siparis_oturum"
+SURE_SN = 7 * 24 * 3600          # oturum 7 gün açık kalır
+DENEME_SINIRI = 8                 # aynı adresten 15 dakikada en fazla 8 hatalı deneme
+DENEME_PENCERESI = 15 * 60
+
+
+class Oturum:
+    def __init__(self, yonetici_sifre: str, musteri_sifre: str):
+        self.sifreler = {r: s for r, s in (("yonetici", yonetici_sifre), ("musteri", musteri_sifre)) if s}
+        self._anahtar = hashlib.sha256(("oturum|" + yonetici_sifre + "|" + musteri_sifre).encode()).digest()
+        self._hatalar: dict[str, list[float]] = {}
+        self._kilit = threading.Lock()
+
+    # --- şifre ---
+    def rol_bul(self, sifre: str) -> str | None:
+        bulunan = None
+        for rol, dogru in self.sifreler.items():
+            # her şifreyle karşılaştır (süre farkından bilgi sızmasın)
+            if secrets.compare_digest(sifre.encode(), dogru.encode()):
+                bulunan = rol
+        return bulunan
+
+    # --- deneme sınırı ---
+    def engelli_mi(self, adres: str) -> bool:
+        with self._kilit:
+            simdi = time.time()
+            liste = [t for t in self._hatalar.get(adres, []) if simdi - t < DENEME_PENCERESI]
+            self._hatalar[adres] = liste
+            return len(liste) >= DENEME_SINIRI
+
+    def hata_ekle(self, adres: str) -> None:
+        with self._kilit:
+            self._hatalar.setdefault(adres, []).append(time.time())
+
+    def hatalari_sil(self, adres: str) -> None:
+        with self._kilit:
+            self._hatalar.pop(adres, None)
+
+    # --- çerez ---
+    def cerez_uret(self, rol: str) -> str:
+        govde = base64.urlsafe_b64encode(json.dumps({"r": rol, "b": int(time.time()) + SURE_SN}).encode()).decode()
+        imza = hmac.new(self._anahtar, govde.encode(), hashlib.sha256).hexdigest()
+        return f"{govde}.{imza}"
+
+    def cerez_coz(self, deger: str | None) -> str | None:
+        if not deger or "." not in deger:
+            return None
+        govde, imza = deger.rsplit(".", 1)
+        beklenen = hmac.new(self._anahtar, govde.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(beklenen, imza):
+            return None
+        try:
+            veri = json.loads(base64.urlsafe_b64decode(govde.encode()))
+        except ValueError:
+            return None
+        if veri.get("b", 0) < time.time() or veri.get("r") not in self.sifreler:
+            return None
+        return veri["r"]
