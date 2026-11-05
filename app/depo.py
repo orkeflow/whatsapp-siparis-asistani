@@ -399,5 +399,12 @@ class Depo:
                 "ON CONFLICT (anahtar) DO UPDATE SET deger = EXCLUDED.deger, guncellendi = EXCLUDED.guncellendi",
                 (k, str(v), _simdi()))
 
+    def tum_verileri_sil(self) -> None:
+        """Yalnız demo sıfırlaması için: işlem kaydı dışındaki bütün tabloları boşaltır."""
+        with self._kilit:
+            for t in ("siparisler", "stok_yok_talepler", "taslaklar", "konusmalar", "islenen_mesajlar",
+                      "urunler", "bayiler", "mesaj_metinleri", "ayarlar"):
+                self._calistir(f"DELETE FROM {t}")
+
     def katalog_bos_mu(self) -> bool:
         return self._calistir("SELECT COUNT(*) AS n FROM mesaj_metinleri", getir="bir")["n"] == 0

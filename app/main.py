@@ -61,6 +61,9 @@ def icmal_kontrol(zorla: bool = False) -> dict | None:
 @asynccontextmanager
 async def omur(app: FastAPI):
     zamanlayici.add_job(icmal_kontrol, "cron", minute="*", id="icmal", max_instances=1, coalesce=True)
+    if ayar.DEMO_MODU:
+        from .demo import demo_sifirla
+        zamanlayici.add_job(lambda: demo_sifirla(depo, katalog), "cron", hour=4, minute=0, id="demo_sifirla", coalesce=True)
     zamanlayici.start()
     depo.log("sunucu_basladi", {"katalog": katalog.kaynak, "whatsapp": ayar.whatsapp_hazir, "mod": postaci.mod()})
     yield
@@ -151,7 +154,7 @@ def cikis():
 # ------------------------------------------------------------------ genel
 @app.get("/")
 def kok():
-    return RedirectResponse("/panel")
+    return RedirectResponse("/demo" if ayar.DEMO_MODU else "/panel")
 
 
 @app.get("/saglik")
@@ -566,6 +569,11 @@ async def gonderim_modu(request: Request, rol: str = Depends(yonetici_yetki)):
     katalog.ayarlari_kaydet({"gonderim_modu": mod})
     depo.log("gonderim_modu", {"rol": rol}, mod)
     return {"gonderim_modu": mod}
+
+
+if ayar.DEMO_MODU:
+    from .demo import demo_kur
+    demo_kur(app, ayar, depo, katalog, asistan, _istemci_adresi)
 
 
 @app.exception_handler(Exception)

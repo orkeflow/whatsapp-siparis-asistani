@@ -37,6 +37,8 @@ class Ayar:
     PANEL_SIFRE: str = field(default_factory=lambda: _e("PANEL_SIFRE"))        # yönetici (sen)
     MUSTERI_SIFRE: str = field(default_factory=lambda: _e("MUSTERI_SIFRE"))    # müşteri (toptancı)
     YONETICI_TELEFON: str = field(default_factory=lambda: _e("YONETICI_TELEFON"))
+    # Herkese açık demo (ayrı Railway projesinde, WhatsApp anahtarı olmadan çalışır)
+    DEMO_MODU: bool = field(default_factory=lambda: _e("DEMO_MODU", "hayir").lower() in ("evet", "1", "true"))
     TEST_UCU_ACIK: bool = field(default_factory=lambda: _e("TEST_UCU_ACIK", "hayir").lower() in ("evet", "1", "true"))
 
     @property
