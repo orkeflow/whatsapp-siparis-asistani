@@ -1,6 +1,6 @@
 """Herkese açık demo: tarayıcıdan, WhatsApp'sız, asıl sistemle aynı sipariş motoru.
 
-Yalnız DEMO_MODU=evet iken bağlanır. Demo ayrı bir Railway projesinde, kendi veritabanıyla ve
+Yalnız DEMO_MODU=evet iken bağlanır. Demo ayrı bir Railway servisinde, kendi veritabanıyla ve
 hiçbir WhatsApp anahtarı olmadan çalışır; buradan kimseye mesaj gidemez.
 """
 from __future__ import annotations
