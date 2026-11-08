@@ -5,26 +5,58 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Giriş | {{FIRMA}}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=DM+Serif+Display:ital@0;1&family=Space+Mono:wght@400;700&display=swap">
 <style>
-  :root { --zemin: #f5f6f8; --kart: #fff; --yazi: #1d2330; --soluk: #6b7385; --cizgi: #dfe3e8; --ana: #128c7e; --hata: #b42318; --hata-acik: #fde8e7; }
+  /* Orkeflow turuncu + grafit. Turuncu düğmede beyaz yazı için koyulaştırılmış ton (#c94400) kullanılır. */
+  :root {
+    --zemin: #f5f3ee; --kart: #ffffff; --yazi: #141416; --soluk: #5f5a53; --cizgi: rgba(17,17,17,.12); --izgara: rgba(17,17,17,.045);
+    --turuncu: #ff6a00; --ana: #c94400; --ana-yazi: #ffffff; --grafit: #1b1b1e; --vurgu: #c24100;
+    --hata: #b42318; --hata-acik: #fde8e7; --egri: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  }
   @media (prefers-color-scheme: dark) {
-    :root { --zemin: #11151c; --kart: #1a2029; --yazi: #e8ebf0; --soluk: #98a1b3; --cizgi: #2a3240; --ana: #2bb5a3; --hata: #f07167; --hata-acik: #3a1d1c; }
+    :root { --zemin: #111113; --kart: #1a1a1d; --yazi: #f2efea; --soluk: #a39e97; --cizgi: rgba(255,255,255,.1); --izgara: rgba(255,255,255,.035);
+      --ana: #ff6a00; --ana-yazi: #141416; --grafit: #f2efea; --vurgu: #ff8a3d; --hata: #f07167; --hata-acik: #3a1d1c; color-scheme: dark; }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; background: var(--zemin); color: var(--yazi);
-         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { width: 100%; max-width: 380px; background: var(--kart); border: 1px solid var(--cizgi); border-radius: 14px; padding: 28px 24px; }
-  .logo { width: 44px; height: 44px; border-radius: 12px; background: var(--ana); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 20px; margin-bottom: 14px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  p.alt { margin: 0 0 22px; color: var(--soluk); font-size: 14px; }
-  label { display: block; font-size: 13px; color: var(--soluk); margin-bottom: 6px; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; color: var(--yazi);
+         font: 15px/1.6 "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+         background:
+           radial-gradient(60rem 30rem at 50% -10%, rgba(255,106,0,.16), transparent 70%),
+           linear-gradient(var(--izgara) 1px, transparent 1px) 0 0 / 48px 48px,
+           linear-gradient(90deg, var(--izgara) 1px, transparent 1px) 0 0 / 48px 48px,
+           var(--zemin); }
+  body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 50; opacity: .05;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E"); }
+  main { width: 100%; max-width: 400px; background: var(--kart); border: 1px solid var(--cizgi); border-radius: 2rem; padding: 36px 30px 28px;
+         box-shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 30px 60px -30px rgba(17,17,17,.35); position: relative; overflow: hidden; }
+  main::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: linear-gradient(90deg, #f04000, #ff6a00 50%, #ffb000); }
+  .logo { width: 52px; height: 52px; border-radius: 16px; background: var(--grafit); color: var(--kart); display: grid; place-items: center;
+          font: 700 22px/1 "Space Grotesk", sans-serif; margin-bottom: 20px; position: relative; }
+  .logo::after { content: ""; position: absolute; right: -4px; bottom: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--turuncu); border: 3px solid var(--kart); }
+  h1 { font: italic 400 34px/1.1 "DM Serif Display", Georgia, serif; margin: 0 0 8px; letter-spacing: -0.01em; text-wrap: balance; }
+  p.alt { margin: 0 0 26px; color: var(--vurgu); font: 700 12px/1.4 "Space Mono", ui-monospace, monospace; text-transform: uppercase; letter-spacing: .14em; }
+  label { display: block; font: 700 11.5px/1.4 "Space Mono", ui-monospace, monospace; text-transform: uppercase; letter-spacing: .12em; color: var(--soluk); margin-bottom: 8px; }
   .sifre { position: relative; }
-  input { width: 100%; font: inherit; padding: 11px 44px 11px 12px; border: 1px solid var(--cizgi); border-radius: 9px; background: var(--zemin); color: var(--yazi); }
-  input:focus { outline: 2px solid var(--ana); outline-offset: 1px; border-color: transparent; }
-  .goster { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--soluk); font: inherit; font-size: 12.5px; cursor: pointer; padding: 6px; }
-  button.gir { width: 100%; margin-top: 16px; padding: 11px; border: 0; border-radius: 9px; background: var(--ana); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-  .hata { background: var(--hata-acik); color: var(--hata); border-radius: 8px; padding: 9px 12px; font-size: 13.5px; margin-bottom: 14px; }
-  footer { margin-top: 18px; text-align: center; color: var(--soluk); font-size: 12px; }
+  input { width: 100%; font: inherit; font-size: 16px; padding: 13px 64px 13px 16px; border: 1px solid var(--cizgi); border-radius: .9rem; background: var(--zemin); color: var(--yazi);
+          transition: border-color .3s var(--egri), box-shadow .3s var(--egri); }
+  input:focus { outline: none; border-color: var(--turuncu); box-shadow: 0 0 0 4px rgba(255,106,0,.18); }
+  .goster { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--soluk); font: 700 11px/1 "Space Mono", monospace;
+            text-transform: uppercase; letter-spacing: .08em; cursor: pointer; padding: 8px; border-radius: .6rem; transition: color .3s var(--egri); }
+  .goster:hover { color: var(--yazi); }
+  button.gir { width: 100%; margin-top: 18px; padding: 14px; border: 0; border-radius: .9rem; background: var(--ana); color: var(--ana-yazi); font: inherit; font-weight: 700; font-size: 15.5px;
+               cursor: pointer; position: relative; overflow: hidden; isolation: isolate; transition: transform .35s var(--egri), color .35s var(--egri); }
+  button.gir::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--grafit); transform: scaleY(0); transform-origin: bottom; transition: transform .4s var(--egri); }
+  @media (hover: hover) {
+    button.gir:hover { transform: scale(1.03); color: var(--kart); }
+    button.gir:hover::before { transform: scaleY(1); }
+  }
+  button.gir:active { transform: scale(.99); }
+  :focus-visible { outline: 2px solid var(--turuncu); outline-offset: 3px; }
+  .hata { background: var(--hata-acik); color: var(--hata); border-radius: .9rem; padding: 10px 14px; font-size: 14px; margin-bottom: 16px; border: 1px solid color-mix(in srgb, var(--hata) 25%, transparent); }
+  footer { margin-top: 22px; padding-top: 16px; border-top: 1px dashed var(--cizgi); text-align: center; color: var(--soluk); font-size: 12.5px; }
+  @media (max-width: 420px) { main { padding: 30px 22px 24px; border-radius: 1.6rem; } h1 { font-size: 30px; } }
 </style>
 </head>
 <body>
@@ -43,5 +75,15 @@
   </form>
   <footer>Oturum bu cihazda 7 gün açık kalır.</footer>
 </main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" integrity="sha384-g4NTh/Iv5PPU4xPyhEWqPcwtNXOvdaDI8LLnyYfyNZOjKJeYQyjzQ9X5275eBjpt" crossorigin="anonymous"></script>
+<script>
+  // yalnız giriş hareketi; GSAP yüklenmezse sayfa olduğu gibi görünür
+  if (window.gsap && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    gsap.context(function () {
+      gsap.from("main", { y: 28, opacity: 0, duration: 0.8, ease: "power3.out" });
+      gsap.from("main > *", { y: 12, opacity: 0, duration: 0.6, ease: "power3.out", stagger: 0.08, delay: 0.15 });
+    });
+  }
+</script>
 </body>
 </html>
