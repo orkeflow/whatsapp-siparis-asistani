@@ -270,6 +270,8 @@ def panel_veri(rol: str = Depends(panel_yetki)):
     ay = depo.siparisler(baslangic=an.strftime("%Y-%m-01"))
     bayi_toplam: dict[str, dict] = {}
     for s in ay:
+        if s["durum"].startswith("iptal"):
+            continue
         b = bayi_toplam.setdefault(s["bayi_adi"], {"bayi": s["bayi_adi"], "bugun_adet": 0, "bugun_tutar": 0.0, "ay_adet": 0, "ay_tutar": 0.0})
         b["ay_adet"] += 1; b["ay_tutar"] += s["toplam"]
         if s["gun"] == gun:
@@ -284,7 +286,7 @@ def panel_veri(rol: str = Depends(panel_yetki)):
         "rol": rol, "firma": katalog.ayar_degeri("firma_adi", "Sipariş Paneli"),
         "zaman": an.strftime("%d.%m.%Y %H:%M"), "mesai": asistan.mesai_icinde(an), "gonderim_modu": postaci.mod(),
         "whatsapp": ayar.whatsapp_hazir, "katalog": katalog.kaynak,
-        "ozet": {"siparis": len(bugun), "tutar": round(sum(s["toplam"] for s in bugun), 2),
+        "ozet": {"siparis": len(bugun), "tutar": round(sum(s["toplam"] for s in bugun if not s["durum"].startswith("iptal")), 2),
                  "bekleyen": len(bekleyen), "stok_yok": len(stok_yok)},
         "siparisler": bugun, "bekleyen": bekleyen, "stok_yok": stok_yok,
         "bayiler": sorted(bayi_toplam.values(), key=lambda b: -b["ay_tutar"]),

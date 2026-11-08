@@ -45,6 +45,7 @@
   button.ana { background: var(--ana); border-color: var(--ana); color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
   .taslak { border-bottom: 1px solid var(--cizgi); padding: 8px 0; display: grid; gap: 6px; }
+  .taslak .dugmeler { display: flex; gap: 6px; flex-wrap: wrap; }
   .taslak .ust { display: flex; justify-content: space-between; gap: 8px; color: var(--soluk); font-size: 12px; flex-wrap: wrap; }
   .eylem { display: flex; gap: 6px; }
   .ust-dugme { color: var(--soluk); font-size: 13px; border: 1px solid var(--cizgi); border-radius: 6px; padding: 1px 10px; background: none; }
@@ -301,6 +302,7 @@ async function yukle() {
       <div class="taslak"><div class="ust"><span>${esc(TUR[t.tur] || t.tur)} · ${esc(t.alici)} · ${esc(t.tarih.replace("T", " ").slice(0, 16))}</span>
         <span class="rozet ${t.durum === "bekliyor" ? "uyari" : "kirmizi"}">${esc(DURUM[t.durum] || t.durum)}${t.hata ? ": " + esc(t.hata) : ""}</span></div>
         <pre>${esc(t.metin)}</pre>
+        ${t.butonlar ? `<div class="dugmeler">${t.butonlar.secenekler.map(s => `<span class="rozet">${esc(s.baslik)}</span>`).join("")}</div>` : ""}
         <div class="eylem">${t.durum !== "alici_eksik" ? `<button class="ana" data-gonder="${t.id}">Gönder</button>` : ""}<button data-iptal="${t.id}">Gönderme</button></div></div>`).join("")
       : `<div class="bos">Gönderilmeyi bekleyen mesaj yok.</div>`;
 

@@ -12,35 +12,60 @@ class GonderimHatasi(Exception):
     pass
 
 
-class MetaGonderici:
-    """Meta WhatsApp Cloud API ile düz metin mesajı gönderir."""
+DUGMELI_GOVDE_SINIRI = 1024  # WhatsApp: düğmeli mesajın gövdesi en fazla 1024 harf
 
+
+def govdeler(alici: str, metin: str, butonlar: dict | None = None) -> list[dict]:
+    """Gönderilecek Meta Cloud API gövdeleri. Düğmeli mesajın metni sığmazsa önce düz metin, ardından kısa düğmeli mesaj."""
+    def duz(m):
+        return {"messaging_product": "whatsapp", "to": alici, "type": "text", "text": {"preview_url": False, "body": m[:4000]}}
+
+    secenekler = (butonlar or {}).get("secenekler") or []
+    if not secenekler:
+        return [duz(metin)]
+    sonuc = []
+    if len(metin) > DUGMELI_GOVDE_SINIRI:
+        sonuc.append(duz(metin))
+        metin = "Seçiminizi aşağıdan yapabilirsiniz."
+    if butonlar.get("tur") == "liste":
+        etkilesim = {"type": "list", "body": {"text": metin}, "action": {"button": "Seçenekler", "sections": [{
+            "title": "Seçenekler", "rows": [{"id": s["id"], "title": s["baslik"][:24], "description": s.get("aciklama", "")[:72]}
+                                            for s in secenekler[:10]]}]}}
+    else:
+        etkilesim = {"type": "button", "body": {"text": metin}, "action": {"buttons": [
+            {"type": "reply", "reply": {"id": s["id"], "title": s["baslik"][:20]}} for s in secenekler[:3]]}}
+    sonuc.append({"messaging_product": "whatsapp", "to": alici, "type": "interactive", "interactive": etkilesim})
+    return sonuc
+
+
+class _Gonderici:
     def __init__(self, ayar):
         self.ayar = ayar
 
-    def gonder(self, alici: str, metin: str) -> str:
+    def gonder(self, alici: str, metin: str, butonlar: dict | None = None) -> str:
+        """Mesajı (gerekirse iki parça) gönderir, ilk parçanın WhatsApp kimliğini döner."""
+        return [self._gonder(g) for g in govdeler(alici, metin, butonlar)][0]
+
+
+class MetaGonderici(_Gonderici):
+    """Meta WhatsApp Cloud API ile metin ve düğmeli mesaj gönderir."""
+
+    def _gonder(self, govde: dict) -> str:
         url = f"https://graph.facebook.com/{self.ayar.WHATSAPP_API_SURUM}/{self.ayar.WHATSAPP_PHONE_NUMBER_ID}/messages"
-        r = httpx.post(url, timeout=20, headers={"Authorization": f"Bearer {self.ayar.WHATSAPP_TOKEN}"},
-                       json={"messaging_product": "whatsapp", "to": alici, "type": "text",
-                             "text": {"preview_url": False, "body": metin[:4000]}})
+        r = httpx.post(url, timeout=20, headers={"Authorization": f"Bearer {self.ayar.WHATSAPP_TOKEN}"}, json=govde)
         if r.status_code >= 300:
             raise GonderimHatasi(f"Meta {r.status_code}: {r.text[:300]}")
         return r.json().get("messages", [{}])[0].get("id", "")
 
 
-class KapsoGonderici:
+class KapsoGonderici(_Gonderici):
     """Kapso'nun Meta uyumlu kapısı: gövde Meta Cloud API ile aynı, kimlik X-API-Key başlığında."""
 
     ADRES = "https://api.kapso.ai/meta/whatsapp/v24.0"
 
-    def __init__(self, ayar):
-        self.ayar = ayar
-
-    def gonder(self, alici: str, metin: str) -> str:
+    def _gonder(self, govde: dict) -> str:
         r = httpx.post(f"{self.ADRES}/{self.ayar.KAPSO_PHONE_NUMBER_ID}/messages", timeout=20,
-                       headers={"X-API-Key": self.ayar.KAPSO_API_KEY},
-                       json={"messaging_product": "whatsapp", "to": alici, "type": "text",
-                             "text": {"preview_url": False, "body": metin[:4000]}})
+                       headers={"X-API-Key": self.ayar.KAPSO_API_KEY}, json=govde)
         if r.status_code >= 300:
             raise GonderimHatasi(f"Kapso {r.status_code}: {r.text[:300]}")
         return r.json().get("messages", [{}])[0].get("id", "")
@@ -76,10 +101,13 @@ def _metin_cikar(m: dict) -> str:
     if tur == "text":
         return (m.get("text") or {}).get("body", "")
     if tur == "button":
-        return (m.get("button") or {}).get("text", "")
+        b = m.get("button") or {}
+        return b.get("payload") or b.get("text", "")
     if tur == "interactive":
+        # düğme kimliği ("onay:...", "1", "0") asistanın beklediği cevaptır; başlık yalnız ekranda görünen yazı
         i = m.get("interactive") or {}
-        return (i.get("button_reply") or i.get("list_reply") or {}).get("title", "")
+        c = i.get("button_reply") or i.get("list_reply") or {}
+        return c.get("id") or c.get("title", "")
     return ""
 
 
@@ -139,18 +167,19 @@ class Postaci:
                 continue
             if tur == "icmal":
                 alici = alici or self.k.ayar_degeri("toptanci_telefon") or self.ayar.YONETICI_TELEFON
+            butonlar = c.get("butonlar")
             if not alici:
-                tid = self.depo.taslak_ekle("eksik", c["metin"], tur, "alici_eksik")
+                tid = self.depo.taslak_ekle("eksik", c["metin"], tur, "alici_eksik", butonlar)
                 sonuc.append({"id": tid, "durum": "alici_eksik"})
             elif self.mod() == "otomatik":
-                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur))
+                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, butonlar))
             else:
-                tid = self.depo.taslak_ekle(alici, c["metin"], tur, "bekliyor")
+                tid = self.depo.taslak_ekle(alici, c["metin"], tur, "bekliyor", butonlar)
                 sonuc.append({"id": tid, "durum": "bekliyor"})
         return sonuc
 
-    def _gonder_ve_kaydet(self, alici: str, metin: str, tur: str) -> dict:
-        tid = self.depo.taslak_ekle(alici, metin, tur, "gonderiliyor")
+    def _gonder_ve_kaydet(self, alici: str, metin: str, tur: str, butonlar: dict | None = None) -> dict:
+        tid = self.depo.taslak_ekle(alici, metin, tur, "gonderiliyor", butonlar)
         return self.taslak_gonder(tid)
 
     def taslak_gonder(self, taslak_id: int) -> dict:
@@ -164,7 +193,7 @@ class Postaci:
             return {"id": taslak_id, "durum": "bekliyor", "hata": "WhatsApp bağlantısı henüz kurulmadı"}
         bas = time.perf_counter()
         try:
-            wa_id = self.gonderici.gonder(t["alici"], t["metin"])
+            wa_id = self.gonderici.gonder(t["alici"], t["metin"], t.get("butonlar"))
             self.depo.taslak_guncelle(taslak_id, "gonderildi")
             self.depo.log("mesaj_gonder", {"taslak": taslak_id, "alici": t["alici"]}, wa_id, int((time.perf_counter() - bas) * 1000))
             return {"id": taslak_id, "durum": "gonderildi"}

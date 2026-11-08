@@ -1,6 +1,6 @@
 # WhatsApp Sipariş Hattı: Plan ve Durum
 
-Son güncelleme: 2026-11-05
+Son güncelleme: 2026-11-07
 Durum: **Canlıda.** https://siparis-asistani-production.up.railway.app (panel: `/panel`)
 
 ## 1. Hedef
@@ -65,8 +65,10 @@ eklenir, iptalden çıkarılırsa yeniden düşülür. Stoğu boş ürünlerde t
 ```
 mesaj geldi
  ├─ numara aktif bayi değil ─▶ "kayıtlı değilsiniz" (sipariş açılmaz, loglanır)
+ ├─ düğme "onay:<jeton>" / "iptal:<jeton>" ─▶ jeton güncel sepetle eşleşirse onay / iptal;
+ │                                           eşleşmezse işlem yok, güncel özet ya da soru yeniden gider
  ├─ "iptal" ─▶ sepet silinir
- ├─ durum = SORU ve rakam ─▶ seçimi uygula, sıradaki soruya ya da özete geç
+ ├─ durum = SORU ve rakam (ya da düğme/liste seçimi) ─▶ seçimi uygula, sıradaki soruya ya da özete geç
  ├─ durum = ONAY ve "onay" ─▶ siparişi yaz, numara ver, stoktan düş
  └─ sipariş metni (yeni ya da ek)
       ├─ satırlara böl ─▶ her satır: miktar, birim, ürün
@@ -75,6 +77,14 @@ mesaj geldi
       ├─ stok yok / yetmiyor ─▶ hemen bildir + alternatif öner, talebi kaydet
       └─ hepsi tamam ─▶ özet + "ONAY yazın" (mesai dışıysa "sabah işleme alınacak" notu)
 ```
+
+### Düğmeler
+- Özet: "Onayla" ve "İptal" yanıt düğmesi. Onay jetonu = sepet kimliği + sepet içeriğinin özeti; sepet
+  değişince eski özetin düğmesi geçersiz olur.
+- Seçenekli sorular: adlar 20 harfe sığıyorsa ve en fazla 3 seçenekse düğme, değilse liste (10 satıra kadar,
+  tam ad açıklamada). Düğme kimliği rakamdır ("1", "0"), yazıyla cevapla aynı yoldan işlenir.
+- Gövde 1024 harfi aşarsa önce düz metin, ardından kısa düğmeli mesaj gider. Miktar sorusunda düğme yok.
+- Onay modunda düğmeler taslakla saklanır (`taslaklar.butonlar`), panelde etiket olarak görünür.
 
 Fiyatı boş ürün "eksik" olarak işaretlenir, uydurulmaz. Her adım `islem_log`'a yazılır; hata
 yakalanır, sunucu çökmez, yöneticiye bildirim gider.
@@ -98,7 +108,7 @@ yakalanır, sunucu çökmez, yöneticiye bildirim gider.
 
 ## 7. Test
 
-- 34 otomatik test (`pytest`): eşleştirme, kayıtsız numara, onaysız kayıt yok, mükerrer,
+- 52 otomatik test (`pytest`): eşleştirme, WhatsApp düğmeleri (eski özetin düğmesi dahil), kayıtsız numara, onaysız kayıt yok, mükerrer,
   iskonto, stok/alternatif, mesai dışı, hata yakalama, icmal, giriş ve oturum, firma formu,
   ürün/bayi/mesaj yönetimi, Excel, stok düşme ve iade, Kapso webhook ve imza.
 - `senaryolar.py`: 5 örnek konuşma (kısaltmalı, yazım hatalı, stokta olmayan, kayıtsız numara,

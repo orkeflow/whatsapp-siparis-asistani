@@ -18,6 +18,9 @@ from .eslestirme import normalize, satirlara_bol, satiri_coz, urun_birimi, urun_
 
 ONAY_KELIMELERI = {"onay", "onayla", "onayliyorum", "onaylandi", "onaylarim"}
 IPTAL_KELIMELERI = {"iptal", "vazgec", "vazgectim", "iptal et"}
+# WhatsApp düğmesinin kimliği: "onay:<jeton>" ya da "iptal:<jeton>" (eski özetin düğmesini ayırt eder)
+DUGME = re.compile(r"(onay|iptal):([0-9a-f]{1,32})")
+BUTON_SINIRI, LISTE_SINIRI = 3, 10  # WhatsApp: en fazla 3 yanıt düğmesi, listede en fazla 10 satır
 
 
 def para(x: float | None) -> str:
@@ -31,6 +34,10 @@ def miktar_yaz(x: float) -> str:
     return f"{x:g}".replace(".", ",")
 
 
+def kisalt(s: str, n: int) -> str:
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
 class Asistan:
     def __init__(self, katalog, depo, saat_dilimi: str = "Europe/Istanbul", simdi=None):
         self.k = katalog
@@ -42,7 +49,7 @@ class Asistan:
     def mesaj_isle(self, telefon: str, metin: str, mesaj_id: str | None = None) -> list[dict]:
         """Bir bayi mesajını işler. Dönen liste: [{"alici", "metin", "tur"}]."""
         bas = time.perf_counter()
-        cevaplar: list[str] = []
+        cevaplar: list = []
         hata = None
         try:
             if mesaj_id and not self.depo.mesaj_yeni_mi(mesaj_id):
@@ -55,7 +62,11 @@ class Asistan:
         finally:
             self.depo.log("mesaj_isle", {"telefon": telefon, "metin": metin, "mesaj_id": mesaj_id},
                           cevaplar, int((time.perf_counter() - bas) * 1000), hata)
-        sonuc = [{"alici": telefon, "metin": c, "tur": "bayi_cevap"} for c in cevaplar if c]
+        sonuc = []
+        for c in cevaplar:  # cevap düz metin ya da {"metin", "butonlar"}
+            c = c if isinstance(c, dict) else {"metin": c}
+            if c["metin"]:
+                sonuc.append({"alici": telefon, "metin": c["metin"], "tur": "bayi_cevap", "butonlar": c.get("butonlar")})
         if hata:
             sonuc.append({"alici": None, "metin": f"Sipariş hattında hata: {hata.splitlines()[0]}\nBayi: {telefon}\nMesaj: {metin[:200]}", "tur": "hata_bildirimi"})
         return sonuc
@@ -73,7 +84,7 @@ class Asistan:
         return self._simdi().strftime("%Y-%m-%d")
 
     # --------------------------------------------------------------- ana akış
-    def _isle(self, telefon: str, metin: str) -> list[str]:
+    def _isle(self, telefon: str, metin: str) -> list:
         bayi = self.k.bayi(telefon)
         if not bayi:
             self.depo.log("kayitsiz_numara", {"telefon": telefon, "metin": metin}, "kayitsiz")
@@ -81,6 +92,10 @@ class Asistan:
         tel = bayi["telefon"]
         durum, veri = self.depo.konusma_al(tel)
         veri.setdefault("sepet", []); veri.setdefault("sorular", [])
+        dugme = DUGME.fullmatch(metin)
+        if dugme:
+            return self._dugme(tel, bayi, durum, veri, *dugme.groups())
+
         n = normalize(metin)
         kelimeler = set(n.split())
 
@@ -92,8 +107,7 @@ class Asistan:
             return self._onayla(tel, bayi, veri)
 
         if durum != "ONAY" and kelimeler & ONAY_KELIMELERI and len(kelimeler) <= 4 and durum != "SORU":
-            son = next((s["siparis_no"] for s in self.depo.siparisler(gun=self._gun()) if s["telefon"] == tel), None)
-            return [self.k.mesaj("onay_bekleyen_yok", son_siparis=son or "yok")]
+            return [self.k.mesaj("onay_bekleyen_yok", son_siparis=self._son_siparis(tel))]
 
         if durum == "SORU" and veri["sorular"]:
             return self._soru_cevabi(tel, bayi, veri, metin)
@@ -104,16 +118,62 @@ class Asistan:
         bilgiler = self._metni_isle(tel, bayi, veri, metin)
         return self._devam(tel, bayi, veri, bilgiler, bos_mesaj="anlasilmadi")
 
-    def _devam(self, tel, bayi, veri, bilgiler: list[str], bos_mesaj: str = "bos_sepet") -> list[str]:
+    def _son_siparis(self, tel) -> str:
+        return next((s["siparis_no"] for s in self.depo.siparisler(gun=self._gun()) if s["telefon"] == tel), None) or "yok"
+
+    def _devam(self, tel, bayi, veri, bilgiler: list[str], bos_mesaj: str = "bos_sepet") -> list:
         """Bekleyen soru varsa sor, yoksa özet gönder."""
         if veri["sorular"]:
             self.depo.konusma_kaydet(tel, "SORU", veri)
-            return ["\n\n".join(bilgiler + [veri["sorular"][0]["metin"]])]
+            return [self._soru_mesaji(veri["sorular"][0], bilgiler)]
         if veri["sepet"]:
             self.depo.konusma_kaydet(tel, "ONAY", veri)
-            return ["\n\n".join(bilgiler + [self._ozet(tel, bayi, veri)])]
+            return [self._ozet_mesaji(tel, bayi, veri, bilgiler)]
         self.depo.konusma_kaydet(tel, "BOS", {})
         return ["\n\n".join(bilgiler + [self.k.mesaj(bos_mesaj)])]
+
+    # ----------------------------------------------------------- düğmeler
+    @staticmethod
+    def _soru_mesaji(soru, onek=()) -> dict:
+        """Soru metni; seçenekli sorularda düğme (3 seçeneğe kadar, adlar sığarsa) ya da liste (10'a kadar, tam ad açıklamada)."""
+        metin = "\n\n".join([*onek, soru["metin"]])
+        secenekler = [(str(i), s["etiket"]) for i, s in enumerate(soru.get("secenekler") or [], 1)]
+        if not secenekler:
+            return {"metin": metin}
+        secenekler.append(("0", "Bu kalemi çıkar"))
+        if len(secenekler) <= BUTON_SINIRI and all(len(f"{i}) {e}") <= 20 for i, e in secenekler):
+            return {"metin": metin, "butonlar": {"tur": "buton", "secenekler": [
+                {"id": i, "baslik": f"{i}) {e}"} for i, e in secenekler]}}
+        if len(secenekler) <= LISTE_SINIRI:
+            return {"metin": metin, "butonlar": {"tur": "liste", "secenekler": [
+                {"id": i, "baslik": kisalt(f"{i}) {e}", 24), "aciklama": kisalt(e, 72)} for i, e in secenekler]}}
+        return {"metin": metin}
+
+    def _onay_jetonu(self, veri) -> str:
+        # sepetin içeriği değişince jeton da değişir: eski özetin "Onayla"sı yeni sepeti onaylayamaz
+        imza = f"{veri.get('sepet_id')}|{self._icerik_imzasi(veri.get('sepet', []))}"
+        return hashlib.sha256(imza.encode()).hexdigest()[:12]
+
+    def _ozet_mesaji(self, tel, bayi, veri, onek=()) -> dict:
+        return {"metin": "\n\n".join([*onek, self._ozet(tel, bayi, veri)]),
+                "butonlar": {"tur": "buton", "secenekler": [
+                    {"id": f"onay:{self._onay_jetonu(veri)}", "baslik": "Onayla"},
+                    {"id": f"iptal:{(veri.get('sepet_id') or '')[:12]}", "baslik": "İptal"}]}}
+
+    def _dugme(self, tel, bayi, durum, veri, eylem: str, jeton: str) -> list:
+        if eylem == "onay" and durum == "ONAY" and jeton == self._onay_jetonu(veri):
+            return self._onayla(tel, bayi, veri)
+        if eylem == "iptal" and durum != "BOS" and jeton == (veri.get("sepet_id") or "")[:12]:
+            self.depo.konusma_kaydet(tel, "BOS", {})
+            return [self.k.mesaj("iptal")]
+        # eski bir özetin düğmesi: işlem yapma, güncel durumu yeniden göster
+        self.depo.log("eski_dugme", {"telefon": tel, "dugme": f"{eylem}:{jeton}"}, durum)
+        onek = [self.k.mesaj("ozet_gecersiz")]
+        if durum == "SORU" and veri["sorular"]:
+            return [self._soru_mesaji(veri["sorular"][0], onek)]
+        if durum == "ONAY" and veri["sepet"]:
+            return [self._ozet_mesaji(tel, bayi, veri, onek)]
+        return ["\n\n".join(onek + [self.k.mesaj("onay_bekleyen_yok", son_siparis=self._son_siparis(tel))])]
 
     def _metni_isle(self, tel, bayi, veri, metin) -> list[str]:
         bilgiler: list[str] = []
@@ -186,7 +246,7 @@ class Asistan:
                                   "miktar": miktar, "fiyat": urun.get("fiyat"), "stok_eksik": stok is None})
         return None
 
-    def _soru_cevabi(self, tel, bayi, veri, metin) -> list[str]:
+    def _soru_cevabi(self, tel, bayi, veri, metin) -> list:
         soru = veri["sorular"][0]
         n = normalize(metin)
         sayi = re.fullmatch(r"\d+(?:\.\d+)?", n)
@@ -196,7 +256,7 @@ class Asistan:
             if ek_var and not (set(n.split()) & ONAY_KELIMELERI):
                 bilgiler = self._metni_isle(tel, bayi, veri, metin)
                 return self._devam(tel, bayi, veri, bilgiler)
-            return [self.k.mesaj("gecersiz_secim") + "\n\n" + soru["metin"]]
+            return [self._soru_mesaji(soru, [self.k.mesaj("gecersiz_secim")])]
         deger = float(n)
         veri["sorular"].pop(0)
         bilgiler: list[str] = []
@@ -220,7 +280,7 @@ class Asistan:
                         bilgiler.append(b)
             else:
                 veri["sorular"].insert(0, soru)
-                return [self.k.mesaj("gecersiz_secim") + "\n\n" + soru["metin"]]
+                return [self._soru_mesaji(soru, [self.k.mesaj("gecersiz_secim")])]
         return self._devam(tel, bayi, veri, bilgiler)
 
     # ------------------------------------------------------------- özet/onay
@@ -293,7 +353,7 @@ class Asistan:
     # ------------------------------------------------------------------ icmal
     def icmal(self, gun: str | None = None) -> str:
         gun = gun or self._gun()
-        siparisler = self.depo.siparisler(gun=gun)
+        siparisler = [s for s in self.depo.siparisler(gun=gun) if not s["durum"].startswith("iptal")]
         bayi_toplam: dict[str, list] = {}
         urun_sayac: dict[str, list] = {}
         for s in siparisler:

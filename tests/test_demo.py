@@ -44,9 +44,12 @@ def test_demo_sayfasi_ve_kok(demo):
 def test_ziyaretci_siparis_verir_panelde_gorunur(demo):
     o = demo.post("/demo/oturum").json()
     assert o["bayi"].startswith("Demo Bayi")
-    c1 = demo.post("/demo/mesaj", json={"oturum": o["oturum"], "metin": "3 kl ayç yağ 5lt, 10 kl mak brg"}).json()["cevaplar"]
+    v1 = demo.post("/demo/mesaj", json={"oturum": o["oturum"], "metin": "3 kl ayç yağ 5lt, 10 kl mak brg"}).json()
+    c1 = v1["cevaplar"]
     assert o["bayi"] in c1[0] and "ONAY" in c1[0]
-    c2 = demo.post("/demo/mesaj", json={"oturum": o["oturum"], "metin": "onay"}).json()["cevaplar"]
+    onay = v1["butonlar"][0]["secenekler"][0]
+    assert onay["baslik"] == "Onayla"
+    c2 = demo.post("/demo/mesaj", json={"oturum": o["oturum"], "metin": onay["id"]}).json()["cevaplar"]
     assert "Sipariş numaranız" in c2[0]
     ozet = demo.get("/demo/ozet").json()
     assert ozet["siparis_sayisi"] == 1 and ozet["siparisler"][0]["bayi_adi"] == o["bayi"]

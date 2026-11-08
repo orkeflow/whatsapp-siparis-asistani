@@ -13,7 +13,7 @@
 
 ## Müşteri özeti (5 satır)
 
-1. **Ne yapar:** Bayilerin WhatsApp'tan serbest yazdığı siparişi okur, ürünleri listeyle eşleştirir, stok ve iskontoyu hesaplar, özeti bayiye onaylatır ve siparişi numaralı olarak tabloya yazar.
+1. **Ne yapar:** Bayilerin WhatsApp'tan serbest yazdığı siparişi okur, ürünleri listeyle eşleştirir, stok ve iskontoyu hesaplar, özeti bayiye "Onayla / İptal" düğmeleriyle onaylatır ve siparişi numaralı olarak tabloya yazar.
 2. **Ne kazandırır:** Günde 25 sipariş ve sipariş başı 4 dakika (telefon + not + listeye giriş) varsayımıyla günde yaklaşık 80-90 dakika; mesajlar otomatik moddaysa daha fazla.
 3. **Ne yapmaz:** Stoğu kendiliğinden düşmez, sesli mesaj ve fotoğraf okumaz, ödeme ve cari hesap takibi yapmaz, emin olmadığı ürünü tahmin etmez, size sormadan mesaj göndermez (onay modunda).
 4. **Gün sonu:** Her akşam kaç sipariş geldiğini, hangi bayinin ne kadar aldığını, toplam tutarı ve en çok istenen ürünü özetler.

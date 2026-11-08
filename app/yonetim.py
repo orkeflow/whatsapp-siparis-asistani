@@ -39,6 +39,7 @@ MESAJ_ACIKLAMALARI = {
     "onaylandi_mesai_disi": ("Sipariş alındı (mesai dışı)", "{siparis_no} {toplam}"),
     "mukerrer": ("Aynı sipariş ikinci kez onaylanınca", "{siparis_no}"),
     "onay_bekleyen_yok": ("Onaylanacak sipariş yokken ONAY yazılınca", "{son_siparis}"),
+    "ozet_gecersiz": ("Eski bir mesajın düğmesine basılınca", ""),
     "sadece_metin": ("Sesli mesaj ya da fotoğraf gelince", ""),
     "iptal": ("Bayi İPTAL yazınca", ""),
     "bos_sepet": ("Sepette ürün kalmayınca", ""),

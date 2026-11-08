@@ -58,6 +58,9 @@
   .msg .saat { position: absolute; right: 10px; bottom: 3px; font-size: 11px; color: #b9c7cd; }
   .bilgi { align-self: center; font-size: 12.5px; color: #c9d3d7; background: #182229; padding: 5px 10px; border-radius: 8px; text-align: center; max-width: 92%; }
   .yaziyor { align-self: flex-start; font-size: 13px; color: #aebac1; padding: 4px 8px; }
+  .wa-dugmeler { align-self: flex-start; width: min(86%, 320px); display: grid; gap: 2px; margin-top: -4px; }
+  .wa-dugmeler button { font: inherit; font-size: 14px; background: var(--wa-gelen); border: 0; border-radius: 8px; color: #53bdeb; padding: 9px 8px; cursor: pointer; }
+  .wa-dugmeler button:hover { filter: brightness(1.15); }
   .hizli { display: flex; gap: 6px; padding: 6px 10px 0; flex-wrap: wrap; }
   .hizli button { font: inherit; font-size: 13px; background: #1f2c34; color: var(--wa-yazi); border: 1px solid #2a3942; border-radius: 999px; padding: 4px 12px; cursor: pointer; }
   .hizli button:hover { border-color: var(--wa-yesil); }
@@ -171,10 +174,21 @@
   var TL = function (n) { return Number(n || 0).toLocaleString("tr-TR", {maximumFractionDigits: 2}); };
   var saat = function () { var d = new Date(); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
 
-  function balon(metin, tur, etiket) {
+  function balon(metin, tur, etiket, butonlar) {
     var d = document.createElement("div");
     d.className = "msg " + tur;
     d.innerHTML = (etiket ? '<span class="etiket">' + esc(etiket) + "</span>" : "") + esc(metin) + '<span class="saat">' + saat() + "</span>";
+    if (butonlar && butonlar.secenekler) {
+      var k = document.createElement("div"); k.className = "wa-dugmeler";
+      butonlar.secenekler.forEach(function (s) {
+        var b = document.createElement("button"); b.type = "button"; b.textContent = s.baslik;
+        if (s.aciklama) b.title = s.aciklama;
+        b.addEventListener("click", function () { gonder(s.id, false, s.baslik); });
+        k.appendChild(b);
+      });
+      sohbet.appendChild(d);
+      d = k;
+    }
     sohbet.appendChild(d);
     sohbet.scrollTop = sohbet.scrollHeight;
   }
@@ -196,12 +210,12 @@
     if (!sohbet.children.length) bilgi("Bu bir demo. " + oturum.bayi + " olarak yazıyorsunuz. Mesajlar gerçek WhatsApp'a gitmez.");
   }
 
-  async function gonder(metin, kayitsiz) {
+  async function gonder(metin, kayitsiz, gorunen) {
     metin = String(metin || "").trim();
     if (!metin || bekliyor) return;
     if (!oturum) await oturumAc();
     bekliyor = true;
-    balon(metin, "giden" + (kayitsiz ? " kayitsiz" : ""), kayitsiz ? "Kayıtsız numaradan" : "");
+    balon(gorunen || metin, "giden" + (kayitsiz ? " kayitsiz" : ""), kayitsiz ? "Kayıtsız numaradan" : "");
     var y = document.createElement("div"); y.className = "yaziyor"; y.textContent = "yazıyor…"; sohbet.appendChild(y);
     try {
       var r = await fetch("/demo/mesaj", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -211,7 +225,7 @@
       if (r.status === 401) { try { sessionStorage.removeItem("demo_oturum"); } catch (e) {} oturum = null; await oturumAc(); bilgi("Oturum yenilendi, mesajınızı tekrar gönderin."); return; }
       if (!r.ok) { bilgi(v.hata || "Mesaj işlenemedi."); return; }
       if (!v.cevaplar.length) bilgi("Asistan bu mesaja cevap vermedi.");
-      v.cevaplar.forEach(function (c) { balon(c, "gelen"); });
+      v.cevaplar.forEach(function (c, i) { balon(c, "gelen", "", (v.butonlar || [])[i]); });
       ozetYukle();
     } catch (e) { y.remove(); bilgi("Bağlantı sorunu, lütfen tekrar deneyin."); }
     finally { bekliyor = false; }

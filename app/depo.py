@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS taslaklar (
     metin TEXT NOT NULL,
     tur TEXT NOT NULL,
     durum TEXT NOT NULL,
-    hata TEXT
+    hata TEXT,
+    butonlar TEXT
 );
 CREATE TABLE IF NOT EXISTS islem_log (
     id {ID},
@@ -131,6 +132,11 @@ class Depo:
         )
         for komut in [k.strip() for k in sema.split(";") if k.strip()]:
             self._calistir(komut)
+        # önceden açılmış veritabanına sonradan eklenen sütun
+        if self.pg:
+            self._calistir("ALTER TABLE taslaklar ADD COLUMN IF NOT EXISTS butonlar TEXT")
+        elif "butonlar" not in {r["name"] for r in self._calistir("PRAGMA table_info(taslaklar)", getir="hepsi")}:
+            self._calistir("ALTER TABLE taslaklar ADD COLUMN butonlar TEXT")
 
     # --- alt seviye ---
     def _baglan(self):
@@ -293,22 +299,30 @@ class Depo:
         return rows
 
     # --- taslak / giden mesajlar ---
-    def taslak_ekle(self, alici: str, metin: str, tur: str, durum: str) -> int:
+    def taslak_ekle(self, alici: str, metin: str, tur: str, durum: str, butonlar: dict | None = None) -> int:
         r = self._calistir(
-            "INSERT INTO taslaklar (tarih, alici, metin, tur, durum) VALUES (?, ?, ?, ?, ?) RETURNING id",
-            (_simdi(), alici, metin, tur, durum), getir="bir")
+            "INSERT INTO taslaklar (tarih, alici, metin, tur, durum, butonlar) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+            (_simdi(), alici, metin, tur, durum, json.dumps(butonlar, ensure_ascii=False) if butonlar else None), getir="bir")
         return int(r["id"])
 
+    @staticmethod
+    def _taslak(r: dict | None) -> dict | None:
+        if r:
+            r["butonlar"] = json.loads(r["butonlar"]) if r.get("butonlar") else None
+        return r
+
     def taslak_al(self, taslak_id: int) -> dict | None:
-        return self._calistir("SELECT * FROM taslaklar WHERE id = ?", (taslak_id,), getir="bir")
+        return self._taslak(self._calistir("SELECT * FROM taslaklar WHERE id = ?", (taslak_id,), getir="bir"))
 
     def taslak_guncelle(self, taslak_id: int, durum: str, hata: str | None = None) -> None:
         self._calistir("UPDATE taslaklar SET durum = ?, hata = ? WHERE id = ?", (durum, hata, taslak_id))
 
     def taslaklar(self, durum: str | None = None, limit: int = 100) -> list[dict]:
         if durum:
-            return self._calistir("SELECT * FROM taslaklar WHERE durum = ? ORDER BY id DESC LIMIT ?", (durum, limit), getir="hepsi")
-        return self._calistir("SELECT * FROM taslaklar ORDER BY id DESC LIMIT ?", (limit,), getir="hepsi")
+            rows = self._calistir("SELECT * FROM taslaklar WHERE durum = ? ORDER BY id DESC LIMIT ?", (durum, limit), getir="hepsi")
+        else:
+            rows = self._calistir("SELECT * FROM taslaklar ORDER BY id DESC LIMIT ?", (limit,), getir="hepsi")
+        return [self._taslak(r) for r in rows]
 
     # --- log ---
     def log(self, adim: str, girdi=None, cikti=None, sure_ms: int | None = None, hata: str | None = None) -> None:

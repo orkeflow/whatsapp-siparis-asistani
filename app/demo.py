@@ -110,8 +110,8 @@ def demo_kur(app: FastAPI, ayar, depo, katalog, asistan, istemci_adresi) -> None
             katalog.yenile()
         # "kayıtsız numara" denemesi: ziyaretçiye ait ama hiç kaydedilmemiş bir numara
         gonderen = "90539" + tel[-7:] if g.get("kayitsiz") else tel
-        cevaplar = [c["metin"] for c in asistan.mesaj_isle(gonderen, metin) if c["tur"] == "bayi_cevap"]
-        return {"cevaplar": cevaplar}
+        cevaplar = [c for c in asistan.mesaj_isle(gonderen, metin) if c["tur"] == "bayi_cevap"]
+        return {"cevaplar": [c["metin"] for c in cevaplar], "butonlar": [c.get("butonlar") for c in cevaplar]}
 
     @app.get("/demo/ozet")
     def demo_ozet():
