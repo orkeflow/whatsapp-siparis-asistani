@@ -139,11 +139,15 @@ def gelen_mesajlar(govde: dict) -> list[dict]:
 
 # --- giden mesaj yönetimi -----------------------------------------------------
 
+TOPTANCIYA = ("icmal", "yeni_siparis")
+
+
 class Postaci:
     """Asistanın ürettiği cevapları gönderim moduna göre taslağa koyar ya da gönderir.
 
     gonderim_modu = "onay"     -> bayiye giden her mesaj panelde taslak bekler, insan "Gönder"e basar
     gonderim_modu = "otomatik" -> doğrudan gönderilir (kayıt yine tutulur)
+    Toptancının kendisine giden icmal ve sipariş bildirimi onay beklemez.
     Hata bildirimleri yöneticiye (sana) gider; müşteri adına sayılmaz.
     """
 
@@ -165,10 +169,14 @@ class Postaci:
                     continue  # hata zaten log tablosunda ve panelde
                 sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur))
                 continue
-            if tur == "icmal":
+            if tur in TOPTANCIYA:
                 alici = alici or self.k.ayar_degeri("toptanci_telefon") or self.ayar.YONETICI_TELEFON
+                if not alici and tur == "yeni_siparis":
+                    continue  # sipariş zaten panelde
             butonlar = c.get("butonlar")
-            if not alici:
+            if alici and tur in TOPTANCIYA:
+                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur))
+            elif not alici:
                 tid = self.depo.taslak_ekle("eksik", c["metin"], tur, "alici_eksik", butonlar)
                 sonuc.append({"id": tid, "durum": "alici_eksik"})
             elif self.mod() == "otomatik":

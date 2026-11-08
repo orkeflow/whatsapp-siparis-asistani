@@ -131,3 +131,33 @@ def test_eski_veritabanina_dugme_sutunu_eklenir(tmp_path):
     depo = Depo(f"sqlite:///{yol}")
     tid = depo.taslak_ekle("90", "m", "bayi_cevap", "bekliyor", {"tur": "buton", "secenekler": []})
     assert depo.taslak_al(tid)["butonlar"] == {"tur": "buton", "secenekler": []}
+
+
+def test_onaylanan_siparis_toptanciya_bildirilir_ve_onay_beklemez(ortam):
+    asistan, depo, katalog, _ = ortam
+    katalog.ayarlari_kaydet({"toptanci_telefon": "905309990000"})
+    g = SahteGonderici()
+    p = Postaci(Ayar(), katalog, depo, g)
+    yaz(asistan, "10 koli spagetti")
+    cevaplar = asistan.mesaj_isle(BAYI, "onay")
+    bildirim = [c for c in cevaplar if c["tur"] == "yeni_siparis"][0]
+    assert bildirim["alici"] is None and "Spagetti" in bildirim["metin"] and "SP-" in bildirim["metin"]
+    p.ilet(cevaplar)
+    assert [a for a, *_ in g.giden] == ["905309990000"]  # bayi cevabı "onay" modunda taslakta bekler
+    assert [t["tur"] for t in depo.taslaklar("bekliyor")] == ["bayi_cevap"]
+
+
+def test_icmal_onay_modunda_dogrudan_gider(ortam):
+    _, depo, katalog, _ = ortam
+    katalog.ayarlari_kaydet({"toptanci_telefon": "905309990000"})
+    g = SahteGonderici()
+    Postaci(Ayar(), katalog, depo, g).ilet([{"alici": None, "metin": "rapor", "tur": "icmal"}])
+    assert g.giden[0][:2] == ("905309990000", "rapor")
+
+
+def test_rapor_numarasi_yoksa_siparis_bildirimi_atlanir(ortam):
+    asistan, depo, katalog, _ = ortam
+    p = Postaci(Ayar(YONETICI_TELEFON=""), katalog, depo, SahteGonderici())
+    yaz(asistan, "10 koli spagetti")
+    p.ilet(asistan.mesaj_isle(BAYI, "onay"))
+    assert all(t["tur"] == "bayi_cevap" for t in depo.taslaklar())

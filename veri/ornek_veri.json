@@ -62,7 +62,8 @@
     {"anahtar": "iptal", "metin": "Siparişiniz iptal edildi. Yeni sipariş için ürünleri yazabilirsiniz."},
     {"anahtar": "bos_sepet", "metin": "Sepetinizde ürün kalmadı. Yeni sipariş için ürünleri yazabilirsiniz."},
     {"anahtar": "hata", "metin": "Kısa bir sorun oluştu, mesajınızı işleyemedim. Lütfen birkaç dakika sonra tekrar yazın."},
-    {"anahtar": "icmal", "metin": "Gün sonu icmali ({tarih})\nSipariş sayısı: {siparis_sayisi}\nToplam tutar: {toplam} TL\nEn çok istenen ürün: {en_cok_urun}\n\nBayi bazında:\n{bayiler}"}
+    {"anahtar": "icmal", "metin": "Gün sonu icmali ({tarih})\nSipariş sayısı: {siparis_sayisi}\nToplam tutar: {toplam} TL\nEn çok istenen ürün: {en_cok_urun}\n\nBayi bazında:\n{bayiler}"},
+    {"anahtar": "yeni_siparis", "metin": "Yeni sipariş: {siparis_no}\nBayi: {bayi}\n{kalemler}\nToplam: {toplam} TL"}
   ],
   "Ayarlar": [
     {"anahtar": "firma_adi", "deger": "Whatsapp Sipariş Asistanı"},

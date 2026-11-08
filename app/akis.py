@@ -63,10 +63,12 @@ class Asistan:
             self.depo.log("mesaj_isle", {"telefon": telefon, "metin": metin, "mesaj_id": mesaj_id},
                           cevaplar, int((time.perf_counter() - bas) * 1000), hata)
         sonuc = []
-        for c in cevaplar:  # cevap düz metin ya da {"metin", "butonlar"}
+        for c in cevaplar:  # cevap düz metin ya da {"metin", "butonlar", "tur"}
             c = c if isinstance(c, dict) else {"metin": c}
             if c["metin"]:
-                sonuc.append({"alici": telefon, "metin": c["metin"], "tur": "bayi_cevap", "butonlar": c.get("butonlar")})
+                tur = c.get("tur", "bayi_cevap")  # bayi_cevap dışındakinin alıcısını Postacı bulur
+                sonuc.append({"alici": telefon if tur == "bayi_cevap" else None, "metin": c["metin"], "tur": tur,
+                              "butonlar": c.get("butonlar")})
         if hata:
             sonuc.append({"alici": None, "metin": f"Sipariş hattında hata: {hata.splitlines()[0]}\nBayi: {telefon}\nMesaj: {metin[:200]}", "tur": "hata_bildirimi"})
         return sonuc
@@ -348,7 +350,10 @@ class Asistan:
         self.depo.log("siparis_kaydedildi", {"telefon": tel}, {"siparis_no": no, "toplam": h["toplam"]})
         self.k.yenile()  # stok düştü
         anahtar = "onaylandi" if mesai else "onaylandi_mesai_disi"
-        return [self.k.mesaj(anahtar, siparis_no=no, toplam=para(h["toplam"]))]
+        kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" for k in h["kalemler"])
+        return [self.k.mesaj(anahtar, siparis_no=no, toplam=para(h["toplam"])),
+                {"tur": "yeni_siparis", "metin": self.k.mesaj("yeni_siparis", siparis_no=no, bayi=bayi["bayi_adi"],
+                                                              kalemler=kalemler, toplam=para(h["toplam"]))}]
 
     # ------------------------------------------------------------------ icmal
     def icmal(self, gun: str | None = None) -> str:

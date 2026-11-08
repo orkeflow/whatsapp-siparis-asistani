@@ -4,7 +4,7 @@ Bayiler WhatsApp'tan serbest metinle sipariş yazar ("5 koli spagetti, 2 çuval 
 Asistan ürünleri eşleştirir, belirsiz kalemi numaralı seçenekle sorar, stok ve iskonto
 hesaplar, özet gönderir; bayi **Onayla** düğmesine basınca (ya da ONAY yazınca) siparişi numaralı olarak
 kaydeder. Seçim soruları WhatsApp düğmesi ya da listesiyle cevaplanır.
-Gün sonunda toptancıya icmal hazırlar (iptal edilen siparişler sayılmaz). Müşteri her şeyi tek sayfalık panelden görür.
+Her onaylanan siparişi toptancıya anında bildirir, gün sonunda icmal hazırlar (iptal edilen siparişler sayılmaz). Müşteri her şeyi tek sayfalık panelden görür.
 
 ## Parçalar
 
@@ -33,7 +33,8 @@ tests/                  otomatik denemeler
 ## Kurallar nasıl sağlanıyor
 
 - **Müşteri adına gönderim yok:** `gonderim_modu=onay` iken (panelde Firma bilgileri, yalnız yönetici değiştirir) bayiye giden her
-  mesaj panelde taslak bekler, "Gönder"e basılınca gider. `otomatik` yapılırsa doğrudan gider.
+  mesaj panelde taslak bekler, "Gönder"e basılınca gider. `otomatik` yapılırsa doğrudan gider. Toptancının kendisine
+  giden yeni sipariş bildirimi ve icmal her iki modda da doğrudan gider (rapor numarası yoksa bildirim atlanır).
 - **Mükerrer yok:** Meta mesaj kimliği bir kez işlenir; her sepetin tekil kimliği ikinci onayı
   engeller; aynı gün aynı içerikli sipariş özetinde uyarı çıkar. Özetteki "Onayla" düğmesi sepetin o anki
   içeriğine bağlıdır: eski özetin düğmesi sipariş açmaz, güncel özet yeniden gönderilir.
@@ -71,5 +72,5 @@ abonelik alanı `messages`.
 
 - Onaylanan sipariş stoktan düşer (stok eksiye inmez); panelde iptal edilen siparişin stoğu geri eklenir. Stoğu boş bırakılan ürünlerde stok takibi yapılmaz.
 - Sesli mesaj ve fotoğraf okunmaz; bayiden yazılı mesaj istenir.
-- Gün sonu icmali, toptancı son 24 saatte hatta yazmadıysa Meta kuralı gereği onaylı şablon
+- Gün sonu icmali ve yeni sipariş bildirimi, toptancı son 24 saatte hatta yazmadıysa Meta kuralı gereği onaylı şablon
   mesaj gerektirir (gerçek müşteriye geçerken şablon onaylatılır).

@@ -45,6 +45,7 @@ MESAJ_ACIKLAMALARI = {
     "bos_sepet": ("Sepette ürün kalmayınca", ""),
     "hata": ("Sistem hatasında bayiye giden mesaj", ""),
     "icmal": ("Gün sonu raporu", "{tarih} {siparis_sayisi} {toplam} {en_cok_urun} {bayiler}"),
+    "yeni_siparis": ("Toptancıya her yeni sipariş bildirimi", "{siparis_no} {bayi} {kalemler} {toplam}"),
 }
 
 
