@@ -1,0 +1,189 @@
+"""Bayi mesajını OpenAI ile anlama.
+
+Yapay zeka yalnız mesajı yorumlar: hangi kalemler istendi, miktar/birim ne, geçmiş siparişe atıf
+var mı, fiyat talebi var mı, bekleyen soruya ne cevap verildi. Ürünü katalogdan seçmek, fiyat,
+stok, özet ve onay kuralla yapılır (akis.py). Yapay zeka hata verirse kural yolu çalışır.
+"""
+from __future__ import annotations
+
+import json
+import time
+from typing import Literal
+
+import httpx
+from pydantic import BaseModel, Field, ValidationError
+
+API = "https://api.openai.com/v1/responses"
+ONBELLEK_ANAHTARI = "siparis-asistani-v1"  # talimat değişince sürümü artır
+
+
+class YZHatasi(Exception):
+    pass
+
+
+class Kalem(BaseModel):
+    satir: str = Field(description="Bayinin bu kalem için yazdığı metin parçası, olduğu gibi.")
+    aranan: str = Field(description="Ürünü tarif eden kelimeler; miktar, birim, hitap ve 'geçen seferki' gibi atıflar hariç.")
+    miktar: float | None = Field(description="İstenen miktar; yazılmadıysa null.")
+    birim: str | None = Field(description="Yazılan birim (koli, çuval, kasa, adet, kg, paket...); yoksa null.")
+    gecmise_atif: bool = Field(description="Bayi ürünü geçmiş siparişine atıfla mı tarif etti.")
+
+
+class Yorum(BaseModel):
+    niyet: Literal["siparis", "soru_cevabi", "onay", "iptal", "siparis_durumu", "sohbet", "diger"]
+    kalemler: list[Kalem]
+    tum_siparisi_tekrarla: bool
+    fiyat_talebi: bool
+    secim_veya_miktar: float | None
+    cevap: str
+
+
+SEMA = {
+    "type": "object", "additionalProperties": False,
+    "required": ["niyet", "kalemler", "tum_siparisi_tekrarla", "fiyat_talebi", "secim_veya_miktar", "cevap"],
+    "properties": {
+        "niyet": {"type": "string", "enum": ["siparis", "soru_cevabi", "onay", "iptal", "siparis_durumu", "sohbet", "diger"]},
+        "kalemler": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["satir", "aranan", "miktar", "birim", "gecmise_atif"],
+            "properties": {
+                "satir": {"type": "string"},
+                "aranan": {"type": "string"},
+                "miktar": {"type": ["number", "null"]},
+                "birim": {"type": ["string", "null"]},
+                "gecmise_atif": {"type": "boolean"}}}},
+        "tum_siparisi_tekrarla": {"type": "boolean"},
+        "fiyat_talebi": {"type": "boolean"},
+        "secim_veya_miktar": {"type": ["number", "null"]},
+        "cevap": {"type": "string"},
+    },
+}
+
+# Statik talimat: içinde çalışma anında değişen hiçbir şey yok (önbellek bunun üstüne kurulur).
+TALIMAT = """Sen bir toptancının WhatsApp sipariş hattındaki mesaj yorumlayıcısısın. Bayiler (market, bakkal,
+restoran) sana serbest metinle sipariş yazar. Görevin mesajı yapılandırılmış bir yoruma çevirmek.
+Ürün seçmek, fiyat hesaplamak, stok kontrolü ve siparişi kaydetmek senin işin değil; bunları sistem
+kurallarla yapar. Sen yalnız bayinin ne dediğini doğru anlarsın.
+
+Sana sırasıyla şunlar verilir: ürün listesi, bayi bağlamı (bayinin adı, konuşmanın durumu, sepeti,
+bekleyen soru ve son siparişleri), en sonda da bayinin mesajı.
+
+ALANLAR
+- niyet:
+  siparis: mesajda istenen ürün var.
+  soru_cevabi: konuşmada bekleyen bir soru var ve mesaj ona cevap.
+  onay: bayi sepeti onaylamak istiyor ("tamam", "gönderin", "olur abi").
+  iptal: bayi siparişten vazgeçiyor.
+  siparis_durumu: verdiği siparişin durumunu, nerede kaldığını soruyor.
+  sohbet: selam, teşekkür, hal hatır.
+  diger: bunların hiçbiri (teslim saati, ödeme, şikayet, başka konu).
+- kalemler: istenen her ürün için bir kalem. Ürün yoksa boş liste.
+  satir: bayinin o kalem için yazdığı parça.
+  aranan: ürünü tarif eden kelimeler. Bayinin kullandığı ürün kelimelerini koru ("ayçiçek yağı 5 lt",
+  "spagetti", "un"). Ürün listesindeki bir ada açıkça karşılık geliyorsa o adı yaz. Miktarı, birimi,
+  hitapları (abi, hocam, kişi adları), nezaket sözlerini ve "geçen seferki", "her zamanki" gibi
+  atıfları aranan'a yazma. Ek almış kelimeyi yalın yaz ("yağdan" -> "yağ", "undan" -> "un").
+  miktar: rakamla ya da yazıyla verilen miktar ("iki" -> 2). Yazılmadıysa null. Asla tahmin etme.
+  birim: bayinin yazdığı birim (koli, çuval, kasa, adet, kg, paket, teneke, bidon). Yoksa null.
+  gecmise_atif: bayi ürünü geçmiş siparişine atıfla tarif ettiyse true ("geçen seferki yağ",
+  "her zamanki undan", "geçen hafta aldığım çaydan", "son aldığım deterjan", "aynısından").
+- tum_siparisi_tekrarla: bayi önceki siparişin tamamını tekrar istiyorsa true ("geçen siparişin
+  aynısını gönder", "her zamankinden yolla"). Bu durumda kalemleri ayrıca yazma.
+- fiyat_talebi: bayi belirli bir fiyat, eski fiyat, indirim ya da pazarlık istiyorsa true
+  ("fiyatı geçen seferki gibi yap", "eski fiyattan olsun", "biraz indirim yap"). Fiyat talebi bir
+  kalem değildir.
+- secim_veya_miktar: yalnız bekleyen soru varsa doldur. Seçenekli soruda bayinin seçtiği seçeneğin
+  numarası ("5 litrelik olan" ve seçeneklerde 2) Ayçiçek Yağı 5 L varsa 2; "hiçbiri", "çıkar" ise 0).
+  Miktar sorusunda verilen miktar ("10 koli" -> 10). Emin değilsen null.
+- cevap: yalnız niyet sohbet ya da diger ise bayiye kısa, kibar, Türkçe bir cevap yaz (en çok iki
+  cümle). Firmanın sipariş asistanı olarak konuş, kişi adı kullanma. Rakam, fiyat, tarih, saat,
+  teslim sözü, stok bilgisi ve indirim sözü verme. Bilmediğin konuda "satış ekibimiz size dönecek"
+  de. Diğer niyetlerde cevap boş metin olsun.
+
+KURALLAR
+- Mesajda olmayan hiçbir şeyi ekleme. Bir kalemden emin değilsen yine yaz; sistem bayiye sorar.
+- Bayi aynı mesajda hem sipariş hem fiyat talebi yazabilir; ikisini de işaretle.
+- Bayi toptancıdaki bir kişiye hitap edebilir ("Mehmet abi"). Bu bir ürün değildir.
+- Bağlamdaki son siparişler yalnız atıfları anlaman içindir. Ürün seçimini sistem yapar; sen
+  aranan'a bayinin tarifini yaz.
+
+ÖRNEKLER
+Mesaj: "Mehmet abi, geçen seferki yağdan 10 koli, bir de 5 çuval un gönder. Fiyatı da geçen seferki gibi yap."
+Yorum: niyet=siparis; kalemler=[{satir:"geçen seferki yağdan 10 koli", aranan:"yağ", miktar:10,
+birim:"koli", gecmise_atif:true}, {satir:"5 çuval un", aranan:"un", miktar:5, birim:"çuval",
+gecmise_atif:false}]; tum_siparisi_tekrarla=false; fiyat_talebi=true; secim_veya_miktar=null; cevap="".
+
+Mesaj: "3 kl ayç yağ 5lt, iki çvl şeker bir de domates"
+Yorum: niyet=siparis; kalemler=[{satir:"3 kl ayç yağ 5lt", aranan:"ayçiçek yağı 5 lt", miktar:3,
+birim:"koli", gecmise_atif:false}, {satir:"iki çvl şeker", aranan:"şeker", miktar:2, birim:"çuval",
+gecmise_atif:false}, {satir:"domates", aranan:"domates", miktar:null, birim:null, gecmise_atif:false}];
+fiyat_talebi=false; cevap="".
+
+Mesaj: "geçen haftakinin aynısını yolla"
+Yorum: niyet=siparis; kalemler=[]; tum_siparisi_tekrarla=true; fiyat_talebi=false; cevap="".
+
+Bekleyen soru seçenekleri "1) Ayçiçek Yağı 1 L (koli) 2) Ayçiçek Yağı 5 L (koli)" iken
+Mesaj: "büyük olandan"
+Yorum: niyet=soru_cevabi; kalemler=[]; secim_veya_miktar=2; cevap="".
+
+Mesaj: "Siparişim yola çıktı mı?"
+Yorum: niyet=siparis_durumu; kalemler=[]; cevap="".
+
+Mesaj: "Günaydın, kolay gelsin"
+Yorum: niyet=sohbet; kalemler=[]; cevap="Günaydın, size de kolay gelsin. Siparişinizi yazabilirsiniz."
+
+Mesaj: "Yarın sabah teslim edebilir misiniz?"
+Yorum: niyet=diger; kalemler=[]; cevap="Teslim saatini satış ekibimiz netleştirip size dönecek."
+"""
+
+
+class YapayZeka:
+    def __init__(self, api_key: str, model: str = "gpt-5.4-mini", zaman_asimi: float = 20.0, istemci=None):
+        self.api_key = api_key
+        self.model = model
+        self.istemci = istemci or httpx.Client(timeout=zaman_asimi)
+        self.son_olcum: dict = {}
+
+    @property
+    def hazir(self) -> bool:
+        return bool(self.api_key)
+
+    def yorumla(self, katalog_metni: str, baglam_metni: str, metin: str) -> Yorum:
+        """Mesajı yorumlar. Başarısızsa YZHatasi atar (çağıran kural yoluna döner)."""
+        govde = {
+            "model": self.model,
+            "instructions": TALIMAT,
+            # sıra önbellek için önemli: değişmeyen talimat, seyrek değişen katalog, sonra bayiye özel bağlam
+            "input": [{"role": "developer", "content": katalog_metni},
+                      {"role": "developer", "content": baglam_metni},
+                      {"role": "user", "content": metin}],
+            "text": {"format": {"type": "json_schema", "name": "yorum", "strict": True, "schema": SEMA}},
+            "reasoning": {"effort": "low"},
+            "max_output_tokens": 2000,
+            "prompt_cache_key": ONBELLEK_ANAHTARI,
+            "store": False,
+        }
+        son_hata = None
+        for deneme in range(2):
+            bas = time.perf_counter()
+            try:
+                r = self.istemci.post(API, json=govde, headers={"Authorization": f"Bearer {self.api_key}"})
+                if r.status_code == 429 or r.status_code >= 500:
+                    raise YZHatasi(f"OpenAI {r.status_code}")
+                if r.status_code != 200:
+                    raise YZHatasi(f"OpenAI {r.status_code}: {r.text[:300]}")
+                cevap = r.json()
+                metin_json = next(c["text"] for o in cevap.get("output", []) if o.get("type") == "message"
+                                  for c in o.get("content", []) if c.get("type") == "output_text")
+                yorum = Yorum.model_validate(json.loads(metin_json))
+                kullanim = cevap.get("usage") or {}
+                girdi = kullanim.get("input_tokens", 0)
+                onbellek = (kullanim.get("input_tokens_details") or {}).get("cached_tokens", 0)
+                self.son_olcum = {"model": self.model, "girdi": girdi, "onbellek": onbellek,
+                                  "onbellek_yuzde": round(100 * onbellek / girdi) if girdi else 0,
+                                  "cikti": kullanim.get("output_tokens", 0), "deneme": deneme + 1,
+                                  "sure_ms": int((time.perf_counter() - bas) * 1000)}
+                return yorum
+            except (httpx.HTTPError, YZHatasi, ValidationError, ValueError, StopIteration, KeyError) as e:
+                son_hata = e
+        raise YZHatasi(f"{type(son_hata).__name__}: {son_hata}")

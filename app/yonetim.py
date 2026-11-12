@@ -46,6 +46,13 @@ MESAJ_ACIKLAMALARI = {
     "hata": ("Sistem hatasında bayiye giden mesaj", ""),
     "icmal": ("Gün sonu raporu", "{tarih} {siparis_sayisi} {toplam} {en_cok_urun} {bayiler}"),
     "yeni_siparis": ("Toptancıya her yeni sipariş bildirimi", "{siparis_no} {bayi} {kalemler} {toplam}"),
+    "gecmis_secim_sorusu": ("\"Geçen seferki\" denince geçmişte birden fazla uyan ürün varsa", "{satir} {secenekler}"),
+    "gecmiste_yok": ("\"Geçen seferki\" denince geçmişte uyan ürün yoksa", "{satir}"),
+    "fiyat_talebi_notu": ("Bayi eski fiyatı isteyince özete eklenen not", ""),
+    "onay_hatirlat": ("Bayi onayı düğme ya da ONAY dışında yazınca", ""),
+    "siparis_durumu": ("Bayi siparişinin durumunu sorunca", "{siparisler}"),
+    "siparis_durumu_yok": ("Durum sorulduğunda kayıtlı sipariş yoksa", ""),
+    "yeni_siparis_fiyat_notu": ("Bayi eski fiyatı istediyse toptancı bildirimine eklenen not", ""),
 }
 
 

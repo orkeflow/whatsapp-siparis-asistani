@@ -24,6 +24,8 @@ from .katalog import Katalog, ornek_veri_yukle, telefon_normalize, varsayilan_me
 from . import yonetim
 from .yonetim import DogrulamaHatasi
 from .oturum import CEREZ, SURE_SN, Oturum
+from .yapay_zeka import YapayZeka
+from .muhasebe import PROGRAMLAR, Kasa, baglanti_dogrula, maskele
 from .mesajlasma import Postaci, gelen_mesajlar, gonderici_olustur, imza_dogru, kapso_gelen_mesajlar, kapso_imza_dogru
 
 ayar = Ayar()
@@ -32,7 +34,9 @@ if depo.katalog_bos_mu():
     # ilk açılış: mesaj metinleri ve ayarlar her zaman, örnek ürün/bayi yalnız ORNEK_VERI=evet ise
     ornek_veri_yukle(depo, sadece_ayar_ve_mesaj=os.getenv("ORNEK_VERI", "").lower() != "evet")
 katalog = Katalog(depo)
-asistan = Asistan(katalog, depo, ayar.SAAT_DILIMI)
+asistan = Asistan(katalog, depo, ayar.SAAT_DILIMI,
+                  yz=YapayZeka(ayar.OPENAI_API_KEY, ayar.OPENAI_MODEL) if ayar.yapay_zeka_acik else None)
+kasa = Kasa(ayar.SIFRELEME_ANAHTARI)
 postaci = Postaci(ayar, katalog, depo, gonderici_olustur(ayar))
 zamanlayici = BackgroundScheduler(timezone=ayar.SAAT_DILIMI)
 PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
@@ -65,7 +69,8 @@ async def omur(app: FastAPI):
         from .demo import demo_sifirla
         zamanlayici.add_job(lambda: demo_sifirla(depo, katalog), "cron", hour=4, minute=0, id="demo_sifirla", coalesce=True)
     zamanlayici.start()
-    depo.log("sunucu_basladi", {"katalog": katalog.kaynak, "whatsapp": ayar.whatsapp_hazir, "mod": postaci.mod()})
+    depo.log("sunucu_basladi", {"katalog": katalog.kaynak, "whatsapp": ayar.whatsapp_hazir, "mod": postaci.mod(),
+                                "yapay_zeka": ayar.OPENAI_MODEL if ayar.yapay_zeka_acik else "kapali"})
     yield
     zamanlayici.shutdown(wait=False)
 
@@ -360,6 +365,51 @@ async def firma_kaydet(request: Request, rol: str = Depends(panel_yetki)):
     degisen = {k: v for k, v in temiz.items() if str(eski.get(k, "")) != v}
     depo.log("firma_bilgisi", {"rol": rol}, degisen)
     return _firma_bilgisi()
+
+
+# ------------------------------------------------- muhasebe bağlantıları
+def _muhasebe_listesi() -> dict:
+    liste = []
+    for b in depo.muhasebe_baglantilari():
+        gizli = kasa.coz(b["gizli"]) if kasa.hazir else {}
+        liste.append({"program": b["program"], "program_adi": PROGRAMLAR.get(b["program"], b["program"]),
+                      "adres": b["adres"], "kullanici": b["kullanici"], "firma_kodu": b["firma_kodu"],
+                      "api_anahtari": maskele(gizli.get("api_anahtari", "")), "sifre": "••••" if gizli.get("sifre") else "",
+                      "okunamadi": kasa.hazir and not gizli, "guncellendi": b["guncellendi"]})
+    return {"hazir": kasa.hazir, "programlar": PROGRAMLAR, "baglantilar": liste}
+
+
+@app.get("/panel/muhasebe", dependencies=[Depends(panel_yetki)])
+def muhasebe_getir():
+    return _muhasebe_listesi()
+
+
+@app.post("/panel/muhasebe")
+async def muhasebe_kaydet(request: Request, rol: str = Depends(panel_yetki)):
+    if not kasa.hazir:
+        return JSONResponse({"hatalar": {"genel": "Sunucuda şifreleme anahtarı tanımlı değil, bilgiler kaydedilemez."}}, status_code=503)
+    try:
+        gelen = await request.json()
+    except ValueError:
+        return JSONResponse({"hatalar": {"genel": "Form okunamadı."}}, status_code=400)
+    gelen = gelen if isinstance(gelen, dict) else {}
+    eski = next((b for b in depo.muhasebe_baglantilari() if b["program"] == gelen.get("program")), None)
+    eski_gizli = kasa.coz(eski["gizli"]) if eski else {}
+    temiz, hatalar = baglanti_dogrula(gelen, yeni=not eski_gizli)
+    if hatalar:
+        return JSONResponse({"hatalar": hatalar}, status_code=422)
+    # boş bırakılan gizli alan eskisini korur
+    gizli = {a: temiz[a] or eski_gizli.get(a, "") for a in ("api_anahtari", "sifre")}
+    depo.muhasebe_kaydet({**{a: temiz[a] for a in ("program", "adres", "kullanici", "firma_kodu")}, "gizli": kasa.sifrele(gizli)})
+    depo.log("muhasebe_kaydet", {"rol": rol, "program": temiz["program"]}, "kaydedildi")  # değerler loglanmaz
+    return _muhasebe_listesi()
+
+
+@app.post("/panel/muhasebe/{program}/sil")
+def muhasebe_sil(program: str, rol: str = Depends(panel_yetki)):
+    depo.muhasebe_sil(program)
+    depo.log("muhasebe_sil", {"rol": rol, "program": program}, "silindi")
+    return _muhasebe_listesi()
 
 
 @app.post("/panel/taslak/{taslak_id}/gonder", dependencies=[Depends(panel_yetki)])

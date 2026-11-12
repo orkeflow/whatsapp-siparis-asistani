@@ -41,6 +41,21 @@ class Ayar:
     DEMO_MODU: bool = field(default_factory=lambda: _e("DEMO_MODU", "hayir").lower() in ("evet", "1", "true"))
     TEST_UCU_ACIK: bool = field(default_factory=lambda: _e("TEST_UCU_ACIK", "hayir").lower() in ("evet", "1", "true"))
 
+    # Yapay zeka (OpenAI): bayi mesajını anlar. Anahtar yoksa ya da YAPAY_ZEKA=kapali ise yalnız kural yolu çalışır.
+    # Herkese açık demoda varsayılan kapalı (YAPAY_ZEKA=acik yazılırsa açılır).
+    OPENAI_API_KEY: str = field(default_factory=lambda: _e("OPENAI_API_KEY"))
+    OPENAI_MODEL: str = field(default_factory=lambda: _e("OPENAI_MODEL", "gpt-5.4-mini"))
+    YAPAY_ZEKA: str = field(default_factory=lambda: _e("YAPAY_ZEKA").lower())
+
+    # Muhasebe programı anahtarlarını veritabanında şifreler. En az 32 karakter, rastgele; değişirse eski kayıtlar okunamaz.
+    SIFRELEME_ANAHTARI: str = field(default_factory=lambda: _e("SIFRELEME_ANAHTARI"))
+
+    @property
+    def yapay_zeka_acik(self) -> bool:
+        if not self.OPENAI_API_KEY or self.YAPAY_ZEKA == "kapali":
+            return False
+        return self.YAPAY_ZEKA == "acik" or not self.DEMO_MODU
+
     @property
     def whatsapp_hazir(self) -> bool:
         if self.GONDERIM_YOLU == "kapso":

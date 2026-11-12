@@ -11,11 +11,13 @@ Her onaylanan siparişi toptancıya anında bildirir, gün sonunda icmal hazırl
 | Parça | Görevi |
 |---|---|
 | Railway | Sunucu (FastAPI) + Postgres: ürünler, bayiler, mesaj metinleri, ayarlar, siparişler, konuşma durumu, taslaklar, log |
+| OpenAI | Bayi mesajını anlar (`gpt-5.4-mini`): kalemler, "geçen seferki" atfı, fiyat talebi, yazılı seçim, sohbet ve durum sorusu |
 | Kapso | WhatsApp (Meta resmi altyapısı üzerinde): gelen mesaj `/webhook/kapso`, giden mesaj, müşteri bağlantı linki |
 | Panel | Müşteri her şeyi buradan yönetir: Özet, Siparişler, Ürünler, Bayiler, Mesaj metinleri, Firma bilgileri; Excel ile toplu yükleme/indirme |
 
 ```
 app/
+  yapay_zeka.py   OpenAI ile mesajı yapılandırılmış yoruma çevirir (ürün seçmez, fiyat vermez)
   eslestirme.py   serbest metni satır/miktar/birim/ürüne çevirir, eş anlamlı + yazım hatası eşleştirme
   akis.py         konuşma: kayıt kontrolü, soru, stok, özet, onay, kayıt, icmal
   katalog.py      ürün/bayi/mesaj/ayar okuma (veritabanı), önbellek; örnek veri yükleme
@@ -39,6 +41,15 @@ tests/                  otomatik denemeler
   engeller; aynı gün aynı içerikli sipariş özetinde uyarı çıkar. Özetteki "Onayla" düğmesi sepetin o anki
   içeriğine bağlıdır: eski özetin düğmesi sipariş açmaz, güncel özet yeniden gönderilir.
 - **Tahmin yok:** Eşleşme kesin değilse numaralı seçenek sorulur. Fiyat/stok boşsa "eksik" yazılır.
+- **Yapay zeka yalnız anlar:** OpenAI mesajı yorumlar; ürünü listeden seçmek, fiyat, stok, özet ve onay kuralla
+  yapılır. Yapay zekanın serbest cevabı yalnız sohbet ve konu dışı sorularda gider, rakam içeriyorsa gönderilmez
+  (fiyat, saat, teslim sözü veremez). Onay niyeti sipariş açmaz, özet düğmeyle yeniden gelir. OpenAI hata verir ya
+  da anahtar yoksa kural yolu çalışır; her çağrı `islem_log`'a `yapay_zeka` adımıyla (token, önbellek oranı) yazılır.
+  Kapatmak için `YAPAY_ZEKA=kapali`. Demoda varsayılan kapalı.
+- **"Geçen seferki":** "geçen seferki yağdan 10 koli" bayinin son 10 siparişinde (180 gün, iptaller hariç) aranır;
+  ürünü içeren en son siparişte tek ürün varsa sepete "geçen siparişinizden: SP-…" notuyla girer, birden çoksa
+  yalnız onlar sorulur, yoksa söylenir ve yalnız tarife uyan ürünler sorulur. "Eski fiyattan" talebinde fiyat
+  değişmez: özete eski/yeni fiyat notu, toptancı bildirimine "bayi eski fiyatı istedi" notu düşer.
 - **Çökme yok:** Her mesaj ayrı yakalanır, `islem_log` tablosuna yazılır, `YONETICI_TELEFON`'a
   bildirilir, panelde "Son hatalar"da görünür.
 - **Anahtarlar** yalnız `.env` (yerel) ve Railway değişkenlerinde.

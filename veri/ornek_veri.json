@@ -63,7 +63,14 @@
     {"anahtar": "bos_sepet", "metin": "Sepetinizde ürün kalmadı. Yeni sipariş için ürünleri yazabilirsiniz."},
     {"anahtar": "hata", "metin": "Kısa bir sorun oluştu, mesajınızı işleyemedim. Lütfen birkaç dakika sonra tekrar yazın."},
     {"anahtar": "icmal", "metin": "Gün sonu icmali ({tarih})\nSipariş sayısı: {siparis_sayisi}\nToplam tutar: {toplam} TL\nEn çok istenen ürün: {en_cok_urun}\n\nBayi bazında:\n{bayiler}"},
-    {"anahtar": "yeni_siparis", "metin": "Yeni sipariş: {siparis_no}\nBayi: {bayi}\n{kalemler}\nToplam: {toplam} TL"}
+    {"anahtar": "yeni_siparis", "metin": "Yeni sipariş: {siparis_no}\nBayi: {bayi}\n{kalemler}\nToplam: {toplam} TL"},
+    {"anahtar": "gecmis_secim_sorusu", "metin": "\"{satir}\" için geçmiş siparişlerinizde birden fazla ürün var. Hangisini istiyorsunuz? Rakamla cevaplayın:\n{secenekler}\n0) Bu kalemi çıkar"},
+    {"anahtar": "gecmiste_yok", "metin": "\"{satir}\": geçmiş siparişlerinizde buna uyan bir ürün bulamadım, ürün listemizden bakıyorum."},
+    {"anahtar": "fiyat_talebi_notu", "metin": "Fiyat talebinizi firmaya ilettim. Özetteki fiyatlar bugünkü liste fiyatıdır. Farklı bir fiyat uygulanacaksa satış ekibimiz size dönecek."},
+    {"anahtar": "onay_hatirlat", "metin": "Siparişi onaylamak için aşağıdaki Onayla düğmesine basın ya da ONAY yazın."},
+    {"anahtar": "siparis_durumu", "metin": "Son siparişleriniz:\n{siparisler}"},
+    {"anahtar": "siparis_durumu_yok", "metin": "Kayıtlı bir siparişiniz görünmüyor. Sipariş vermek için ürünleri miktarıyla yazabilirsiniz."},
+    {"anahtar": "yeni_siparis_fiyat_notu", "metin": "Not: Bayi geçen siparişteki fiyatın uygulanmasını istedi."}
   ],
   "Ayarlar": [
     {"anahtar": "firma_adi", "deger": "Whatsapp Sipariş Asistanı"},

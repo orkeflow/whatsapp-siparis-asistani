@@ -145,7 +145,7 @@
   <div class="durum"><span id="durum">Yükleniyor...</span><button type="button" class="ust-dugme" id="firma-ac">Firma bilgileri</button><a class="cikis" href="/cikis">Çıkış</a></div>
 </header>
 <nav class="sekmeler" aria-label="Bölümler">
-  <a href="#ozet" data-sekme="ozet">Özet</a><a href="#siparisler" data-sekme="siparisler">Siparişler</a><a href="#urunler" data-sekme="urunler">Ürünler</a><a href="#bayiler" data-sekme="bayiler">Bayiler</a><a href="#mesajlar" data-sekme="mesajlar">Mesaj metinleri</a>
+  <a href="#ozet" data-sekme="ozet">Özet</a><a href="#siparisler" data-sekme="siparisler">Siparişler</a><a href="#urunler" data-sekme="urunler">Ürünler</a><a href="#bayiler" data-sekme="bayiler">Bayiler</a><a href="#mesajlar" data-sekme="mesajlar">Mesaj metinleri</a><a href="#muhasebe" data-sekme="muhasebe">Muhasebe</a>
 </nav>
 <dialog id="firma-penceresi" aria-labelledby="firma-baslik">
   <form id="firma-formu" method="dialog" novalidate>
@@ -234,6 +234,15 @@
   </section>
  </div>
 
+ <div class="sekme" id="sekme-muhasebe" hidden>
+  <section>
+    <div class="arac"><span class="bosluk"></span><button class="ana" id="m-yeni">Bağlantı ekle</button></div>
+    <p class="kalem" style="margin:0 0 8px">Muhasebe programınızın bağlantı bilgilerini buraya girin. API anahtarı ve şifre şifrelenerek saklanır, kaydettikten sonra tamamı bir daha gösterilmez. Değiştirmek için yenisini yazmanız yeterli.</p>
+    <div class="genel-hata" id="m-uyari" role="alert"></div>
+    <div class="tablo" id="y-muhasebe"></div>
+  </section>
+ </div>
+
  <div class="sekme" id="sekme-mesajlar" hidden>
   <section>
     <p class="kalem" style="margin:0 0 4px">Bayilere giden cevapları buradan değiştirebilirsiniz. Süslü parantez içindeki alanlar (örneğin {toplam}) mesaj gönderilirken gerçek bilgiyle dolar. Her mesajda {firma} ve {firma_telefon} de kullanılabilir.</p>
@@ -268,6 +277,22 @@
       <div class="alan" data-alan="telefon"><label for="b-tel">WhatsApp numarası *</label><input id="b-tel" type="tel" inputmode="tel" placeholder="05XX XXX XX XX"><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="iskonto_orani"><label for="b-isk">İskonto (%)</label><input id="b-isk" inputmode="decimal" placeholder="0"><div class="hata-yazi"></div></div>
       <div class="alan tam" data-alan="aktif"><label for="b-aktif">Durum</label><select id="b-aktif"><option value="evet">Aktif, sipariş verebilir</option><option value="hayir">Pasif, sipariş veremez</option></select><div class="hata-yazi"></div></div>
+    </div>
+    <div class="genel-hata" data-genel role="alert"></div>
+    <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Kaydet</button></div>
+  </form>
+</dialog>
+
+<dialog id="muhasebe-penceresi" aria-labelledby="muhasebe-baslik">
+  <form id="muhasebe-formu" novalidate>
+    <h2 id="muhasebe-baslik">Muhasebe bağlantısı</h2>
+    <div class="alanlar">
+      <div class="alan tam" data-alan="program"><label for="m-program">Muhasebe programı *</label><select id="m-program"></select><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="adres"><label for="m-adres">API adresi</label><input id="m-adres" inputmode="url" maxlength="300" autocomplete="off" placeholder="https://..."><small>Programınızın ya da bayinizin verdiği bağlantı adresi. Bulut programlarda boş kalabilir.</small><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="kullanici"><label for="m-kullanici">Kullanıcı adı / müşteri kimliği</label><input id="m-kullanici" maxlength="200" autocomplete="off"><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="firma_kodu"><label for="m-firma">Firma / şirket kodu</label><input id="m-firma" maxlength="50" autocomplete="off"><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="api_anahtari"><label for="m-anahtar">API anahtarı</label><input id="m-anahtar" type="password" maxlength="4000" autocomplete="new-password"><small id="m-anahtar-not"></small><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="sifre"><label for="m-sifre">Şifre / gizli anahtar</label><input id="m-sifre" type="password" maxlength="500" autocomplete="new-password"><div class="hata-yazi"></div></div>
     </div>
     <div class="genel-hata" data-genel role="alert"></div>
     <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Kaydet</button></div>
@@ -432,8 +457,9 @@ setInterval(yukle, 60000);
 </script>
 <script>
 /* ---------- sekmeler ---------- */
-const SEKMELER = ["ozet", "siparisler", "urunler", "bayiler", "mesajlar"];
-const YUKLEYICI = {siparisler: () => siparisYukle(), urunler: () => urunYukle(), bayiler: () => bayiYukle(), mesajlar: () => mesajYukle()};
+const SEKMELER = ["ozet", "siparisler", "urunler", "bayiler", "mesajlar", "muhasebe"];
+const YUKLEYICI = {siparisler: () => siparisYukle(), urunler: () => urunYukle(), bayiler: () => bayiYukle(), mesajlar: () => mesajYukle(),
+  muhasebe: () => muhasebeYukle()};
 function sekmeAc() {
   const ad = SEKMELER.includes(location.hash.slice(1)) ? location.hash.slice(1) : "ozet";
   for (const s of SEKMELER) document.getElementById("sekme-" + s).hidden = s !== ad;
@@ -663,6 +689,55 @@ document.getElementById("y-mesajlar").addEventListener("click", async e => {
   e.target.disabled = false;
   if (!ok) { kart.querySelector(".genel-hata").textContent = Object.values(v?.hatalar || {x: "Kaydedilemedi."}).join(" "); return; }
   mesajYukle();
+});
+
+/* ---------- muhasebe bağlantıları ---------- */
+let MUHASEBE = {hazir: false, programlar: {}, baglantilar: []};
+async function muhasebeYukle() { const {v} = await istek("/panel/muhasebe"); MUHASEBE = v; muhasebeCiz(); }
+function muhasebeCiz() {
+  document.getElementById("m-uyari").textContent = MUHASEBE.hazir ? ""
+    : "Sunucuda şifreleme anahtarı tanımlı olmadığı için bağlantı bilgisi kaydedilemiyor. Lütfen yöneticinize haber verin.";
+  document.getElementById("m-yeni").disabled = !MUHASEBE.hazir;
+  document.getElementById("y-muhasebe").innerHTML = tablo([{a: "Program"}, {a: "Adres"}, {a: "Kullanıcı"}, {a: "API anahtarı"}, {a: "Güncellendi"}, {a: ""}],
+    MUHASEBE.baglantilar.map(b => `<tr><td>${esc(b.program_adi)}${b.firma_kodu ? `<div class="kalem">Firma kodu: ${esc(b.firma_kodu)}</div>` : ""}</td>
+      <td class="kalem">${esc(b.adres || "-")}</td><td>${esc(b.kullanici || "-")}</td>
+      <td>${b.okunamadi ? '<span class="rozet uyari">yeniden girin</span>' : esc(b.api_anahtari || (b.sifre ? "yalnız şifre" : "-"))}</td>
+      <td class="kalem">${esc(b.guncellendi.slice(0, 16).replace("T", " "))}</td>
+      <td><button data-muh-duzenle="${esc(b.program)}">Düzenle</button> <button data-muh-sil="${esc(b.program)}">Sil</button></td></tr>`),
+    "Henüz muhasebe bağlantısı yok. \"Bağlantı ekle\" ile başlayın.");
+}
+const muhPencere = document.getElementById("muhasebe-penceresi"), muhForm = document.getElementById("muhasebe-formu");
+function muhasebeAc(b) {
+  const sec = document.getElementById("m-program");
+  sec.innerHTML = Object.entries(MUHASEBE.programlar).map(([k, ad]) => `<option value="${esc(k)}">${esc(ad)}</option>`).join("");
+  sec.value = b ? b.program : "logo"; sec.disabled = !!b;
+  document.getElementById("muhasebe-baslik").textContent = b ? "Bağlantıyı düzenle" : "Yeni muhasebe bağlantısı";
+  document.getElementById("m-adres").value = b?.adres || "";
+  document.getElementById("m-kullanici").value = b?.kullanici || "";
+  document.getElementById("m-firma").value = b?.firma_kodu || "";
+  document.getElementById("m-anahtar").value = ""; document.getElementById("m-sifre").value = "";
+  document.getElementById("m-anahtar-not").textContent = b ? "Değiştirmeyecekseniz anahtar ve şifre alanlarını boş bırakın." : "";
+  formHatalari(muhForm, {});
+  muhPencere.showModal();
+}
+document.getElementById("m-yeni").addEventListener("click", () => muhasebeAc(null));
+document.getElementById("y-muhasebe").addEventListener("click", async e => {
+  const d = e.target.dataset.muhDuzenle, s = e.target.dataset.muhSil;
+  if (d) muhasebeAc(MUHASEBE.baglantilar.find(b => b.program === d));
+  if (s && confirm("Bu muhasebe bağlantısı silinsin mi? Anahtarlar da silinir.")) {
+    const {ok, v} = await istek(`/panel/muhasebe/${encodeURIComponent(s)}/sil`, {method: "POST"});
+    if (ok) { MUHASEBE = v; muhasebeCiz(); }
+  }
+});
+muhForm.addEventListener("submit", async e => {
+  e.preventDefault();
+  const g = {program: document.getElementById("m-program").value, adres: document.getElementById("m-adres").value,
+    kullanici: document.getElementById("m-kullanici").value, firma_kodu: document.getElementById("m-firma").value,
+    api_anahtari: document.getElementById("m-anahtar").value, sifre: document.getElementById("m-sifre").value};
+  const {ok, v} = await jsonGonder("/panel/muhasebe", g);
+  document.getElementById("m-anahtar").value = ""; document.getElementById("m-sifre").value = "";
+  if (!ok) { formHatalari(muhForm, v?.hatalar || {genel: "Kaydedilemedi."}); return; }
+  muhPencere.close(); MUHASEBE = v; muhasebeCiz();
 });
 
 sekmeAc();

@@ -101,6 +101,14 @@ CREATE TABLE IF NOT EXISTS ayarlar (
     deger TEXT NOT NULL,
     guncellendi TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS muhasebe_baglantilari (
+    program TEXT PRIMARY KEY,
+    adres TEXT NOT NULL,
+    kullanici TEXT NOT NULL,
+    firma_kodu TEXT NOT NULL,
+    gizli TEXT NOT NULL,
+    guncellendi TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS siparisler_gun ON siparisler (gun);
 CREATE INDEX IF NOT EXISTS stok_yok_gun ON stok_yok_talepler (gun);
 CREATE INDEX IF NOT EXISTS taslak_durum ON taslaklar (durum);
@@ -390,6 +398,20 @@ class Depo:
                 "aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi",
                 (b["telefon"], b["bayi_adi"], b.get("iskonto_orani", 0), 1 if b.get("aktif", True) else 0, _simdi()))
             return not vardi
+
+    # --- muhasebe bağlantıları (gizli alan şifreli metin olarak gelir, burada çözülmez)
+    def muhasebe_baglantilari(self) -> list[dict]:
+        return self._calistir("SELECT * FROM muhasebe_baglantilari ORDER BY program", (), getir="hepsi")
+
+    def muhasebe_kaydet(self, b: dict) -> None:
+        self._calistir(
+            "INSERT INTO muhasebe_baglantilari (program, adres, kullanici, firma_kodu, gizli, guncellendi) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (program) DO UPDATE SET adres = EXCLUDED.adres, kullanici = EXCLUDED.kullanici, "
+            "firma_kodu = EXCLUDED.firma_kodu, gizli = EXCLUDED.gizli, guncellendi = EXCLUDED.guncellendi",
+            (b["program"], b["adres"], b["kullanici"], b["firma_kodu"], b["gizli"], _simdi()))
+
+    def muhasebe_sil(self, program: str) -> None:
+        self._calistir("DELETE FROM muhasebe_baglantilari WHERE program = ?", (program,))
 
     def bayi_telefon_degistir(self, eski: str, yeni: str) -> None:
         self._calistir("UPDATE bayiler SET telefon = ?, guncellendi = ? WHERE telefon = ?", (yeni, _simdi(), eski))

@@ -3,6 +3,7 @@
 Hiçbir mesaj WhatsApp'a gitmez. Varsayılan: yerel örnek veri + geçici SQLite.
 Kullanım:  python senaryolar.py            (yerel)
            python senaryolar.py --canli    (.env'deki Railway veritabanı ile)
+           python senaryolar.py --yz       (bayi mesajlarını OpenAI ile anlar; .env'de OPENAI_API_KEY gerekir)
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from app.akis import Asistan
 from app.ayarlar import Ayar
 from app.depo import Depo
 from app.katalog import Katalog, ornek_veri_yukle
+from app.yapay_zeka import YapayZeka
 
 SENARYOLAR = [
     ("1) Kısaltmalı mesaj", "905301110001", [
@@ -40,6 +42,10 @@ SENARYOLAR = [
         "ONAY",
         "ONAY",
     ]),
+    ("6) Geçen seferki sipariş", "905301110001", [
+        "Mehmet abi, geçen seferki yağdan 10 koli, bir de 5 çuval un gönder. Fiyatı da geçen seferki gibi yap.",
+        "ONAY",
+    ]),
 ]
 
 
@@ -54,7 +60,8 @@ def main():
     katalog = Katalog(depo)
     tz = ZoneInfo(ayar.SAAT_DILIMI)
     sabit_saat = None if canli else datetime(2026, 11, 5, 11, 15, tzinfo=tz)
-    asistan = Asistan(katalog, depo, ayar.SAAT_DILIMI, simdi=(lambda: sabit_saat) if sabit_saat else None)
+    yz = YapayZeka(ayar.OPENAI_API_KEY, ayar.OPENAI_MODEL) if "--yz" in sys.argv else None
+    asistan = Asistan(katalog, depo, ayar.SAAT_DILIMI, simdi=(lambda: sabit_saat) if sabit_saat else None, yz=yz)
 
     for i, (baslik, tel, mesajlar) in enumerate(SENARYOLAR):
         if not canli:

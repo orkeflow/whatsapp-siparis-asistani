@@ -11,16 +11,23 @@ import re
 import time
 import traceback
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .eslestirme import normalize, satirlara_bol, satiri_coz, urun_birimi, urun_eslestir
+from .eslestirme import DOLGU_KELIMELERI, birim_bul, normalize, satirlara_bol, satiri_coz, urun_birimi, urun_eslestir
+from .yonetim import SIPARIS_DURUMLARI
 
 ONAY_KELIMELERI = {"onay", "onayla", "onayliyorum", "onaylandi", "onaylarim"}
 IPTAL_KELIMELERI = {"iptal", "vazgec", "vazgectim", "iptal et"}
 # WhatsApp düğmesinin kimliği: "onay:<jeton>" ya da "iptal:<jeton>" (eski özetin düğmesini ayırt eder)
 DUGME = re.compile(r"(onay|iptal):([0-9a-f]{1,32})")
 BUTON_SINIRI, LISTE_SINIRI = 3, 10  # WhatsApp: en fazla 3 yanıt düğmesi, listede en fazla 10 satır
+# "geçen seferki yağdan", "her zamanki undan": ürün bayinin geçmiş siparişinden aranır (normalize edilmiş metinde)
+GECMIS_ATIF = re.compile(r"\b(?:gecen\s*(?:sefer|hafta|ay|gun|sipari)\w*|gecenki\w*|gcn\s*sefer\w*|her\s*zamanki\w*"
+                         r"|hep\s*aldigim\w*|son\s*aldigim\w*|onceki\s*sipari\w*|aynisi\w*)")
+# "fiyatı geçen seferki gibi yap", "eski fiyattan": asistan fiyat değiştirmez, talebi toptancıya iletir
+FIYAT_TALEBI = re.compile(r"\bfiyat\w*.*\b(?:gecen|eski|onceki|ayni)\b|\b(?:eski|ayni|onceki)\s+fiyat|\bindirim\w*")
+GECMIS_SIPARIS_GUN, GECMIS_SIPARIS_ADET = 180, 10
 
 
 def para(x: float | None) -> str:
@@ -38,10 +45,36 @@ def kisalt(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def tarih_yaz(tarih: str) -> str:
+    return f"{tarih[8:10]}.{tarih[5:7]}"  # "2026-11-05 11:00" -> "05.11"
+
+
+def _yalin(k: str) -> str:
+    """Ayrılma ekini atar: "yagdan" -> "yag", "undan" -> "un"."""
+    return re.sub(r"(?<=\w{2})(?:dan|den|tan|ten)$", "", k) if len(k) >= 5 else k
+
+
+def _kok(k: str) -> str:
+    return k[:4] if len(k) >= 5 else k
+
+
+def _kelime_uyar(t: str, w: str) -> bool:
+    if t == w:
+        return True
+    if len(t) < 3 or len(w) < 3:
+        return False
+    return t.startswith(_kok(w)) or w.startswith(_kok(t))
+
+
+def _urun_kelimeleri(urun: dict) -> set[str]:
+    return set(normalize(f"{urun.get('ad', '')} {urun.get('es_anlamlilar', '')}").split())
+
+
 class Asistan:
-    def __init__(self, katalog, depo, saat_dilimi: str = "Europe/Istanbul", simdi=None):
+    def __init__(self, katalog, depo, saat_dilimi: str = "Europe/Istanbul", simdi=None, yz=None):
         self.k = katalog
         self.depo = depo
+        self.yz = yz  # YapayZeka ya da None (yalnız kural yolu)
         self.tz = ZoneInfo(saat_dilimi)
         self._simdi = simdi or (lambda: datetime.now(self.tz))
 
@@ -117,6 +150,9 @@ class Asistan:
         # yeni ya da ek sipariş metni
         if durum == "BOS":
             veri = {"sepet": [], "sorular": [], "sepet_id": uuid.uuid4().hex}
+        yorum = self._yorumla(tel, bayi, durum, veri, metin)
+        if yorum is not None:
+            return self._yorum_uygula(tel, bayi, durum, veri, yorum)
         bilgiler = self._metni_isle(tel, bayi, veri, metin)
         return self._devam(tel, bayi, veri, bilgiler, bos_mesaj="anlasilmadi")
 
@@ -178,43 +214,226 @@ class Asistan:
         return ["\n\n".join(onek + [self.k.mesaj("onay_bekleyen_yok", son_siparis=self._son_siparis(tel))])]
 
     def _metni_isle(self, tel, bayi, veri, metin) -> list[str]:
+        """Kural yolu: mesajı satır satır çözer (yapay zeka kapalıyken ya da hata verince)."""
         bilgiler: list[str] = []
         for ham in satirlara_bol(metin):
             s = satiri_coz(ham)
-            if not s.urun_metni:
+            if FIYAT_TALEBI.search(normalize(ham)):
+                veri["fiyat_talebi"] = True
+                if s.miktar is None:
+                    continue
+            atif = bool(GECMIS_ATIF.search(s.urun_metni))
+            aranan = " ".join(_yalin(k) for k in GECMIS_ATIF.sub(" ", s.urun_metni).split()) if atif else s.urun_metni
+            if not aranan and not atif:
                 continue
-            e = urun_eslestir(s.urun_metni, self.k.urunler, s.birim)
-            if e.durum != "kesin" and s.miktar is None and s.birim is None:
-                # miktarı da birimi de olmayan, ürüne benzemeyen satır: sohbet sayılır, sorulmaz
-                self.depo.log("satir_atlandi", {"telefon": tel, "satir": ham}, e.durum)
-                continue
-            if e.durum == "kesin":
-                bilgi = self._kalem_degerlendir(tel, bayi, veri, e.urun, s.miktar, s.birim, ham)
-                if bilgi:
-                    bilgiler.append(bilgi)
-            elif e.adaylar:
-                anahtar = "secim_sorusu" if e.durum == "belirsiz" else "bulunamadi_sorusu"
-                secenekler = [{"etiket": f"{u['ad']} ({u.get('birim', '')})", "eylem": {"urun": u["kod"], "miktar": s.miktar, "birim": s.birim, "satir": ham}} for u in e.adaylar]
-                self._soru_ekle(veri, anahtar, secenekler, satir=ham)
-            else:
-                self.depo.log("urun_bulunamadi", {"telefon": tel, "satir": ham}, None)
-                bilgiler.append(self.k.mesaj("bulunamadi_adaysiz", satir=ham))
+            bilgiler += self._kalem_isle(tel, bayi, veri, aranan, s.miktar, s.birim, ham, atif, sohbet_atla=True)
         return bilgiler
+
+    def _kalem_isle(self, tel, bayi, veri, aranan, miktar, birim, satir, gecmise_atif=False, sohbet_atla=False) -> list[str]:
+        """Tek kalemi ürüne bağlar: geçmişe atıfsa önce bayinin geçmiş siparişleri, sonra ürün listesi."""
+        bilgiler: list[str] = []
+        if gecmise_atif:
+            adaylar = []
+            for kalem, siparis in self._gecmisten_coz(tel, aranan):
+                u = self.k.urun(kalem["kod"])
+                if u and u.get("aktif", True):
+                    adaylar.append((u, {"siparis_no": siparis["siparis_no"], "tarih": siparis["tarih"]}))
+            if len(adaylar) == 1:
+                b = self._kalem_degerlendir(tel, bayi, veri, adaylar[0][0], miktar, birim, satir, kaynak=adaylar[0][1])
+                return [b] if b else []
+            if adaylar:
+                secenekler = [{"etiket": f"{u['ad']} ({u.get('birim', '')}), son: {tarih_yaz(kay['tarih'])}",
+                               "eylem": {"urun": u["kod"], "miktar": miktar, "birim": birim, "satir": satir, "kaynak": kay}}
+                              for u, kay in adaylar]
+                self._soru_ekle(veri, "gecmis_secim_sorusu", secenekler, satir=satir)
+                return []
+            bilgiler.append(self.k.mesaj("gecmiste_yok", satir=satir))
+            gerekli = self._onemli_kelimeler(aranan)
+            if not gerekli:
+                return bilgiler
+            # tarif kısa ("yağ"): yalnız tarife uyan ürünleri seçenek yap, alakasız ürün önerme
+            uyan = [u for u in self.k.urunler if u.get("aktif", True)
+                    and all(any(_kelime_uyar(t, w) for w in _urun_kelimeleri(u)) for t in gerekli)]
+            if 1 <= len(uyan) <= LISTE_SINIRI - 1:
+                self._secim_sorusu_ekle(tel, veri, "secim_sorusu", uyan, miktar, birim, satir)
+                return bilgiler
+        e = urun_eslestir(aranan, self.k.urunler, birim)
+        if e.durum != "kesin" and miktar is None and birim is None and sohbet_atla and not gecmise_atif:
+            # miktarı da birimi de olmayan, ürüne benzemeyen satır: sohbet sayılır, sorulmaz
+            self.depo.log("satir_atlandi", {"telefon": tel, "satir": satir}, e.durum)
+            return bilgiler
+        if e.durum == "kesin":
+            b = self._kalem_degerlendir(tel, bayi, veri, e.urun, miktar, birim, satir)
+            if b:
+                bilgiler.append(b)
+        elif e.adaylar:
+            anahtar = "secim_sorusu" if e.durum == "belirsiz" else "bulunamadi_sorusu"
+            self._secim_sorusu_ekle(tel, veri, anahtar, e.adaylar, miktar, birim, satir)
+        else:
+            self.depo.log("urun_bulunamadi", {"telefon": tel, "satir": satir}, None)
+            bilgiler.append(self.k.mesaj("bulunamadi_adaysiz", satir=satir))
+        return bilgiler
+
+    def _secim_sorusu_ekle(self, tel, veri, anahtar, adaylar, miktar, birim, satir):
+        """Seçenekli soru; bayinin daha önce aldığı ürünler üstte ve işaretli (seçimi yine bayi yapar)."""
+        alinan = {k["kod"] for s in self._gecmis_siparisler(tel) for k in s["kalemler"]}
+        adaylar = sorted(adaylar, key=lambda u: u["kod"] not in alinan)
+        secenekler = [{"etiket": f"{u['ad']} ({u.get('birim', '')})" + (" (geçen sefer aldınız)" if u["kod"] in alinan else ""),
+                       "eylem": {"urun": u["kod"], "miktar": miktar, "birim": birim, "satir": satir}} for u in adaylar]
+        self._soru_ekle(veri, anahtar, secenekler, satir=satir)
+
+    # ------------------------------------------------------- geçmiş siparişler
+    def _gecmis_siparisler(self, tel, adet: int = GECMIS_SIPARIS_ADET) -> list[dict]:
+        """Bayinin son siparişleri (iptaller hariç), en yeni önce."""
+        bas = (self._simdi() - timedelta(days=GECMIS_SIPARIS_GUN)).strftime("%Y-%m-%d")
+        liste = [s for s in self.depo.siparisler(baslangic=bas, ara=tel, limit=200)
+                 if s["telefon"] == tel and not s["durum"].startswith("iptal")]
+        return sorted(liste, key=lambda s: (s["tarih"], s["siparis_no"]), reverse=True)[:adet]
+
+    def _onemli_kelimeler(self, aranan: str) -> list[str]:
+        """Tariften ürün listesinde karşılığı olan kelimeler (kişi adı, hitap, birim elenir)."""
+        tum = set().union(*(_urun_kelimeleri(u) for u in self.k.urunler)) if self.k.urunler else set()
+        sonuc = []
+        for t in (_yalin(k) for k in normalize(aranan).split()):
+            if t in DOLGU_KELIMELERI or birim_bul(t):
+                continue
+            if any(_kelime_uyar(t, w) for w in tum):
+                sonuc.append(t)
+        return sonuc
+
+    def _gecmisten_coz(self, tel, aranan) -> list[tuple[dict, dict]]:
+        """Tarife uyan ürünleri, onları içeren EN SON siparişten döner: [(kalem, sipariş)]."""
+        gerekli = self._onemli_kelimeler(aranan)
+        for s in self._gecmis_siparisler(tel):
+            bulunan, kodlar = [], set()
+            for k in s["kalemler"]:
+                kelimeler = _urun_kelimeleri(self.k.urun(k["kod"]) or k)
+                if k["kod"] not in kodlar and all(any(_kelime_uyar(t, w) for w in kelimeler) for t in gerekli):
+                    bulunan.append((k, s))
+                    kodlar.add(k["kod"])
+            if bulunan:
+                return bulunan
+        return []
+
+    def _son_fiyat(self, tel, kod) -> float | None:
+        for s in self._gecmis_siparisler(tel):
+            for k in s["kalemler"]:
+                if k["kod"] == kod and k.get("fiyat") is not None:
+                    return float(k["fiyat"])
+        return None
+
+    def _siparisi_tekrarla(self, tel, bayi, veri) -> list[str]:
+        gecmis = self._gecmis_siparisler(tel, 1)
+        if not gecmis:
+            return [self.k.mesaj("gecmiste_yok", satir="Geçen siparişin aynısı")]
+        s = gecmis[0]
+        kaynak = {"siparis_no": s["siparis_no"], "tarih": s["tarih"]}
+        bilgiler = []
+        for k in s["kalemler"]:
+            u = self.k.urun(k["kod"])
+            if not u or not u.get("aktif", True):
+                bilgiler.append(f"{k['ad']} artık listemizde yok, bu kalemi eklemedim.")
+                continue
+            b = self._kalem_degerlendir(tel, bayi, veri, u, k["miktar"], None, k["ad"], kaynak=kaynak)
+            if b:
+                bilgiler.append(b)
+        return bilgiler
+
+    def _siparis_durumu(self, tel) -> str:
+        son = [s for s in self.depo.siparisler(ara=tel, limit=50) if s["telefon"] == tel][:3]
+        if not son:
+            return self.k.mesaj("siparis_durumu_yok")
+        satirlar = []
+        for s in son:
+            durum = SIPARIS_DURUMLARI.get(s["durum"].replace("_fiyat_eksik", ""), s["durum"])
+            satirlar.append(f"- {s['siparis_no']} ({tarih_yaz(s['tarih'])}): {durum}, {para(s['toplam'])} TL")
+        return self.k.mesaj("siparis_durumu", siparisler="\n".join(satirlar))
+
+    # ------------------------------------------------------------ yapay zeka
+    def _yz_katalog(self) -> str:
+        urunler = sorted((u for u in self.k.urunler if u.get("aktif", True)), key=lambda u: u["kod"])[:400]
+        return "ÜRÜN LİSTESİ (ad | birim):\n" + "\n".join(f"{u['ad']} | {u.get('birim', '')}" for u in urunler)
+
+    def _yz_baglam(self, tel, bayi, durum, veri) -> str:
+        parcalar = [f"BAYİ: {bayi['bayi_adi']}",
+                    "KONUŞMA DURUMU: " + {"SORU": "bayiye bir soru soruldu, cevap bekleniyor",
+                                          "ONAY": "sepet özeti gönderildi, onay bekleniyor"}.get(durum, "yeni mesaj")]
+        if durum == "SORU" and veri.get("sorular"):
+            parcalar.append("BEKLEYEN SORU:\n" + veri["sorular"][0]["metin"])
+        if veri.get("sepet"):
+            parcalar.append("SEPET:\n" + "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" for k in veri["sepet"]))
+        gecmis = self._gecmis_siparisler(tel, 5)
+        parcalar.append("SON SİPARİŞLER:\n" + ("\n".join(
+            f"- {s['siparis_no']} ({tarih_yaz(s['tarih'])}): "
+            + ", ".join(f"{k['ad']} {miktar_yaz(k['miktar'])} {k['birim']}" for k in s["kalemler"])
+            for s in gecmis) or "yok"))
+        return "\n\n".join(parcalar)
+
+    def _yorumla(self, tel, bayi, durum, veri, metin):
+        """Yapay zeka yorumu; kapalıysa ya da hata verirse None (kural yolu çalışır)."""
+        if not (self.yz and self.yz.hazir):
+            return None
+        bas = time.perf_counter()
+        try:
+            yorum = self.yz.yorumla(self._yz_katalog(), self._yz_baglam(tel, bayi, durum, veri), metin)
+        except Exception as e:
+            self.depo.log("yapay_zeka", {"telefon": tel, "metin": metin}, None,
+                          int((time.perf_counter() - bas) * 1000), f"{type(e).__name__}: {e}")
+            return None
+        self.depo.log("yapay_zeka", {"telefon": tel, "metin": metin},
+                      {"yorum": yorum.model_dump(), **(self.yz.son_olcum or {})}, int((time.perf_counter() - bas) * 1000))
+        return yorum
+
+    @staticmethod
+    def _guvenli_cevap(cevap: str) -> str | None:
+        """Yapay zekanın serbest cevabı yalnız rakamsız, kısa ve linksizse gider (fiyat, saat, teslim sözü veremez)."""
+        c = (cevap or "").strip()
+        if not c or len(c) > 400 or re.search(r"\d", c) or "http" in c.lower() or "www" in c.lower():
+            return None
+        return c
+
+    def _yorum_uygula(self, tel, bayi, durum, veri, y) -> list:
+        if y.niyet == "iptal" and not y.kalemler and durum != "BOS":
+            self.depo.konusma_kaydet(tel, "BOS", {})
+            return [self.k.mesaj("iptal")]
+        if y.fiyat_talebi:
+            veri["fiyat_talebi"] = True
+        if y.kalemler or y.tum_siparisi_tekrarla:
+            bilgiler = self._siparisi_tekrarla(tel, bayi, veri) if y.tum_siparisi_tekrarla else []
+            for k in y.kalemler:
+                birim = birim_bul(normalize(k.birim)) if k.birim else None
+                bilgiler += self._kalem_isle(tel, bayi, veri, k.aranan, k.miktar, birim, k.satir or k.aranan, k.gecmise_atif)
+            return self._devam(tel, bayi, veri, bilgiler)
+        if y.niyet == "siparis_durumu":
+            yanit = self._siparis_durumu(tel)
+        elif y.niyet == "onay" and durum == "ONAY":
+            yanit = self.k.mesaj("onay_hatirlat")
+        else:
+            yanit = self._guvenli_cevap(y.cevap) if y.niyet in ("sohbet", "diger") else None
+        if durum == "SORU" and veri.get("sorular"):
+            self.depo.konusma_kaydet(tel, "SORU", veri)
+            return [self._soru_mesaji(veri["sorular"][0], [yanit or self.k.mesaj("gecersiz_secim")])]
+        if durum == "ONAY" and veri.get("sepet") and (y.niyet == "onay" or y.fiyat_talebi or not yanit):
+            self.depo.konusma_kaydet(tel, "ONAY", veri)
+            return [self._ozet_mesaji(tel, bayi, veri, [yanit] if yanit else [])]
+        return [yanit or self.k.mesaj("anlasilmadi")]
 
     def _soru_ekle(self, veri, anahtar, secenekler=None, tur="secim", **alanlar):
         liste = "\n".join(f"{i}) {s['etiket']}" for i, s in enumerate(secenekler or [], 1))
         veri["sorular"].append({"tur": tur, "metin": self.k.mesaj(anahtar, secenekler=liste, **alanlar),
-                                "secenekler": secenekler or [], **{k: v for k, v in alanlar.items() if k in ("kod", "satir", "birim")}})
+                                "secenekler": secenekler or [], **{k: v for k, v in alanlar.items() if k in ("kod", "satir", "birim", "kaynak")}})
 
-    def _kalem_degerlendir(self, tel, bayi, veri, urun, miktar, yazilan_birim, satir) -> str | None:
-        """Kalemi sepete koyar ya da gerekli soruyu kuyruğa ekler. Bilgi mesajı dönebilir."""
+    def _kalem_degerlendir(self, tel, bayi, veri, urun, miktar, yazilan_birim, satir, kaynak=None) -> str | None:
+        """Kalemi sepete koyar ya da gerekli soruyu kuyruğa ekler. Bilgi mesajı dönebilir.
+        kaynak: ürün bayinin geçmiş siparişinden bulunduysa {"siparis_no", "tarih"} (özette gösterilir)."""
         birim = urun_birimi(urun)
         if miktar is None:
-            self._soru_ekle(veri, "miktar_sorusu", tur="miktar", urun=urun["ad"], birim=urun.get("birim", ""), kod=urun["kod"], satir=satir)
+            self._soru_ekle(veri, "miktar_sorusu", tur="miktar", urun=urun["ad"], birim=urun.get("birim", ""), kod=urun["kod"],
+                            satir=satir, kaynak=kaynak)
             return None
         if yazilan_birim and yazilan_birim != birim:
             self._soru_ekle(veri, "birim_uyumsuz", tur="miktar", urun=urun["ad"], urun_birim=urun.get("birim", ""),
-                            yazilan_birim=yazilan_birim, kod=urun["kod"], satir=satir)
+                            yazilan_birim=yazilan_birim, kod=urun["kod"], satir=satir, kaynak=kaynak)
             return None
         if miktar <= 0:
             return None
@@ -227,7 +446,7 @@ class Asistan:
             secenekler = []
             if kalan > 0:
                 secenekler.append({"etiket": f"Stoktaki {miktar_yaz(kalan)} {urun.get('birim', '')} kadarını ekle",
-                                   "eylem": {"urun": urun["kod"], "miktar": kalan}})
+                                   "eylem": {"urun": urun["kod"], "miktar": kalan, "kaynak": kaynak}})
             if alt:
                 alt_miktar = min(miktar, alt["stok"]) if alt.get("stok") is not None else miktar
                 secenekler.append({"etiket": f"Yerine {miktar_yaz(alt_miktar)} {alt.get('birim', '')} {alt['ad']} ({para(alt.get('fiyat'))} TL)",
@@ -242,16 +461,31 @@ class Asistan:
         for k in veri["sepet"]:
             if k["kod"] == urun["kod"]:
                 k["miktar"] += miktar
+                if kaynak and not k.get("kaynak"):
+                    k["kaynak"] = kaynak
                 break
         else:
             veri["sepet"].append({"kod": urun["kod"], "ad": urun["ad"], "birim": urun.get("birim", ""),
-                                  "miktar": miktar, "fiyat": urun.get("fiyat"), "stok_eksik": stok is None})
+                                  "miktar": miktar, "fiyat": urun.get("fiyat"), "stok_eksik": stok is None,
+                                  **({"kaynak": kaynak} if kaynak else {})})
         return None
 
     def _soru_cevabi(self, tel, bayi, veri, metin) -> list:
         soru = veri["sorular"][0]
         n = normalize(metin)
         sayi = re.fullmatch(r"\d+(?:\.\d+)?", n)
+        if not sayi and soru["tur"] == "miktar":
+            s = satiri_coz(metin)  # "10 koli"
+            if s.miktar is not None and not s.urun_metni:
+                n, sayi = f"{s.miktar:g}", True
+        if not sayi:
+            yorum = self._yorumla(tel, bayi, "SORU", veri, metin)
+            if yorum is not None:
+                if yorum.secim_veya_miktar is not None and yorum.secim_veya_miktar >= 0 and not yorum.kalemler \
+                        and not yorum.tum_siparisi_tekrarla:
+                    n, sayi = f"{yorum.secim_veya_miktar:g}", True
+                else:
+                    return self._yorum_uygula(tel, bayi, "SORU", veri, yorum)
         if not sayi:
             # rakam değilse ek sipariş olabilir: kalemleri işle, mevcut soruyu tekrar sor
             ek_var = any(satiri_coz(h).urun_metni for h in satirlara_bol(metin))
@@ -266,7 +500,7 @@ class Asistan:
             if deger > 0:
                 urun = self.k.urun(soru["kod"])
                 if urun:
-                    b = self._kalem_degerlendir(tel, bayi, veri, urun, deger, None, soru.get("satir", ""))
+                    b = self._kalem_degerlendir(tel, bayi, veri, urun, deger, None, soru.get("satir", ""), soru.get("kaynak"))
                     if b:
                         bilgiler.append(b)
         else:
@@ -277,7 +511,8 @@ class Asistan:
                 eylem = soru["secenekler"][secim - 1]["eylem"]
                 urun = self.k.urun(eylem["urun"])
                 if urun:
-                    b = self._kalem_degerlendir(tel, bayi, veri, urun, eylem.get("miktar"), eylem.get("birim"), eylem.get("satir", ""))
+                    b = self._kalem_degerlendir(tel, bayi, veri, urun, eylem.get("miktar"), eylem.get("birim"), eylem.get("satir", ""),
+                                                eylem.get("kaynak"))
                     if b:
                         bilgiler.append(b)
             else:
@@ -305,9 +540,18 @@ class Asistan:
         satirlar = []
         for i, k in enumerate(h["kalemler"], 1):
             not_ = " (stok bilgisi eksik)" if k.get("stok_eksik") else ""
+            if k.get("kaynak"):
+                not_ += f" (geçen siparişinizden: {k['kaynak']['siparis_no']})"
             satirlar.append(f"{i}. {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']} x {para(k['fiyat'])} = {para(k['tutar'])} TL{not_}")
         metin = self.k.mesaj("ozet", bayi=bayi["bayi_adi"], kalemler="\n".join(satirlar), ara_toplam=para(h["ara_toplam"]),
                              iskonto_orani=miktar_yaz(h["iskonto_orani"]), iskonto=para(h["iskonto"]), toplam=para(h["toplam"]))
+        if veri.get("fiyat_talebi"):
+            notlar = []
+            for k in h["kalemler"]:
+                eski = self._son_fiyat(tel, k["kod"])
+                if eski is not None and k["fiyat"] is not None and abs(eski - k["fiyat"]) > 0.005:
+                    notlar.append(f"{k['ad']}: geçen siparişinizde {para(eski)} TL, bugün {para(k['fiyat'])} TL.")
+            metin += "\n\n" + "\n".join(notlar + [self.k.mesaj("fiyat_talebi_notu")])
         if h["fiyat_eksik"]:
             metin += "\n\nDikkat: bazı ürünlerin fiyatı listede eksik, toplam kesin değil. Fiyatı satış ekibi teyit edecek."
         ayni = self._ayni_icerik_bugun(tel, h["kalemler"])
@@ -347,13 +591,15 @@ class Asistan:
         if not yeni:
             self.depo.log("mukerrer_siparis", {"telefon": tel, "siparis_no": no}, "engellendi")
             return [self.k.mesaj("mukerrer", siparis_no=no)]
-        self.depo.log("siparis_kaydedildi", {"telefon": tel}, {"siparis_no": no, "toplam": h["toplam"]})
+        self.depo.log("siparis_kaydedildi", {"telefon": tel},
+                      {"siparis_no": no, "toplam": h["toplam"], "fiyat_talebi": bool(veri.get("fiyat_talebi"))})
         self.k.yenile()  # stok düştü
         anahtar = "onaylandi" if mesai else "onaylandi_mesai_disi"
         kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" for k in h["kalemler"])
-        return [self.k.mesaj(anahtar, siparis_no=no, toplam=para(h["toplam"])),
-                {"tur": "yeni_siparis", "metin": self.k.mesaj("yeni_siparis", siparis_no=no, bayi=bayi["bayi_adi"],
-                                                              kalemler=kalemler, toplam=para(h["toplam"]))}]
+        bildirim = self.k.mesaj("yeni_siparis", siparis_no=no, bayi=bayi["bayi_adi"], kalemler=kalemler, toplam=para(h["toplam"]))
+        if veri.get("fiyat_talebi"):
+            bildirim += "\n" + self.k.mesaj("yeni_siparis_fiyat_notu")
+        return [self.k.mesaj(anahtar, siparis_no=no, toplam=para(h["toplam"])), {"tur": "yeni_siparis", "metin": bildirim}]
 
     # ------------------------------------------------------------------ icmal
     def icmal(self, gun: str | None = None) -> str:

@@ -99,7 +99,7 @@ def _coklu_kalemi_bol(parca: str) -> list[str]:
 
 
 def satirlara_bol(metin: str) -> list[str]:
-    parcalar = re.split(r"\n|;|\+|(?<!\d),|,(?!\d)|\s+ve\s+|\s+bir de\s+", metin or "", flags=re.IGNORECASE)
+    parcalar = re.split(r"\n|;|\+|(?<!\d),|,(?!\d)|[.!?]\s+|\s+ve\s+|\s+bir de\s+", metin or "", flags=re.IGNORECASE)
     sonuc = []
     for p in parcalar:
         for q in _coklu_kalemi_bol(p or ""):
