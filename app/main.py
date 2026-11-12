@@ -17,7 +17,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from .akis import Asistan
+from .akis import Asistan, miktar_yaz, para
 from .ayarlar import Ayar
 from .depo import Depo
 from .katalog import Katalog, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
@@ -45,17 +45,21 @@ oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE)
 
 
 def icmal_kontrol(zorla: bool = False) -> dict | None:
-    """Her dakika çalışır; icmal saati geldiyse ve bugün hazırlanmadıysa icmali hazırlar."""
+    """Her dakika çalışır; icmal saati geldiyse ve bugün hazırlanmadıysa icmali hazırlar.
+    Sipariş olmayan gün rapor gönderilmez (panelden elle istenirse gider)."""
     try:
         an = asistan._simdi()
         gun = an.strftime("%Y-%m-%d")
         saat = katalog.ayar_degeri("icmal_saati", "18:30")
         if not zorla and (an.strftime("%H:%M") < saat or depo.log_var_mi("icmal", gun)):
             return None
-        metin = asistan.icmal(gun)
-        sonuc = postaci.ilet([{"alici": None, "metin": metin, "tur": "icmal"}])
-        depo.log("icmal", gun, {"metin": metin, "sonuc": sonuc})
-        return {"metin": metin, "sonuc": sonuc}
+        r = asistan.icmal_hazirla(gun)
+        if not r["siparis_sayisi"] and not zorla:
+            depo.log("icmal", gun, {"atlandi": "sipariş yok"})
+            return None
+        sonuc = postaci.ilet([{"alici": None, "metin": r["metin"], "tur": "icmal", "ozet": r["ozet"]}])
+        depo.log("icmal", gun, {"metin": r["metin"], "sonuc": sonuc})
+        return {"metin": r["metin"], "sonuc": sonuc}
     except Exception as e:
         depo.log("icmal", None, None, hata=f"{type(e).__name__}: {e}")
         postaci.ilet([{"alici": None, "metin": f"Gün sonu icmali hazırlanamadı: {e}", "tur": "hata_bildirimi"}])
@@ -301,11 +305,12 @@ def panel_veri(rol: str = Depends(panel_yetki)):
 
 
 FIRMA_ALANLARI = ("firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon",
-                  "calisma_gunleri", "calisma_baslangic", "calisma_bitis", "icmal_saati")
+                  "calisma_gunleri", "calisma_baslangic", "calisma_bitis", "icmal_saati", "personel_kontrolu")
 
 
 def _firma_bilgisi() -> dict:
     v = {a: katalog.ayar_degeri(a, "") for a in FIRMA_ALANLARI}
+    v["personel_kontrolu"] = v["personel_kontrolu"] or "acik"
     v["kurulum_tamam"] = katalog.ayar_degeri("kurulum_tamam", "") == "evet"
     return v
 
@@ -339,6 +344,7 @@ def firma_dogrula(g: dict) -> tuple[dict, dict]:
         temiz[alan] = s
     if "calisma_baslangic" not in hata and "calisma_bitis" not in hata and temiz["calisma_baslangic"] >= temiz["calisma_bitis"]:
         hata["calisma_bitis"] = "Bitiş saati başlangıçtan sonra olmalı."
+    temiz["personel_kontrolu"] = "kapali" if str(g.get("personel_kontrolu", "")).strip() == "kapali" else "acik"
     return temiz, hata
 
 
@@ -446,6 +452,36 @@ async def siparis_durum(siparis_no: str, request: Request, rol: str = Depends(pa
     katalog.yenile()  # iptalde stok geri eklenir
     depo.log("siparis_durum", {"siparis_no": siparis_no, "rol": rol}, {"eski": eski, "yeni": durum})
     return {"siparis_no": siparis_no, "durum": durum}
+
+
+@app.post("/panel/siparis/{siparis_no}/karar")
+async def siparis_karar(siparis_no: str, request: Request, rol: str = Depends(panel_yetki)):
+    """Personel kontrolü: kontrol bekleyen siparişi onaylar (hazırlanıyor) ya da sebeple reddeder (iptal, stok geri).
+    Sonuç bayiye WhatsApp'tan doğrudan gider."""
+    try:
+        v = await request.json()
+    except ValueError:
+        v = {}
+    karar, sebep = str(v.get("karar", "")), " ".join(str(v.get("sebep", "")).split())
+    if karar not in ("onay", "ret"):
+        return JSONResponse({"hata": "Geçersiz karar."}, status_code=422)
+    if karar == "ret" and not 3 <= len(sebep) <= 300:
+        return JSONResponse({"hata": "Ret sebebini yazın (en az 3 karakter)."}, status_code=422)
+    s = next((x for x in depo.siparisler(ara=siparis_no, limit=20) if x["siparis_no"] == siparis_no), None)
+    if not s:
+        return JSONResponse({"hata": "Sipariş bulunamadı."}, status_code=404)
+    if not s["durum"].startswith("kontrol_bekliyor"):
+        return JSONResponse({"hata": "Bu sipariş kontrol beklemiyor, karar zaten verilmiş."}, status_code=409)
+    depo.siparis_durum_degistir(siparis_no, "hazirlaniyor" if karar == "onay" else "iptal")
+    katalog.yenile()  # retde stok geri eklenir
+    if karar == "onay":
+        kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" for k in s["kalemler"])
+        metin = katalog.mesaj("personel_onayladi", siparis_no=siparis_no, kalemler=kalemler, toplam=para(s["toplam"]))
+    else:
+        metin = katalog.mesaj("personel_reddetti", siparis_no=siparis_no, sebep=sebep)
+    gonderim = postaci.ilet([{"alici": s["telefon"], "metin": metin, "tur": "personel_karari"}])
+    depo.log("siparis_karar", {"siparis_no": siparis_no, "rol": rol}, {"karar": karar, "sebep": sebep, "gonderim": gonderim})
+    return {"siparis_no": siparis_no, "durum": "hazirlaniyor" if karar == "onay" else "iptal", "gonderim": gonderim}
 
 
 # ------------------------------------------------------------- yönetim

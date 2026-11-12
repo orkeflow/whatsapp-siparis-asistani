@@ -34,6 +34,7 @@
   .rozet::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
   .rozet.uyari { background: var(--uyari-acik); color: var(--uyari); }
   .rozet.kirmizi { background: var(--kirmizi-acik); color: var(--kirmizi); }
+  .karar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .cikis, .ust-dugme { color: var(--yazi); font: 600 13px/1.4 "Space Grotesk", sans-serif; text-decoration: none; border: 1px solid var(--cizgi); background: var(--kart); border-radius: 999px; padding: 6px 14px;
     cursor: pointer; display: inline-block; position: relative; overflow: hidden; isolation: isolate; transition: border-color .3s var(--egri), transform .3s var(--egri), color .3s var(--egri); }
 
@@ -161,6 +162,9 @@
       <div class="alan" data-alan="calisma_baslangic"><label for="f-calisma_baslangic">Mesai başlangıcı *</label><input id="f-calisma_baslangic" name="calisma_baslangic" type="time" required><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="calisma_bitis"><label for="f-calisma_bitis">Mesai bitişi *</label><input id="f-calisma_bitis" name="calisma_bitis" type="time" required><small>Bu saatten sonra gelen siparişler sabah işlenir</small><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="icmal_saati"><label for="f-icmal_saati">Gün sonu rapor saati *</label><input id="f-icmal_saati" name="icmal_saati" type="time" required><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="personel_kontrolu"><label for="f-personel_kontrolu">Gelen siparişler</label>
+        <select id="f-personel_kontrolu"><option value="acik">Personelim kontrol edip onaylasın</option><option value="kapali">Doğrudan hazırlığa düşsün</option></select>
+        <small>Açıkken bayinin onayladığı sipariş "Kontrol bekliyor" olur; siz onaylayınca bayiye haber gider</small><div class="hata-yazi"></div></div>
       <div class="alan tam" data-alan="gonderim_modu" id="f-mod-kutu" hidden><label for="f-gonderim_modu">Bayiye giden mesajlar (yalnız yönetici görür)</label>
         <select id="f-gonderim_modu"><option value="onay">Panelde onayımı beklesin</option><option value="otomatik">Otomatik gönderilsin</option></select><div class="hata-yazi"></div></div>
     </div>
@@ -299,6 +303,18 @@
   </form>
 </dialog>
 
+<dialog id="ret-penceresi" aria-labelledby="ret-baslik">
+  <form id="ret-formu" novalidate>
+    <h2 id="ret-baslik">Siparişi reddet: <span id="ret-no"></span></h2>
+    <p class="aciklama">Sipariş iptal edilir, ürünler stoğa geri eklenir. Yazdığınız sebep bayiye WhatsApp'tan gider.</p>
+    <div class="alanlar">
+      <div class="alan tam" data-alan="sebep"><label for="ret-sebep">Bayiye gidecek sebep *</label><textarea id="ret-sebep" rows="3" maxlength="300" placeholder="Örnek: 500 koli yazılmış, 50 koli mi olacaktı? Düzeltip yeniden gönderebilirsiniz."></textarea><div class="hata-yazi"></div></div>
+    </div>
+    <div class="genel-hata" data-genel role="alert"></div>
+    <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Reddet ve bayiye bildir</button></div>
+  </form>
+</dialog>
+
 <dialog id="sonuc-penceresi" aria-labelledby="sonuc-baslik">
   <form method="dialog">
     <h2 id="sonuc-baslik">Excel yükleme</h2>
@@ -312,9 +328,11 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const tablo = (basliklar, satirlar, bosYazi) => satirlar.length
   ? `<table><thead><tr>${basliklar.map(b => `<th class="${b.s ? "sayi" : ""}">${b.a}</th>`).join("")}</tr></thead><tbody>${satirlar.join("")}</tbody></table>`
   : `<div class="bos">${bosYazi}</div>`;
-const DURUM = {yeni: "Yeni", sabah_islenecek: "Sabah işlenecek", hazirlaniyor: "Hazırlanıyor", teslim: "Teslim edildi",
+const DURUM = {kontrol_bekliyor: "Kontrol bekliyor", yeni: "Yeni", sabah_islenecek: "Sabah işlenecek", hazirlaniyor: "Hazırlanıyor", teslim: "Teslim edildi",
   ONAY: "Bayi onayı bekleniyor", SORU: "Bayiye soru soruldu", bekliyor: "Onayınızı bekliyor", hata: "Gönderilemedi", alici_eksik: "Alıcı numarası eksik"};
-const TUR = {bayi_cevap: "Bayiye cevap", icmal: "Gün sonu icmali", hata_bildirimi: "Hata bildirimi"};
+// eski kayıtlarda WhatsApp'ın ham İngilizce cevabı durur
+const hataYazi = h => /24-hour|131047/.test(h) && !h.startsWith("Alıcı") ? "Alıcı son 24 saatte hatta yazmadığı için WhatsApp düz mesaja izin vermedi. Alıcı yazınca yeniden gönderebilirsiniz." : h;
+const TUR = {personel_karari: "Sipariş kararı", bayi_cevap: "Bayiye cevap", icmal: "Gün sonu icmali", hata_bildirimi: "Hata bildirimi"};
 
 async function yukle() {
   try {
@@ -338,8 +356,8 @@ async function yukle() {
     document.getElementById("siparisler").innerHTML = tablo(
       [{a: "No"}, {a: "Saat"}, {a: "Bayi"}, {a: "Kalemler"}, {a: "Toplam", s: 1}, {a: "Durum"}],
       v.siparisler.map(s => `<tr><td>${esc(s.siparis_no)}</td><td>${esc(s.tarih.slice(11))}</td><td>${esc(s.bayi_adi)}</td>
-        <td class="kalem">${s.kalemler.map(k => `${esc(k.miktar)} ${esc(k.birim)} ${esc(k.ad)}`).join("<br>")}</td>
-        <td class="sayi">${TL(s.toplam)}</td><td>${esc(DURUM[s.durum] || s.durum)}</td></tr>`),
+        <td class="kalem">${kalemYaz(s)}</td>
+        <td class="sayi">${TL(s.toplam)}</td><td>${durumHucre(s)}</td></tr>`),
       "Bugün henüz sipariş yok.");
 
     document.getElementById("bekleyen").innerHTML = tablo(
@@ -362,7 +380,7 @@ async function yukle() {
 
     document.getElementById("taslaklar").innerHTML = v.taslaklar.length ? v.taslaklar.map(t => `
       <div class="taslak"><div class="ust"><span>${esc(TUR[t.tur] || t.tur)} · ${esc(t.alici)} · ${esc(t.tarih.replace("T", " ").slice(0, 16))}</span>
-        <span class="rozet ${t.durum === "bekliyor" ? "uyari" : "kirmizi"}">${esc(DURUM[t.durum] || t.durum)}${t.hata ? ": " + esc(t.hata) : ""}</span></div>
+        <span class="rozet ${t.durum === "bekliyor" ? "uyari" : "kirmizi"}">${esc(DURUM[t.durum] || t.durum)}${t.hata ? ": " + esc(hataYazi(t.hata)) : ""}</span></div>
         <pre>${esc(t.metin)}</pre>
         ${t.butonlar ? `<div class="dugmeler">${t.butonlar.secenekler.map(s => `<span class="rozet">${esc(s.baslik)}</span>`).join("")}</div>` : ""}
         <div class="eylem">${t.durum !== "alici_eksik" ? `<button class="ana" data-gonder="${t.id}">Gönder</button>` : ""}<button data-iptal="${t.id}">Gönderme</button></div></div>`).join("")
@@ -396,6 +414,7 @@ async function firmaAc(ilkKurulum) {
   document.getElementById("firma-aciklama").textContent = ilkKurulum
     ? "Hoş geldiniz. Başlamadan önce firma bilgilerinizi kontrol edip kaydedin. Bu bilgiler panelde, bayilere giden mesajlarda ve gün sonu raporunda kullanılır."
     : "Bu bilgiler paneldeki başlıkta, bayilere giden mesajlarda ve gün sonu raporunda kullanılır.";
+  document.getElementById("f-personel_kontrolu").value = v.personel_kontrolu || "acik";
   document.getElementById("f-mod-kutu").hidden = ROL !== "yonetici";
   document.getElementById("f-gonderim_modu").value = GONDERIM_MODU;
   hatalariTemizle();
@@ -413,7 +432,7 @@ document.getElementById("firma-formu").addEventListener("submit", async e => {
   e.preventDefault();
   hatalariTemizle();
   const f = e.target, dugme = document.getElementById("firma-kaydet");
-  const govde = Object.fromEntries(["firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon", "calisma_baslangic", "calisma_bitis", "icmal_saati"]
+  const govde = Object.fromEntries(["firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon", "calisma_baslangic", "calisma_bitis", "icmal_saati", "personel_kontrolu"]
     .map(a => [a, f.elements[a].value.trim()]));
   govde.calisma_gunleri = [...document.querySelectorAll("#f-gunler input:checked")].map(i => Number(i.value));
   dugme.disabled = true; dugme.textContent = "Kaydediliyor...";
@@ -513,10 +532,10 @@ async function siparisYukle() {
   const satirlar = v.siparisler.map(s => {
     const temel = s.durum.replace("_fiyat_eksik", "");
     return `<tr><td>${esc(s.siparis_no)}</td><td>${esc(s.tarih.slice(8, 10) + "." + s.tarih.slice(5, 7) + " " + s.tarih.slice(11, 16))}</td>
-      <td>${esc(s.bayi_adi)}</td><td class="kalem">${s.kalemler.map(k => `${esc(sayiYaz(k.miktar))} ${esc(k.birim)} ${esc(k.ad)}`).join("<br>")}</td>
+      <td>${esc(s.bayi_adi)}</td><td class="kalem">${kalemYaz(s)}</td>
       <td class="sayi">${TL(s.toplam)}${s.durum.endsWith("_fiyat_eksik") ? '<div class="kalem">fiyat eksik</div>' : ""}</td>
-      <td><select class="durum-sec" data-siparis="${esc(s.siparis_no)}" aria-label="Durum">${Object.entries(DURUMLAR).map(([k, a]) =>
-        `<option value="${k}" ${k === temel ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></td></tr>`;
+      <td>${temel === "kontrol_bekliyor" ? kararDugmeleri(s) : `<select class="durum-sec" data-siparis="${esc(s.siparis_no)}" aria-label="Durum">${Object.entries(DURUMLAR).map(([k, a]) =>
+        `<option value="${k}" ${k === temel ? "selected" : ""}>${esc(a)}</option>`).join("")}</select>`}</td></tr>`;
   });
   if (satirlar.length) satirlar.push(`<tr class="toplam-satir"><td colspan="4">${v.siparisler.length} sipariş (iptaller hariç toplam)</td><td class="sayi">${TL(v.toplam)}</td><td></td></tr>`);
   document.getElementById("y-siparisler").innerHTML = tablo([{a: "No"}, {a: "Tarih"}, {a: "Bayi"}, {a: "Kalemler"}, {a: "Toplam", s: 1}, {a: "Durum"}],
@@ -738,6 +757,45 @@ muhForm.addEventListener("submit", async e => {
   document.getElementById("m-anahtar").value = ""; document.getElementById("m-sifre").value = "";
   if (!ok) { formHatalari(muhForm, v?.hatalar || {genel: "Kaydedilemedi."}); return; }
   muhPencere.close(); MUHASEBE = v; muhasebeCiz();
+});
+
+/* ---------- personel kontrolü ---------- */
+function kalemYaz(s) {
+  return s.kalemler.map(k => `${esc(sayiYaz(k.miktar))} ${esc(k.birim)} ${esc(k.ad)}` +
+    (k.olagan_disi ? ` <span class="rozet kirmizi" title="Bayi teyit etti; daha önce en fazla ${esc(sayiYaz(k.olagan_onceki))} ${esc(k.birim)}">olağan dışı miktar</span>` : "")).join("<br>");
+}
+function kararDugmeleri(s) {
+  const no = esc(s.siparis_no);
+  return `<span class="rozet uyari">Kontrol bekliyor</span><div class="karar"><button class="ana" data-karar="onay" data-no="${no}">Onayla</button>` +
+    `<button data-karar="ret" data-no="${no}">Reddet</button></div>`;
+}
+function durumHucre(s) {
+  return s.durum.startsWith("kontrol_bekliyor") ? kararDugmeleri(s) : esc(DURUM[s.durum.replace("_fiyat_eksik", "")] || s.durum);
+}
+const retPencere = document.getElementById("ret-penceresi"), retForm = document.getElementById("ret-formu");
+let retNo = "";
+async function kararVer(no, karar, sebep = "") {
+  const {ok, v} = await jsonGonder(`/panel/siparis/${encodeURIComponent(no)}/karar`, {karar, sebep});
+  if (!ok) return v?.hata || "Kaydedilemedi.";
+  yukle(); if (!document.getElementById("sekme-siparisler").hidden) siparisYukle();
+  return "";
+}
+document.addEventListener("click", async e => {
+  const d = e.target.closest("[data-karar]"); if (!d) return;
+  if (d.dataset.karar === "ret") {
+    retNo = d.dataset.no; document.getElementById("ret-no").textContent = retNo;
+    document.getElementById("ret-sebep").value = ""; formHatalari(retForm, {}); retPencere.showModal(); return;
+  }
+  if (!confirm(`${d.dataset.no} onaylansın mı? Bayiye "siparişiniz onaylandı, hazırlanıyor" mesajı gider.`)) return;
+  d.disabled = true;
+  const hata = await kararVer(d.dataset.no, "onay");
+  if (hata) { alert(hata); d.disabled = false; }
+});
+retForm.addEventListener("submit", async e => {
+  e.preventDefault();
+  const hata = await kararVer(retNo, "ret", document.getElementById("ret-sebep").value);
+  if (hata) { formHatalari(retForm, {sebep: hata}); return; }
+  retPencere.close();
 });
 
 sekmeAc();

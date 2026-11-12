@@ -14,7 +14,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 API = "https://api.openai.com/v1/responses"
-ONBELLEK_ANAHTARI = "siparis-asistani-v1"  # talimat değişince sürümü artır
+ONBELLEK_ANAHTARI = "siparis-asistani-v2"  # talimat değişince sürümü artır
 
 
 class YZHatasi(Exception):
@@ -35,12 +35,13 @@ class Yorum(BaseModel):
     tum_siparisi_tekrarla: bool
     fiyat_talebi: bool
     secim_veya_miktar: float | None
+    miktar_duzeltme: float | None = None
     cevap: str
 
 
 SEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["niyet", "kalemler", "tum_siparisi_tekrarla", "fiyat_talebi", "secim_veya_miktar", "cevap"],
+    "required": ["niyet", "kalemler", "tum_siparisi_tekrarla", "fiyat_talebi", "secim_veya_miktar", "miktar_duzeltme", "cevap"],
     "properties": {
         "niyet": {"type": "string", "enum": ["siparis", "soru_cevabi", "onay", "iptal", "siparis_durumu", "sohbet", "diger"]},
         "kalemler": {"type": "array", "items": {
@@ -55,6 +56,7 @@ SEMA = {
         "tum_siparisi_tekrarla": {"type": "boolean"},
         "fiyat_talebi": {"type": "boolean"},
         "secim_veya_miktar": {"type": ["number", "null"]},
+        "miktar_duzeltme": {"type": ["number", "null"]},
         "cevap": {"type": "string"},
     },
 }
@@ -95,6 +97,9 @@ ALANLAR
 - secim_veya_miktar: yalnız bekleyen soru varsa doldur. Seçenekli soruda bayinin seçtiği seçeneğin
   numarası ("5 litrelik olan" ve seçeneklerde 2) Ayçiçek Yağı 5 L varsa 2; "hiçbiri", "çıkar" ise 0).
   Miktar sorusunda verilen miktar ("10 koli" -> 10). Emin değilsen null.
+- miktar_duzeltme: yalnız bekleyen soru bir miktar teyidiyse ("... yazdınız, daha önce en fazla ... alındı")
+  ve bayi yeni bir miktar söylediyse o miktar ("yok 50 olacaktı" -> 50). Bayi "evet doğru" derse
+  miktar_duzeltme=null, secim_veya_miktar=1. Diğer her durumda null.
 - cevap: yalnız niyet sohbet ya da diger ise bayiye kısa, kibar, Türkçe bir cevap yaz (en çok iki
   cümle). Firmanın sipariş asistanı olarak konuş, kişi adı kullanma. Rakam, fiyat, tarih, saat,
   teslim sözü, stok bilgisi ve indirim sözü verme. Bilmediğin konuda "satış ekibimiz size dönecek"
@@ -125,6 +130,10 @@ Yorum: niyet=siparis; kalemler=[]; tum_siparisi_tekrarla=true; fiyat_talebi=fals
 Bekleyen soru seçenekleri "1) Ayçiçek Yağı 1 L (koli) 2) Ayçiçek Yağı 5 L (koli)" iken
 Mesaj: "büyük olandan"
 Yorum: niyet=soru_cevabi; kalemler=[]; secim_veya_miktar=2; cevap="".
+
+Bekleyen soru "Makarna Spagetti 500 g için 500 koli yazdınız, daha önce en fazla 50 koli alındı" iken
+Mesaj: "pardon abi 50 olacaktı"
+Yorum: niyet=soru_cevabi; kalemler=[]; secim_veya_miktar=null; miktar_duzeltme=50; cevap="".
 
 Mesaj: "Siparişim yola çıktı mı?"
 Yorum: niyet=siparis_durumu; kalemler=[]; cevap="".

@@ -7,9 +7,17 @@ import time
 
 import httpx
 
+from .sablonlar import SABLONLAR, sablon_govdesi
+
 
 class GonderimHatasi(Exception):
-    pass
+    def __init__(self, mesaj: str):
+        super().__init__(mesaj)
+        # Meta 24 saat kuralı: alıcı son 24 saatte yazmadıysa yalnız onaylı şablon gider (Meta kodu 131047)
+        self.pencere_kapali = "24-hour" in mesaj or "131047" in mesaj
+
+
+PENCERE_UYARISI = "Alıcı son 24 saatte hatta yazmadığı için WhatsApp düz mesaja izin vermedi"
 
 
 DUGMELI_GOVDE_SINIRI = 1024  # WhatsApp: düğmeli mesajın gövdesi en fazla 1024 harf
@@ -45,6 +53,10 @@ class _Gonderici:
     def gonder(self, alici: str, metin: str, butonlar: dict | None = None) -> str:
         """Mesajı (gerekirse iki parça) gönderir, ilk parçanın WhatsApp kimliğini döner."""
         return [self._gonder(g) for g in govdeler(alici, metin, butonlar)][0]
+
+    def sablon_gonder(self, alici: str, tur: str, ozet: dict, yuk: str) -> str:
+        """Onaylı şablonla özet + "Detayı göster" düğmesi gönderir."""
+        return self._gonder(sablon_govdesi(alici, tur, ozet, yuk))
 
 
 class MetaGonderici(_Gonderici):
@@ -140,6 +152,8 @@ def gelen_mesajlar(govde: dict) -> list[dict]:
 # --- giden mesaj yönetimi -----------------------------------------------------
 
 TOPTANCIYA = ("icmal", "yeni_siparis")
+# personelin bilinçli kararı (sipariş onay/ret) bayiye taslak beklemeden gider
+DOGRUDAN = ("personel_karari",)
 
 
 class Postaci:
@@ -175,6 +189,8 @@ class Postaci:
                     continue  # sipariş zaten panelde
             butonlar = c.get("butonlar")
             if alici and tur in TOPTANCIYA:
+                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, ek=c.get("ozet")))
+            elif alici and tur in DOGRUDAN:
                 sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur))
             elif not alici:
                 tid = self.depo.taslak_ekle("eksik", c["metin"], tur, "alici_eksik", butonlar)
@@ -186,8 +202,8 @@ class Postaci:
                 sonuc.append({"id": tid, "durum": "bekliyor"})
         return sonuc
 
-    def _gonder_ve_kaydet(self, alici: str, metin: str, tur: str, butonlar: dict | None = None) -> dict:
-        tid = self.depo.taslak_ekle(alici, metin, tur, "gonderiliyor", butonlar)
+    def _gonder_ve_kaydet(self, alici: str, metin: str, tur: str, butonlar: dict | None = None, ek: dict | None = None) -> dict:
+        tid = self.depo.taslak_ekle(alici, metin, tur, "gonderiliyor", butonlar, ek)
         return self.taslak_gonder(tid)
 
     def taslak_gonder(self, taslak_id: int) -> dict:
@@ -206,7 +222,20 @@ class Postaci:
             self.depo.log("mesaj_gonder", {"taslak": taslak_id, "alici": t["alici"]}, wa_id, int((time.perf_counter() - bas) * 1000))
             return {"id": taslak_id, "durum": "gonderildi"}
         except Exception as e:
-            self.depo.taslak_guncelle(taslak_id, "hata", str(e)[:500])
+            hata = str(e)
+            if getattr(e, "pencere_kapali", False):
+                if t["tur"] in SABLONLAR and t.get("ek"):
+                    try:
+                        wa_id = self.gonderici.sablon_gonder(t["alici"], t["tur"], t["ek"], f"detay:{taslak_id}")
+                        self.depo.taslak_guncelle(taslak_id, "gonderildi")
+                        self.depo.log("mesaj_gonder", {"taslak": taslak_id, "alici": t["alici"], "sablon": SABLONLAR[t["tur"]][0]},
+                                      wa_id, int((time.perf_counter() - bas) * 1000))
+                        return {"id": taslak_id, "durum": "gonderildi", "sablon": True}
+                    except Exception as e2:
+                        hata = f"{PENCERE_UYARISI}; onaylı şablon da gönderilemedi: {e2}"
+                else:
+                    hata = f"{PENCERE_UYARISI}. Alıcı yazınca yeniden gönderebilirsiniz."
+            self.depo.taslak_guncelle(taslak_id, "hata", hata[:500])
             self.depo.log("mesaj_gonder", {"taslak": taslak_id, "alici": t["alici"]}, None,
                           int((time.perf_counter() - bas) * 1000), f"{type(e).__name__}: {e}")
-            return {"id": taslak_id, "durum": "hata", "hata": str(e)[:300]}
+            return {"id": taslak_id, "durum": "hata", "hata": hata[:300]}

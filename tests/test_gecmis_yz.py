@@ -44,7 +44,7 @@ class SahteYZ:
 
 def yorum(**alan):
     v = {"niyet": "siparis", "kalemler": [], "tum_siparisi_tekrarla": False, "fiyat_talebi": False,
-         "secim_veya_miktar": None, "cevap": ""}
+         "secim_veya_miktar": None, "miktar_duzeltme": None, "cevap": ""}
     v.update(alan)
     v["kalemler"] = [Kalem(**{"satir": "", "miktar": None, "birim": None, "gecmise_atif": False, **k}) for k in v["kalemler"]]
     return Yorum(**v)
@@ -87,7 +87,7 @@ def test_gecen_seferki_yag_gecmisten_bulunur(ortam):
 
 def test_gecmiste_iki_yag_varsa_yalniz_onlar_sorulur(ortam):
     a, _, _, saat = ortam
-    siparis_ver(a, "3 koli ayçiçek yağı 5 lt, 2 koli ayçiçek yağı 1 lt")
+    siparis_ver(a, "4 koli ayçiçek yağı 5 lt, 4 koli ayçiçek yağı 1 lt")
     ertesi_gun(saat)
     cevap = "\n".join(yaz(a, "geçen seferki yağdan 10 koli"))
     assert "Ayçiçek Yağı 5 L" in cevap and "Ayçiçek Yağı 1 L" in cevap
@@ -230,13 +230,13 @@ def test_yz_siparis_durumu_kayittan_gelir(ortam):
     siparis_ver(a, "10 koli spagetti")
     b, _ = yz_ortam(ortam, {"siparişim ne durumda": yorum(niyet="siparis_durumu", cevap="Yolda, 2 saate gelir.")})
     cevap = yaz(b, "siparişim ne durumda")[0]
-    assert "SP-261105-001" in cevap and "Yeni" in cevap
+    assert "SP-261105-001" in cevap and "Kontrol bekliyor" in cevap
     assert "2 saate" not in cevap
 
 
 def test_yz_soru_bekleyen_yazili_secim(ortam):
     a, _, _, saat = ortam
-    siparis_ver(a, "3 koli ayçiçek yağı 5 lt, 2 koli ayçiçek yağı 1 lt")
+    siparis_ver(a, "4 koli ayçiçek yağı 5 lt, 4 koli ayçiçek yağı 1 lt")
     ertesi_gun(saat)
     b, _ = yz_ortam(ortam, {
         "geçen seferki yağdan 10 koli": yorum(kalemler=[{"aranan": "yağ", "miktar": 10, "birim": "koli", "gecmise_atif": True}]),

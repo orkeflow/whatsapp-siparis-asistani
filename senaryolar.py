@@ -46,6 +46,11 @@ SENARYOLAR = [
         "Mehmet abi, geçen seferki yağdan 10 koli, bir de 5 çuval un gönder. Fiyatı da geçen seferki gibi yap.",
         "ONAY",
     ]),
+    ("7) Yanlışlıkla 200 koli (geçen sefer 20)", "905301110004", [
+        "200 koli su",
+        "20 koli",
+        "ONAY",
+    ]),
 ]
 
 

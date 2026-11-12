@@ -119,8 +119,8 @@ yakalanır, sunucu çökmez, yöneticiye bildirim gider.
 ## 8. Bilinen sınırlar
 
 - Sesli mesaj ve fotoğraf okunmaz; bayiden yazılı mesaj istenir.
-- Gün sonu raporu, toptancı son 24 saatte hatta yazmadıysa Meta kuralı gereği onaylı şablon
-  mesaj gerektirir (ilk gerçek müşteride şablon onaylatılacak).
+- Gün sonu raporu ve sipariş bildirimi, toptancı son 24 saatte hatta yazmadıysa onaylı şablonla
+  (özet + "Detayı göster") gider; şablonlar her müşteri numarasında `araclar/sablon_olustur.py` ile bir kez onaylatılır.
 - Kapso deneme numarası yalnız kayıtlı deneme telefonlarına cevap verir; gerçek kullanım için
   müşterinin numarası bağlantı linkiyle bağlanır.
 

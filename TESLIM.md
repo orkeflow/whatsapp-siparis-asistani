@@ -36,7 +36,7 @@ Proje klasöründe PowerShell'de:
 ## İkinci müşteriye taşıma (5 madde)
 
 1. **Railway:** Yeni proje + Postgres aç, servisi `railway up` ile yükle; `yonet.ps1` içindeki proje kimliği ve adresi yeni projeninkiyle değiştir.
-2. **WhatsApp (Kapso):** Kapso'da müşteri için bağlantı linki oluştur, müşteri Facebook ile girip kendi numarasını bağlasın (mevcut WhatsApp Business numarası korunabilir). Yeni numaranın kimliğini `KAPSO_PHONE_NUMBER_ID`'ye yaz, o numaraya `/webhook/kapso` adresini bağla. Anahtar ve numara aynı Kapso projesinde olmalı.
+2. **WhatsApp (Kapso):** Kapso'da müşteri için bağlantı linki oluştur, müşteri Facebook ile girip kendi numarasını bağlasın (mevcut WhatsApp Business numarası korunabilir). Yeni numaranın kimliğini `KAPSO_PHONE_NUMBER_ID`'ye yaz, o numaraya `/webhook/kapso` adresini bağla. Anahtar ve numara aynı Kapso projesinde olmalı. Ardından `python araclar/sablon_olustur.py` ile gün sonu raporu ve sipariş bildirimi şablonlarını Meta onayına gönder (`... durum` ile onayı kontrol et); onaylanmazsa toptancı 24 saat yazmadığında bu bildirimler gitmez.
 3. **Railway değişkenleri:** `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `GONDERIM_YOLU=kapso`, `KAPSO_API_KEY`, `KAPSO_PHONE_NUMBER_ID`, `KAPSO_WEBHOOK_SECRET`, `YONETICI_TELEFON`. Örnek veri istenmiyorsa `ORNEK_VERI` boş kalır.
 4. **Ayarlar sayfası:** Çalışma günleri/saatleri, icmal saati, toptancı telefonu ve gönderim modu (onay/otomatik) müşteriye göre.
 5. **Gizli bilgiler ve veri:** Yeni `PANEL_SIFRE` ve `MUSTERI_SIFRE`; boş veritabanında mesaj metinleri ve ayarlar kendiliğinden yüklenir, müşteri ürün ve bayileri panelden ya da Excel ile girer; yeni `WHATSAPP_VERIFY_TOKEN`, `YONETICI_TELEFON`; Mesajlar sayfasında firma adı ve hitap dili.

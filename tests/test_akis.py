@@ -97,6 +97,7 @@ def test_stok_yetersiz_kismi_secenek(ortam):
 
 def test_mesai_disi_not_ve_durum(ortam):
     asistan, depo, _, saat = ortam
+    asistan.k.ayarlari_kaydet({"personel_kontrolu": "kapali"})  # kontrol açıkken durum kontrol_bekliyor olur
     saat.an = datetime(2026, 11, 5, 22, 10, tzinfo=TZ)
     c = yaz(asistan, "5 koli spagetti")
     assert "sabah işleme alınacak" in c[0]

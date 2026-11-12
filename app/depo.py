@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS taslaklar (
     tur TEXT NOT NULL,
     durum TEXT NOT NULL,
     hata TEXT,
-    butonlar TEXT
+    butonlar TEXT,
+    ek TEXT
 );
 CREATE TABLE IF NOT EXISTS islem_log (
     id {ID},
@@ -140,11 +141,13 @@ class Depo:
         )
         for komut in [k.strip() for k in sema.split(";") if k.strip()]:
             self._calistir(komut)
-        # önceden açılmış veritabanına sonradan eklenen sütun
-        if self.pg:
-            self._calistir("ALTER TABLE taslaklar ADD COLUMN IF NOT EXISTS butonlar TEXT")
-        elif "butonlar" not in {r["name"] for r in self._calistir("PRAGMA table_info(taslaklar)", getir="hepsi")}:
-            self._calistir("ALTER TABLE taslaklar ADD COLUMN butonlar TEXT")
+        # önceden açılmış veritabanına sonradan eklenen sütunlar
+        mevcut = set() if self.pg else {r["name"] for r in self._calistir("PRAGMA table_info(taslaklar)", getir="hepsi")}
+        for sutun in ("butonlar", "ek"):
+            if self.pg:
+                self._calistir(f"ALTER TABLE taslaklar ADD COLUMN IF NOT EXISTS {sutun} TEXT")
+            elif sutun not in mevcut:
+                self._calistir(f"ALTER TABLE taslaklar ADD COLUMN {sutun} TEXT")
 
     # --- alt seviye ---
     def _baglan(self):
@@ -307,16 +310,20 @@ class Depo:
         return rows
 
     # --- taslak / giden mesajlar ---
-    def taslak_ekle(self, alici: str, metin: str, tur: str, durum: str, butonlar: dict | None = None) -> int:
+    def taslak_ekle(self, alici: str, metin: str, tur: str, durum: str, butonlar: dict | None = None, ek: dict | None = None) -> int:
+        """ek: şablonla gönderilirse kullanılacak özet değerleri (toptancı bildirimleri)."""
+        def _js(x):
+            return json.dumps(x, ensure_ascii=False) if x else None
         r = self._calistir(
-            "INSERT INTO taslaklar (tarih, alici, metin, tur, durum, butonlar) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-            (_simdi(), alici, metin, tur, durum, json.dumps(butonlar, ensure_ascii=False) if butonlar else None), getir="bir")
+            "INSERT INTO taslaklar (tarih, alici, metin, tur, durum, butonlar, ek) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            (_simdi(), alici, metin, tur, durum, _js(butonlar), _js(ek)), getir="bir")
         return int(r["id"])
 
     @staticmethod
     def _taslak(r: dict | None) -> dict | None:
         if r:
-            r["butonlar"] = json.loads(r["butonlar"]) if r.get("butonlar") else None
+            for alan in ("butonlar", "ek"):
+                r[alan] = json.loads(r[alan]) if r.get(alan) else None
         return r
 
     def taslak_al(self, taslak_id: int) -> dict | None:

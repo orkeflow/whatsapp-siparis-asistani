@@ -46,6 +46,12 @@ tests/                  otomatik denemeler
   (fiyat, saat, teslim sözü veremez). Onay niyeti sipariş açmaz, özet düğmeyle yeniden gelir. OpenAI hata verir ya
   da anahtar yoksa kural yolu çalışır; her çağrı `islem_log`'a `yapay_zeka` adımıyla (token, önbellek oranı) yazılır.
   Kapatmak için `YAPAY_ZEKA=kapali`. Demoda varsayılan kapalı.
+- **Son kontrol personelde:** bayi bir üründe daha önce aldığı en büyük miktarın 3 katından fazlasını (ve en az 5
+  fazlasını) yazarsa özetten önce sorulur ("500 koli yazdınız, daha önce en fazla 50 alındı"); bayi teyit eder, yeni
+  miktarı yazar (eskisinin yerine geçer) ya da kalemi çıkarır. Bayinin o üründe geçmişi yoksa bütün bayilerinki ölçü
+  alınır. `personel_kontrolu` açıkken (Firma bilgileri, varsayılan açık) onaylanan sipariş "Kontrol bekliyor" olur;
+  personel panelden Onayla (hazırlanıyor) ya da sebep yazarak Reddet (iptal, stok geri) der, sonuç bayiye taslak
+  beklemeden gider. Teyit edilen kalem panelde ve toptancı bildiriminde "olağan dışı miktar" olarak işaretlidir.
 - **"Geçen seferki":** "geçen seferki yağdan 10 koli" bayinin son 10 siparişinde (180 gün, iptaller hariç) aranır;
   ürünü içeren en son siparişte tek ürün varsa sepete "geçen siparişinizden: SP-…" notuyla girer, birden çoksa
   yalnız onlar sorulur, yoksa söylenir ve yalnız tarife uyan ürünler sorulur. "Eski fiyattan" talebinde fiyat
@@ -83,5 +89,7 @@ abonelik alanı `messages`.
 
 - Onaylanan sipariş stoktan düşer (stok eksiye inmez); panelde iptal edilen siparişin stoğu geri eklenir. Stoğu boş bırakılan ürünlerde stok takibi yapılmaz.
 - Sesli mesaj ve fotoğraf okunmaz; bayiden yazılı mesaj istenir.
-- Gün sonu icmali ve yeni sipariş bildirimi, toptancı son 24 saatte hatta yazmadıysa Meta kuralı gereği onaylı şablon
-  mesaj gerektirir (gerçek müşteriye geçerken şablon onaylatılır).
+- Gün sonu icmali ve yeni sipariş bildirimi önce düz mesaj dener. Toptancı son 24 saatte hatta yazmadıysa Meta düz
+  mesajı reddeder; o zaman özet onaylı şablonla (`app/sablonlar.py`) "Detayı göster" düğmesiyle gider, düğmeye basınca
+  tam metin gelir. Şablonlar müşteri numarası bağlanınca `python araclar/sablon_olustur.py` ile bir kez onaya gönderilir
+  (Kapso deneme numarası şablon desteklemez). Sipariş olmayan gün icmal gönderilmez (panelden elle istenirse gider).

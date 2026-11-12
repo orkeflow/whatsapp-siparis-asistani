@@ -13,7 +13,7 @@ from .eslestirme import BIRIM_ESLERI, normalize
 from .katalog import telefon_normalize
 
 BIRIMLER = ["koli", "adet", "kg", "kasa", "paket", "çuval", "teneke", "bidon"]
-SIPARIS_DURUMLARI = {"yeni": "Yeni", "sabah_islenecek": "Sabah işlenecek", "hazirlaniyor": "Hazırlanıyor",
+SIPARIS_DURUMLARI = {"kontrol_bekliyor": "Kontrol bekliyor", "yeni": "Yeni", "sabah_islenecek": "Sabah işlenecek", "hazirlaniyor": "Hazırlanıyor",
                      "yolda": "Yolda", "teslim": "Teslim edildi", "iptal": "İptal"}
 EXCEL_SINIRI = 5 * 1024 * 1024
 SATIR_SINIRI = 5000
@@ -53,6 +53,12 @@ MESAJ_ACIKLAMALARI = {
     "siparis_durumu": ("Bayi siparişinin durumunu sorunca", "{siparisler}"),
     "siparis_durumu_yok": ("Durum sorulduğunda kayıtlı sipariş yoksa", ""),
     "yeni_siparis_fiyat_notu": ("Bayi eski fiyatı istediyse toptancı bildirimine eklenen not", ""),
+    "miktar_teyit_sorusu": ("Bayi alışılmadık miktar yazınca onaydan önce sorulan", "{urun} {miktar} {birim} {onceki} {secenekler}"),
+    "kontrol_notu": ("Personel kontrolü açıkken sipariş alındı mesajına eklenen not", ""),
+    "yeni_siparis_olagan_disi": ("Toptancı bildiriminde olağan dışı miktar uyarısı", "{kalemler}"),
+    "yeni_siparis_kontrol_notu": ("Toptancı bildiriminde kontrol bekliyor notu", ""),
+    "personel_onayladi": ("Personel siparişi onaylayınca bayiye", "{siparis_no} {kalemler} {toplam}"),
+    "personel_reddetti": ("Personel siparişi reddedince bayiye", "{siparis_no} {sebep}"),
 }
 
 
