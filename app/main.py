@@ -454,6 +454,58 @@ async def siparis_durum(siparis_no: str, request: Request, rol: str = Depends(pa
     return {"siparis_no": siparis_no, "durum": durum}
 
 
+@app.post("/panel/siparis/{siparis_no}/duzelt")
+async def siparis_duzelt(siparis_no: str, request: Request, rol: str = Depends(panel_yetki)):
+    """Personel kontrol bekleyen siparişte miktar düzeltir (0 kalemi çıkarır). Tutarlar ve stok yeniden hesaplanır;
+    eski miktar kalemde personel_duzeltti olarak kalır, onay mesajında bayiye gösterilir."""
+    try:
+        v = await request.json()
+    except ValueError:
+        v = {}
+    s = next((x for x in depo.siparisler(ara=siparis_no, limit=20) if x["siparis_no"] == siparis_no), None)
+    if not s:
+        return JSONResponse({"hata": "Sipariş bulunamadı."}, status_code=404)
+    if not s["durum"].startswith("kontrol_bekliyor"):
+        return JSONResponse({"hata": "Yalnız kontrol bekleyen sipariş düzeltilebilir."}, status_code=409)
+    istenen = {}
+    for k in v.get("kalemler") or []:
+        try:
+            istenen[str(k["kod"])] = float(str(k["miktar"]).replace(",", "."))
+        except (KeyError, TypeError, ValueError):
+            return JSONResponse({"hata": "Miktarlar rakam olmalı."}, status_code=422)
+    eski = {k["kod"]: k for k in s["kalemler"]}
+    if set(istenen) - set(eski):
+        return JSONResponse({"hata": "Siparişte olmayan bir ürün gönderildi."}, status_code=422)
+    yeni, ara = [], 0.0
+    for kod, k in eski.items():
+        miktar = istenen.get(kod, float(k["miktar"]))
+        if miktar < 0 or miktar > 1_000_000:
+            return JSONResponse({"hata": f"{k['ad']}: geçersiz miktar."}, status_code=422)
+        if miktar == 0:
+            continue
+        urun = katalog.urun(kod)
+        artis = miktar - float(k["miktar"])
+        if urun and urun.get("stok") is not None and artis > urun["stok"]:
+            return JSONResponse({"hata": f"{k['ad']}: stokta yalnız {miktar_yaz(urun['stok'])} {k['birim']} daha var."}, status_code=422)
+        k2 = dict(k)
+        if miktar != float(k["miktar"]) and k.get("personel_duzeltti") is None:
+            k2["personel_duzeltti"] = float(k["miktar"])
+        if k2.get("personel_duzeltti") == miktar:  # bayinin yazdığına geri döndü
+            k2.pop("personel_duzeltti")
+        k2["miktar"] = miktar
+        k2["tutar"] = None if k.get("fiyat") is None else round(float(k["fiyat"]) * miktar, 2)
+        ara += k2["tutar"] or 0
+        yeni.append(k2)
+    if not yeni:
+        return JSONResponse({"hata": "Bütün kalemler çıkarılamaz; siparişi iptal etmek için Reddet'i kullanın."}, status_code=422)
+    iskonto = round(ara * float(s["iskonto_orani"]) / 100, 2)
+    depo.siparis_kalemleri_degistir(siparis_no, yeni, round(ara, 2), iskonto, round(ara - iskonto, 2))
+    katalog.yenile()
+    depo.log("siparis_duzelt", {"siparis_no": siparis_no, "rol": rol},
+             {"eski": {kod: k["miktar"] for kod, k in eski.items()}, "yeni": {k["kod"]: k["miktar"] for k in yeni}})
+    return {"siparis_no": siparis_no, "kalemler": yeni, "toplam": round(ara - iskonto, 2)}
+
+
 @app.post("/panel/siparis/{siparis_no}/karar")
 async def siparis_karar(siparis_no: str, request: Request, rol: str = Depends(panel_yetki)):
     """Personel kontrolü: kontrol bekleyen siparişi onaylar (hazırlanıyor) ya da sebeple reddeder (iptal, stok geri).
@@ -475,7 +527,9 @@ async def siparis_karar(siparis_no: str, request: Request, rol: str = Depends(pa
     depo.siparis_durum_degistir(siparis_no, "hazirlaniyor" if karar == "onay" else "iptal")
     katalog.yenile()  # retde stok geri eklenir
     if karar == "onay":
-        kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" for k in s["kalemler"])
+        kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" + (
+            f" (siz {miktar_yaz(k['personel_duzeltti'])} {k['birim']} yazmıştınız)" if k.get("personel_duzeltti") is not None else "")
+            for k in s["kalemler"])
         metin = katalog.mesaj("personel_onayladi", siparis_no=siparis_no, kalemler=kalemler, toplam=para(s["toplam"]))
     else:
         metin = katalog.mesaj("personel_reddetti", siparis_no=siparis_no, sebep=sebep)

@@ -303,6 +303,16 @@
   </form>
 </dialog>
 
+<dialog id="duzelt-penceresi" aria-labelledby="duzelt-baslik">
+  <form id="duzelt-formu" novalidate>
+    <h2 id="duzelt-baslik">Miktarı düzelt: <span id="duzelt-no"></span></h2>
+    <p class="aciklama">Yeni miktarları yazın. 0 yazdığınız kalem siparişten çıkar. Toplam ve stok kendiliğinden güncellenir. Siparişi onayladığınızda bayi yaptığınız değişikliği WhatsApp'tan görür.</p>
+    <div class="alanlar" id="duzelt-kalemler"></div>
+    <div class="genel-hata" data-genel role="alert"></div>
+    <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Kaydet</button></div>
+  </form>
+</dialog>
+
 <dialog id="ret-penceresi" aria-labelledby="ret-baslik">
   <form id="ret-formu" novalidate>
     <h2 id="ret-baslik">Siparişi reddet: <span id="ret-no"></span></h2>
@@ -762,16 +772,36 @@ muhForm.addEventListener("submit", async e => {
 /* ---------- personel kontrolü ---------- */
 function kalemYaz(s) {
   return s.kalemler.map(k => `${esc(sayiYaz(k.miktar))} ${esc(k.birim)} ${esc(k.ad)}` +
+    (k.personel_duzeltti != null ? ` <span class="rozet uyari" title="Bayinin yazdığı miktar">bayi ${esc(sayiYaz(k.personel_duzeltti))} yazmıştı</span>` : "") +
     (k.olagan_disi ? ` <span class="rozet kirmizi" title="Bayi teyit etti; daha önce en fazla ${esc(sayiYaz(k.olagan_onceki))} ${esc(k.birim)}">olağan dışı miktar</span>` : "")).join("<br>");
 }
 function kararDugmeleri(s) {
+  SIPARIS_ON[s.siparis_no] = s;
   const no = esc(s.siparis_no);
   return `<span class="rozet uyari">Kontrol bekliyor</span><div class="karar"><button class="ana" data-karar="onay" data-no="${no}">Onayla</button>` +
-    `<button data-karar="ret" data-no="${no}">Reddet</button></div>`;
+    `<button data-duzelt="${no}">Düzelt</button><button data-karar="ret" data-no="${no}">Reddet</button></div>`;
 }
 function durumHucre(s) {
   return s.durum.startsWith("kontrol_bekliyor") ? kararDugmeleri(s) : esc(DURUM[s.durum.replace("_fiyat_eksik", "")] || s.durum);
 }
+const SIPARIS_ON = {};  // düzeltme penceresi için: no -> sipariş
+const duzPencere = document.getElementById("duzelt-penceresi"), duzForm = document.getElementById("duzelt-formu");
+let duzNo = "";
+function duzeltAc(s) {
+  duzNo = s.siparis_no; document.getElementById("duzelt-no").textContent = duzNo;
+  document.getElementById("duzelt-kalemler").innerHTML = s.kalemler.map(k => `
+    <div class="alan tam" data-alan="m-${esc(k.kod)}"><label for="d-${esc(k.kod)}">${esc(k.ad)} (${esc(k.birim)})</label>
+      <input id="d-${esc(k.kod)}" data-kod="${esc(k.kod)}" inputmode="decimal" value="${esc(sayiYaz(k.miktar))}">
+      <small>${k.fiyat == null ? "fiyat eksik" : TL(k.fiyat) + " TL"}${k.personel_duzeltti != null ? ` · bayi ${esc(sayiYaz(k.personel_duzeltti))} yazmıştı` : ""}</small></div>`).join("");
+  formHatalari(duzForm, {}); duzPencere.showModal();
+}
+duzForm.addEventListener("submit", async e => {
+  e.preventDefault();
+  const kalemler = [...duzForm.querySelectorAll("input[data-kod]")].map(i => ({kod: i.dataset.kod, miktar: i.value.trim()}));
+  const {ok, v} = await jsonGonder(`/panel/siparis/${encodeURIComponent(duzNo)}/duzelt`, {kalemler});
+  if (!ok) { formHatalari(duzForm, {genel: v?.hata || "Kaydedilemedi."}); return; }
+  duzPencere.close(); yukle(); if (!document.getElementById("sekme-siparisler").hidden) siparisYukle();
+});
 const retPencere = document.getElementById("ret-penceresi"), retForm = document.getElementById("ret-formu");
 let retNo = "";
 async function kararVer(no, karar, sebep = "") {
@@ -781,6 +811,8 @@ async function kararVer(no, karar, sebep = "") {
   return "";
 }
 document.addEventListener("click", async e => {
+  const dz = e.target.closest("[data-duzelt]");
+  if (dz && SIPARIS_ON[dz.dataset.duzelt]) { duzeltAc(SIPARIS_ON[dz.dataset.duzelt]); return; }
   const d = e.target.closest("[data-karar]"); if (!d) return;
   if (d.dataset.karar === "ret") {
     retNo = d.dataset.no; document.getElementById("ret-no").textContent = retNo;

@@ -290,6 +290,20 @@ class Depo:
                 self._stok_uygula(json.loads(r["kalemler"]), +1 if yeni_iptal else -1)
             return eski
 
+    def siparis_kalemleri_degistir(self, siparis_no: str, kalemler: list[dict], ara_toplam: float, iskonto: float,
+                                   toplam: float) -> None:
+        """Personel düzeltmesi: kalemleri ve tutarları yazar, miktar farkı kadar stoğu düzeltir."""
+        with self._kilit:
+            r = self._calistir("SELECT kalemler FROM siparisler WHERE siparis_no = ?", (siparis_no,), getir="bir")
+            fark: dict[str, float] = {}
+            for k in json.loads(r["kalemler"]):
+                fark[k["kod"]] = fark.get(k["kod"], 0) - float(k["miktar"])
+            for k in kalemler:
+                fark[k["kod"]] = fark.get(k["kod"], 0) + float(k["miktar"])
+            self._calistir("UPDATE siparisler SET kalemler = ?, ara_toplam = ?, iskonto = ?, toplam = ? WHERE siparis_no = ?",
+                           (json.dumps(kalemler, ensure_ascii=False), ara_toplam, iskonto, toplam, siparis_no))
+            self._stok_uygula([{"kod": kod, "miktar": f} for kod, f in fark.items() if f], -1)
+
     def _stok_uygula(self, kalemler: list[dict], yon: int) -> None:
         """yon=-1: stoktan düş, yon=+1: stoğa geri ekle. Stok bilgisi boş ürünlere dokunulmaz, stok eksiye inmez."""
         for k in kalemler:

@@ -175,3 +175,33 @@ def test_stok_sorusuna_yeni_miktar_yazilabilir(ortam):
     assert "stokta" in yaz(a, "300 koli spagetti")  # geçmiş yok: teyit değil stok sorusu
     cevap = yaz(a, "100 koli")
     assert ": 100 koli" in cevap and "Toplam" in cevap
+
+
+# --------------------------------------------------------- personel düzeltmesi
+def test_personel_miktari_duzeltir_toplam_stok_ve_bildirim(istemci):
+    c, main, giden = istemci
+    stok = main.katalog.urun("MAK-SPG")["stok"]
+    no = siparis_ac(main)  # 5 koli spagetti
+    s = main.depo.siparisler()[0]
+    r = c.post(f"/panel/siparis/{no}/duzelt", json={"kalemler": [{"kod": "MAK-SPG", "miktar": 3}]})
+    assert r.status_code == 200, r.text
+    s2 = main.depo.siparisler()[0]
+    k = s2["kalemler"][0]
+    assert k["miktar"] == 3 and k["personel_duzeltti"] == 5
+    assert abs(s2["ara_toplam"] - s["ara_toplam"] * 3 / 5) < 0.01
+    assert abs(s2["toplam"] - round(s2["ara_toplam"] - s2["ara_toplam"] * s["iskonto_orani"] / 100, 2)) < 0.01
+    main.katalog.yenile()
+    assert main.katalog.urun("MAK-SPG")["stok"] == stok - 3  # 2 koli stoğa döndü
+    c.post(f"/panel/siparis/{no}/karar", json={"karar": "onay"})
+    mesaj = next(m for a, m, t in giden if t == "personel_karari")
+    assert "3 koli" in mesaj and "5 koli yazmıştınız" in mesaj
+
+
+def test_duzeltme_sinirlari(istemci):
+    c, main, _ = istemci
+    no = siparis_ac(main)
+    assert c.post(f"/panel/siparis/{no}/duzelt", json={"kalemler": [{"kod": "MAK-SPG", "miktar": 999999}]}).status_code == 422
+    assert c.post(f"/panel/siparis/{no}/duzelt", json={"kalemler": [{"kod": "MAK-SPG", "miktar": 0}]}).status_code == 422
+    assert c.post(f"/panel/siparis/{no}/duzelt", json={"kalemler": [{"kod": "YOK-KOD", "miktar": 1}]}).status_code == 422
+    c.post(f"/panel/siparis/{no}/karar", json={"karar": "onay"})
+    assert c.post(f"/panel/siparis/{no}/duzelt", json={"kalemler": [{"kod": "MAK-SPG", "miktar": 2}]}).status_code == 409

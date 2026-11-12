@@ -50,7 +50,7 @@ tests/                  otomatik denemeler
   fazlasını) yazarsa özetten önce sorulur ("500 koli yazdınız, daha önce en fazla 50 alındı"); bayi teyit eder, yeni
   miktarı yazar (eskisinin yerine geçer) ya da kalemi çıkarır. Bayinin o üründe geçmişi yoksa bütün bayilerinki ölçü
   alınır. `personel_kontrolu` açıkken (Firma bilgileri, varsayılan açık) onaylanan sipariş "Kontrol bekliyor" olur;
-  personel panelden Onayla (hazırlanıyor) ya da sebep yazarak Reddet (iptal, stok geri) der, sonuç bayiye taslak
+  personel panelden miktarı Düzelt (0 kalemi çıkarır; tutar ve stok yeniden hesaplanır, bayinin yazdığı miktar kalemde kalır), Onayla (hazırlanıyor; düzeltilen kalem bayiye "siz X yazmıştınız" notuyla gider) ya da sebep yazarak Reddet (iptal, stok geri) der, sonuç bayiye taslak
   beklemeden gider. Teyit edilen kalem panelde ve toptancı bildiriminde "olağan dışı miktar" olarak işaretlidir.
 - **"Geçen seferki":** "geçen seferki yağdan 10 koli" bayinin son 10 siparişinde (180 gün, iptaller hariç) aranır;
   ürünü içeren en son siparişte tek ürün varsa sepete "geçen siparişinizden: SP-…" notuyla girer, birden çoksa
