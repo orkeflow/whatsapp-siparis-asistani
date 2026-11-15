@@ -79,8 +79,7 @@ or touch `main`.
 - Do not connect to any database except temporary ones created by tests from `TEST_PG_ADMIN_URL`. Do not call Railway.
 - Do not change application behaviour in `app/` unless a test proves a bug; if you find one, fix it minimally and say so.
 - Match existing naming (Turkish snake_case), comment density and idioms. No new dependencies.
-- Commit on `cok-firma` with Turkish commit messages, one commit per task is fine. End each commit message with
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Do NOT commit. Leave all changes in the working tree; the reviewer reads the full diff and commits.
 - Finish with a report: files changed, test command + result (counts of passed/skipped), anything you were unsure about.
 
 ---
