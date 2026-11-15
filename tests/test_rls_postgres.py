@@ -1,0 +1,228 @@
+"""Gerçek Postgres'te Row Level Security ve sürüm 1 → 2 göçü.
+
+TEST_PG_ADMIN_URL tanımlı değilse atlanır (yerel testler SQLite ile çalışır). Tanımlıysa o sunucuda geçici
+iki veritabanı (rls_test_*, goc_test_*) ve geçici bir uygulama rolü açar, iş bitince hepsini siler.
+Asla canlı veritabanına yönlendirilmemeli: yalnız geliştirme Postgres'i.
+"""
+import json
+import os
+import secrets
+from pathlib import Path
+from urllib.parse import urlparse, urlunparse
+
+import pg8000.dbapi
+import pytest
+
+from app.depo import VERI_TABLOLARI, Depo, _baglanti_bilgisi, _pg_baglan
+
+ADMIN = os.getenv("TEST_PG_ADMIN_URL", "")
+pytestmark = pytest.mark.skipif(not ADMIN.startswith("postgres"), reason="TEST_PG_ADMIN_URL yok")
+EK = secrets.token_hex(3)
+
+
+def _url(temel: str, veritabani: str, kullanici: str | None = None, sifre: str | None = None) -> str:
+    u = urlparse(temel)
+    ag = u.netloc.split("@", 1)[1]
+    kimlik = f"{kullanici}:{sifre}" if kullanici else u.netloc.split("@", 1)[0]
+    return urlunparse(u._replace(netloc=f"{kimlik}@{ag}", path=f"/{veritabani}"))
+
+
+def _yonetici_komut(*komutlar):
+    con = _pg_baglan(_baglanti_bilgisi(ADMIN))
+    con.autocommit = True
+    try:
+        cur = con.cursor()
+        for k in komutlar:
+            cur.execute(k)
+    finally:
+        con.close()
+
+
+@pytest.fixture(scope="module")
+def rls():
+    vt, rol, sifre = f"rls_test_{EK}", f"rls_test_uygulama_{EK}", secrets.token_urlsafe(18)
+    _yonetici_komut(f"CREATE DATABASE {vt}")
+    try:
+        kok = Depo(_url(ADMIN, vt, rol, sifre), firma_id=None, yonetici_url=_url(ADMIN, vt), rls=True)
+        kok.rls_dogrula()
+        yield kok, _url(ADMIN, vt, rol, sifre), _url(ADMIN, vt)
+        kok._b.con.close()
+    finally:
+        _yonetici_komut(f"DROP DATABASE IF EXISTS {vt} WITH (FORCE)", f"DROP ROLE IF EXISTS {rol}")
+
+
+def _ham(url):
+    return _pg_baglan(_baglanti_bilgisi(url))
+
+
+def _doldur(kok):
+    for f in ("a", "b"):
+        if kok.firma_ekle(f, f.upper()):
+            d = kok.firma(f)
+            d.urun_kaydet({"kod": "U1", "ad": f"{f} un", "birim": "çuval", "fiyat": 10, "stok": 5})
+            d.bayi_kaydet({"telefon": "905301110001", "bayi_adi": f"{f} bayi"})
+            d.ayar_kaydet({"firma_adi": f})
+            d.mesaj_kaydet("kayitsiz", f)
+            d.taslak_ekle("90", f, "bayi_cevap", "bekliyor")
+            d.konusma_kaydet("905301110001", "BOS", {})
+            d.mesaj_yeni_mi(f"w-{f}")
+            d.stok_yok_ekle("2026-11-05", "90", "x", {"kod": "U1", "ad": "un"}, 1, 0)
+            d.muhasebe_kaydet({"program": "logo", "adres": "a", "kullanici": "k", "firma_kodu": "f", "gizli": "g"})
+            d.siparis_kaydet({"sepet_hash": f"h-{f}", "gun": "2026-11-05", "tarih": "t", "telefon": "90", "bayi_adi": "x",
+                              "kalemler": [{"kod": "U1", "miktar": 1}], "ara_toplam": 1, "iskonto_orani": 0, "iskonto": 0,
+                              "toplam": 1, "durum": "alindi"})
+            d.log("deneme", f)
+    kok.log("sistem", "s")
+
+
+def test_her_veri_tablosunda_rls_acik_ve_zorunlu(rls):
+    kok, uygulama, yonetici = rls
+    con = _ham(yonetici)
+    cur = con.cursor()
+    cur.execute("SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'")
+    durum = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+    cur.execute("SELECT tablename FROM pg_policies WHERE schemaname = 'public' AND policyname = 'firma_izolasyonu'")
+    politikali = {r[0] for r in cur.fetchall()}
+    con.close()
+    for t in VERI_TABLOLARI:
+        assert durum[t] == (True, True), t
+        assert t in politikali, t
+    # firma verisi tutan ama listede unutulmuş tablo olmamalı
+    kimlik = {"firmalar", "kullanicilar", "sema_surumu"}
+    assert set(durum) - kimlik == set(VERI_TABLOLARI)
+
+
+def test_uygulama_rolu_rls_atlayamaz_ve_sema_degistiremez(rls):
+    kok, uygulama, _ = rls
+    con = _ham(uygulama)
+    cur = con.cursor()
+    cur.execute("SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles WHERE rolname = current_user")
+    assert cur.fetchone() == [False, False, False, False]
+    con.commit()
+    for komut in ("CREATE TABLE sizinti (x int)", "ALTER TABLE urunler DISABLE ROW LEVEL SECURITY",
+                  "DROP POLICY firma_izolasyonu ON urunler", "DELETE FROM firmalar"):
+        with pytest.raises(pg8000.dbapi.DatabaseError):
+            cur.execute(komut)
+        con.rollback()
+    # row_security kapatılırsa RLS'li tabloyu okumak hata verir (atlamak yerine)
+    cur.execute("SET row_security = off")
+    with pytest.raises(pg8000.dbapi.DatabaseError):
+        cur.execute("SELECT COUNT(*) FROM urunler")
+    con.rollback()
+    con.close()
+
+
+def test_firma_ayarlanmadan_hicbir_satir_gorunmez(rls):
+    kok, uygulama, _ = rls
+    _doldur(kok)
+    con = _ham(uygulama)
+    cur = con.cursor()
+    for t in VERI_TABLOLARI:
+        cur.execute(f"SELECT COUNT(*) FROM {t} WHERE firma_id IS NOT NULL")
+        assert cur.fetchone()[0] == 0, t
+    con.rollback()
+    con.close()
+
+
+def test_firma_yalniz_kendi_satirlarini_gorur_degistirir(rls):
+    kok, uygulama, _ = rls
+    _doldur(kok)
+    con = _ham(uygulama)
+    cur = con.cursor()
+    cur.execute("SELECT set_config('app.firma_id', 'a', false)")
+    for t in VERI_TABLOLARI:
+        cur.execute(f"SELECT DISTINCT firma_id FROM {t}")
+        assert [r[0] for r in cur.fetchall()] == ["a"], t
+    # B'nin satırları değiştirilemez, silinemez (0 satır etkilenir)
+    for t in ("urunler", "bayiler", "siparisler", "taslaklar", "ayarlar"):
+        cur.execute(f"UPDATE {t} SET firma_id = firma_id WHERE firma_id = 'b'")
+        assert cur.rowcount == 0, t
+        cur.execute(f"DELETE FROM {t} WHERE firma_id = 'b'")
+        assert cur.rowcount == 0, t
+    con.commit()
+    # B adına satır yazılamaz, kendi satırı B'ye taşınamaz
+    for komut in ("INSERT INTO ayarlar (firma_id, anahtar, deger, guncellendi) VALUES ('b', 'x', 'y', 't')",
+                  "UPDATE urunler SET firma_id = 'b' WHERE kod = 'U1'",
+                  "INSERT INTO islem_log (firma_id, tarih, adim) VALUES ('b', 't', 'x')"):
+        with pytest.raises(pg8000.dbapi.DatabaseError):
+            cur.execute(komut)
+        con.rollback()
+        cur.execute("SELECT set_config('app.firma_id', 'a', false)")
+    con.close()
+    # uygulama katmanı da aynı sonucu verir
+    b = kok.firma("b")
+    assert b.urun_al("U1")["ad"] == "b un" and len(b.siparisler()) == 1
+
+
+def test_sistem_logu_yalniz_firma_secilmemis_baglamda(rls):
+    kok, uygulama, _ = rls
+    _doldur(kok)
+    assert {h["adim"] for h in kok._calistir("SELECT adim FROM islem_log", getir="hepsi")} == {"sistem"}
+    assert {h["adim"] for h in kok.firma("a")._calistir("SELECT adim FROM islem_log", getir="hepsi")} == {"deneme"}
+
+
+def test_ayar_bir_islemden_digerine_sizmaz(rls):
+    """set_config(..., true) yalnız o işlem için: commit'ten sonra aynı bağlantıda firma boştur."""
+    kok, uygulama, _ = rls
+    _doldur(kok)
+    kok.firma("a").urunler()
+    r = kok._calistir("SELECT COUNT(*) AS n FROM urunler", getir="bir")
+    assert r["n"] == 0
+
+
+@pytest.fixture
+def goc_vt():
+    vt = f"goc_test_{EK}"
+    _yonetici_komut(f"CREATE DATABASE {vt}")
+    try:
+        yield _url(ADMIN, vt)
+    finally:
+        _yonetici_komut(f"DROP DATABASE IF EXISTS {vt} WITH (FORCE)")
+
+
+def test_postgres_eski_veritabani_kayipsiz_tasinir(goc_vt):
+    con = _ham(goc_vt)
+    cur = con.cursor()
+    for k in [k for k in (Path(__file__).parent / "veri" / "sema_v1_pg.sql").read_text(encoding="utf-8").split(";") if k.strip()]:
+        cur.execute(k)
+    cur.execute("INSERT INTO urunler (kod, ad, birim, fiyat, stok, guncellendi) VALUES ('U1', 'Un', 'çuval', 100, 50, 't')")
+    cur.execute("INSERT INTO bayiler (telefon, bayi_adi, guncellendi) VALUES ('905301110001', 'Eski Bayi', 't')")
+    for i in (1, 2):
+        cur.execute(f"INSERT INTO siparisler (siparis_no, gun, tarih, telefon, bayi_adi, kalemler, ara_toplam, iskonto_orani, iskonto, "
+                    f"toplam, durum, sepet_hash) VALUES ('SP-261105-00{i}', '2026-11-05', 't', '90', 'b', "
+                    f"'{json.dumps([{'kod': 'U1', 'miktar': 1}])}', 1, 0, 0, 1, 'alindi', 'h{i}')")
+    cur.execute("ALTER TABLE taslaklar ADD COLUMN IF NOT EXISTS butonlar TEXT")
+    cur.execute("ALTER TABLE taslaklar ADD COLUMN IF NOT EXISTS ek TEXT")
+    cur.execute("INSERT INTO taslaklar (tarih, alici, metin, tur, durum) VALUES ('t', '90', 'eski', 'bayi_cevap', 'bekliyor')")
+    cur.execute("INSERT INTO islem_log (tarih, adim, girdi) VALUES ('t', 'icmal', '2026-11-04')")
+    cur.execute("INSERT INTO ayarlar (anahtar, deger, guncellendi) VALUES ('firma_adi', 'Eski', 't')")
+    cur.execute("INSERT INTO islenen_mesajlar (mesaj_id, alindi) VALUES ('wamid.1', 't')")
+    con.commit()
+    tablolar = list(VERI_TABLOLARI)
+    once = {}
+    for t in tablolar:
+        cur.execute(f"SELECT COUNT(*) FROM {t}")
+        once[t] = cur.fetchone()[0]
+    con.close()
+    for _ in range(2):  # iki kez açmak güvenli
+        d = Depo(goc_vt)
+        assert d.urun_al("U1")["stok"] == 50 and d.bayiler()[0]["bayi_adi"] == "Eski Bayi"
+        assert len(d.siparisler()) == 2 and d.taslaklar()[0]["metin"] == "eski"
+        assert d.log_var_mi("icmal", "2026-11-04") and d.mesaj_yeni_mi("wamid.1") is False
+        d._b.con.close()
+    con = _ham(goc_vt)
+    cur = con.cursor()
+    sonra = {}
+    for t in tablolar:
+        cur.execute(f"SELECT COUNT(*) FROM {t}")
+        sonra[t] = cur.fetchone()[0]
+    con.close()
+    once["islem_log"] = sonra["islem_log"]  # açılışta yeni log satırı yazılabilir
+    assert sonra == once
+    # sıra numaraları devam eder, yeni firma aynı ürün koduyla kayıt açabilir
+    d = Depo(goc_vt)
+    assert d.taslak_ekle("90", "yeni", "bayi_cevap", "bekliyor") > 1
+    d.firma_ekle("baska", "Başka")
+    d.firma("baska").urun_kaydet({"kod": "U1", "ad": "Başka un", "birim": "çuval"})
+    assert d.urun_al("U1")["ad"] == "Un"
+    d._b.con.close()
