@@ -40,7 +40,8 @@ def sistem(monkeypatch):
     from app.mesajlasma import KapsoGonderici
     monkeypatch.setattr(KapsoGonderici, "_gonder", lambda self, govde: kayit.giden.append((self.numara_id, govde)) or "wamid.giden")
     yon = TestClient(main.app, base_url="https://test")
-    assert yon.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/yonetim"
+    assert yon.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/panel"
+    assert yon.get("/panel", follow_redirects=False).headers["location"] == "/yonetim"  # henüz firma yok: liste açılır
     sifreler = {}
     for fid, ad, eposta, numara in (("a-gida", "A Gıda", "patron@a.test", A_NUMARA), ("b-gida", "B Gıda", "patron@b.test", B_NUMARA)):
         r = yon.post("/yonetim/firmalar", json={"id": fid, "ad": ad, "eposta": eposta, "yetkili_adi": "Patron"})
@@ -290,3 +291,17 @@ def test_tek_firma_modunda_yonetim_yok(monkeypatch):
     c.post("/giris", data={"sifre": "yonetici-sifre"})
     assert c.get("/yonetim").status_code == 404 and c.get("/sifre").status_code == 404
     assert "E-posta" not in TestClient(main.app, base_url="https://test").get("/giris").text
+
+
+def test_yonetici_giriste_dogrudan_panele_duser(sistem):
+    def gir():
+        c = TestClient(sistem.main.app, base_url="https://test")
+        assert c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/panel"
+        assert c.get("/panel", follow_redirects=False).status_code == 200
+        return c, c.get("/panel/veri").json()["firma"]
+    c, firma = gir()
+    assert firma == "A Gıda"  # hiç geçiş yok: adına göre ilk aktif firma
+    assert c.post("/yonetim/firmalar/b-gida/gec").status_code == 200
+    assert gir()[1] == "B Gıda"  # en son girilen firma
+    assert sistem.yon.post("/yonetim/firmalar/b-gida/durum", json={"durum": "durduruldu"}).status_code == 200
+    assert gir()[1] == "A Gıda"  # durdurulan firmaya düşmez

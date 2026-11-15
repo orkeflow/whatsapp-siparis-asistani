@@ -448,6 +448,19 @@ class Depo:
     def firmalar(self) -> list[dict]:
         return self._calistir("SELECT * FROM firmalar ORDER BY ad", getir="hepsi")
 
+    def yonetici_acilis_firmasi(self, eposta: str) -> str | None:
+        """Yöneticinin girişte açılacak firması: en son geçtiği aktif firma, yoksa adına göre ilk aktif firma."""
+        aktif = [f["id"] for f in self.firmalar() if f["durum"] == "aktif"]
+        for r in self._calistir("SELECT girdi FROM islem_log WHERE firma_id IS NULL AND adim = 'firmaya_gecis' "
+                                "ORDER BY id DESC LIMIT 50", getir="hepsi"):
+            try:
+                g = json.loads(r["girdi"] or "{}")
+            except ValueError:
+                continue
+            if g.get("yonetici") == eposta and g.get("firma") in aktif:
+                return g["firma"]
+        return aktif[0] if aktif else None
+
     def firma_al(self, firma_id: str) -> dict | None:
         return self._calistir("SELECT * FROM firmalar WHERE id = ?", (firma_id,), getir="bir")
 

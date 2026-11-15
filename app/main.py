@@ -332,9 +332,8 @@ def giris_formu(request: Request):
 
 
 def _giris_sonrasi(kul: dict) -> str:
-    if kul["sifre_degismeli"]:
-        return "/sifre"
-    return "/yonetim" if kul["rol"] == "orkeflow" else "/panel"
+    # yönetici de panele gider; çerezinde firma yoksa /panel onu firma listesine (/yonetim) yollar
+    return "/sifre" if kul["sifre_degismeli"] else "/panel"
 
 
 @app.post("/giris")
@@ -374,7 +373,9 @@ async def giris_yap(request: Request):
     oturum.hatalari_sil(adres); oturum.hatalari_sil("e:" + eposta)
     kok_depo.kullanici_giris_yazildi(kul["id"])
     kok_depo.log("panel_giris", {"adres": adres, "eposta": eposta, "firma": kul["firma_id"]}, "basarili")
-    deger = kullanici_cerezi.uret(kul["id"], kul["firma_id"], kul["oturum_surumu"])
+    # Orkeflow yöneticisi firma listesine değil, en son girdiği (yoksa ilk aktif) firmanın paneline düşer
+    firma_id = kok_depo.yonetici_acilis_firmasi(kul["eposta"]) if kul["rol"] == "orkeflow" else kul["firma_id"]
+    deger = kullanici_cerezi.uret(kul["id"], firma_id, kul["oturum_surumu"])
     return _cerez_yaz(RedirectResponse(_giris_sonrasi(kul), status_code=303), request, deger)
 
 
