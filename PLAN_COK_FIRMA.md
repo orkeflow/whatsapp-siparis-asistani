@@ -1,52 +1,21 @@
 # Çok Firmalı Yapı: Teknik Analiz ve Uygulama Planı
 
-Durum: ONAY BEKLİYOR (2026-11-15). Onaydan önce hiçbir kod, veritabanı ya da Railway değişikliği yapılmadı.
+Durum: UYGULANDI (cok-firma dalı), canlıya geçiş TEK_VERITABANI_PLANI.md ile
 
-## 1. Bugünkü durum (incelendi)
+## 1. Durum ve canlıya geçiş kararı
 
-**Railway projesi `whatsapp-siparis-asistani` (production ortamı):**
+Çok firmalı kod `cok-firma` dalında uygulanmıştır. Canlıya geçiş ayrı işlemdir; sırası `TEK_VERITABANI_PLANI.md` içindedir.
 
-| Servis | Kaynak | Veritabanı | Görevi |
-|---|---|---|---|
-| `siparis-asistani` | GitHub `orkeflow/whatsapp-siparis-asistani`, `main` | `Postgres` | Deneme hattı (Kapso deneme numarası, telefon testleri) |
-| `siparis-asistani-demo` | aynı depo, aynı `main` | `Postgres-vCq9` | Herkese açık demo (`DEMO_MODU=evet`, WhatsApp yok, her gece 04:00 sıfırlanır) |
-
-İki servis de `main`'e her yüklemede kendiliğinden yeniden kurulur. **Risk:** `main`'e giden her değişiklik demo ve denemeyi de aynı anda değiştirir.
-
-**Kod tek firmaya göre yazılmış:**
-
-- `app/main.py` açılışta tek `depo`, tek `katalog`, tek `asistan`, tek `postaci`, tek `oturum` kurar. Her istek bunları kullanır.
-- `app/depo.py` tabloları kendisi oluşturur (`CREATE TABLE IF NOT EXISTS`), göç sistemi yok. Hiçbir tabloda firma sütunu yok. Anahtarlar tek firmalık: `urunler.kod`, `bayiler.telefon`, `konusmalar.telefon`, `ayarlar.anahtar`, `mesaj_metinleri.anahtar`, `muhasebe_baglantilari.program` birincil anahtar; `siparisler.siparis_no` ve `sepet_hash` tekil.
-- Tek bağlantı (pg8000), `RLock` ile sıralı; her komuttan sonra `commit`.
-- `app/oturum.py`: yalnız iki şifre (`PANEL_SIFRE` = yönetici, `MUSTERI_SIFRE` = müşteri). Kullanıcı ve e-posta kavramı yok. Çerez anahtarı şifrelerden türetiliyor.
-- `app/katalog.py`: tek önbellek (60 sn).
-- `app/mesajlasma.py`: gönderici tek `KAPSO_PHONE_NUMBER_ID` ile kurulur. Gelen Kapso olayında `phone_number_id` alanı geliyor (`tests/test_akis.py:163` örneği) ama kullanılmıyor; mesaj yalnız gönderen telefona göre işleniyor.
-- Zamanlayıcı: her dakika tek `icmal_kontrol`.
-- Taslak kimlikleri (`taslaklar.id`) ve "Detayı göster" düğmesi (`detay:{id}`) global sayı. Çok firmada başka firmanın taslağına erişim açığı olur; kapatılmalı.
-- Testler SQLite bellek içi veritabanıyla çalışıyor (54+ test).
+| Servis | Veritabanı | Geçiş kararı |
+|---|---|---|
+| `siparis-asistani` | Mevcut tek `Postgres` | Çok firmalı canlı servis olur. Eski deneme verisi yedeklenip insan tarafından temizlenir. |
+| `siparis-asistani-demo` | Konteyner içi geçici SQLite dosyası | Tek firma modunda değişmeden kalır; Railway'de ayrı veritabanı servisi yoktur. |
 
 ## 2. Hedef mimari
 
-```
-                         ┌───────────────────────────────┐
- Kapso (tek Orkeflow     │  siparis-asistani-musteriler  │   tek Railway servisi
- projesi, her müşterinin │  (aynı depo, COK_FIRMA=evet)  │   bütün gerçek müşteriler
- kendi numarası) ───────▶│  /webhook/kapso               │
-   phone_number_id ile   │  phone_number_id → firma_id   │
-   firma bulunur         │  /giris  e-posta + şifre      │
-                         │  /panel  (oturumdaki firma)   │
-                         │  /yonetim/firmalar (Orkeflow) │
-                         └──────────────┬────────────────┘
-                                        │ rol: siparis_uygulama (RLS'e tabi)
-                                        ▼
-                         ┌───────────────────────────────┐
-                         │  Postgres-musteriler          │
-                         │  her tabloda firma_id + RLS   │
-                         └───────────────────────────────┘
- Demo ve deneme servisleri olduğu gibi kalır (kendi veritabanlarıyla).
-```
+Tek Orkeflow Kapso projesinde her müşterinin kendi numarası vardır. Mevcut `siparis-asistani` servisi `COK_FIRMA=evet` ile gelen `phone_number_id` değerinden firmayı bulur. `/giris` e-posta ve şifreyle açılır, `/panel` oturumdaki firmayı gösterir, `/yonetim` Orkeflow yönetimi içindir.
 
-Yeni müşteri eklemek: yönetim sayfasında form doldurmak. Yeni servis, yeni veritabanı yok.
+Bütün müşteriler mevcut tek `Postgres` veritabanını kullanır. `DATABASE_URL`, RLS'e tabi `siparis_uygulama` rolüdür; `DATABASE_ADMIN_URL` yalnız şema ve göç içindir. Yeni müşteri eklemek yönetim ekranında form doldurmaktır; yeni Railway projesi, servis veya veritabanı açılmaz. Telefon testleri aynı veritabanındaki "Orkeflow Test" firmasında yapılır. Demo kendi SQLite dosyasında kalır.
 
 ### 2.1 Veritabanı
 
@@ -120,7 +89,7 @@ CREATE POLICY firma_izolasyonu ON urunler
 - `firma_id` **yalnız çerezden** gelir; adres ya da formdan gelen firma bilgisine güvenilmez.
 - Orkeflow yöneticisi: "Firmalar" sayfası + "bu firmanın paneline geç" (çereze o firma yazılır, üst şeritte "X firmasının panelindesiniz" uyarısı). Bugünkü yönetici yetkileri (gönderim modu, deneme ucu) yalnız bu rolde.
 - Deneme sınırı IP'ye ek olarak e-postaya göre de uygulanır.
-- Eski iki şifreli giriş, `COK_FIRMA` kapalıyken (demo ve deneme) aynen çalışır.
+- Eski iki şifreli giriş, `COK_FIRMA` kapalıyken (demo ve yerel tek firma) aynen çalışır.
 
 ### 2.4 Çalışma zamanı
 
@@ -139,24 +108,23 @@ CREATE POLICY firma_izolasyonu ON urunler
 Firmalar listesi (ad, durum, numara bağlı mı, bugünkü sipariş, son mesaj) ve:
 
 1. **Yeni firma:** ad, kısa ad, yetkili e-postası → firma + kullanıcı + varsayılan mesaj metinleri ve ayarlar oluşur, geçici şifre bir kez gösterilir.
-2. **WhatsApp bağlantı linki:** bugünkü `araclar/musteri_linki.py` mantığı ekrana taşınır (dönüş adresi yeni servis).
+2. **WhatsApp bağlantı linki:** bugünkü `araclar/musteri_linki.py` mantığı ekrana taşınır (dönüş adresi mevcut çok firmalı servis).
 3. **Numarayı bağla:** Kapso numara kimliği girilir (ya da Kapso'dan çekilir).
 4. **Şifre sıfırla, kullanıcı ekle, firmayı durdur/aç** (silme yok; durdurulan firmanın mesajları işlenmez, verisi kalır).
 5. **Panele geç.**
 
-## 3. Demo ve denemeyi korumak
+## 3. Demo korunur, deneme verisi temizlenir
 
-- Bütün geliştirme ayrı dalda (`cok-firma`) yapılır. `main`'e onaysız birleştirme yok, bu sürede demo ve deneme hiç etkilenmez.
-- Kod iki modda çalışır: `COK_FIRMA=evet` (yeni servis) ve kapalı (bugünkü davranış). Kapalı modda tek firma `varsayilan` olarak çalışır; bugünkü 54+ test hiç değişmeden geçmek zorunda.
-- Yayına alırken iki seçenek (öneri: A):
-  - **A.** Demo ve deneme servislerinin kaynağını önce `main`'in bugünkü halinden açılan `tek-firma` dalına sabitle. Böylece birleştirme onları hiç etkilemez. Sonra ayrıca, yedek alınarak taşınırlar.
-  - **B.** Birleştirmede onlar da yeni koda geçer, açılışta veritabanlarına `firma_id` sütunu `varsayilan` değeriyle eklenir (yalnız ekleme, silme yok). Önce yedek şart.
-- Yedek: Docker kullanılmadan, Python ile bütün tabloları JSON'a döken `araclar/yedek_al.py` ve geri yükleme denemesi.
+- Geliştirme `cok-firma` dalındadır. Bu çalışma canlıya yükleme veya `main` ile birleştirme yapmaz.
+- Mevcut `siparis-asistani` ve tek `Postgres` çok firmalı sisteme dönüşür. Eski deneme verisi önce `araclar/yedek_al.py` ile yedeklenir. İnsan tarafından çalıştırılan `araclar/veritabani_sifirla.py`, güncel yedek, birebir tablo/satır sayısı ve veritabanı adı onayı olmadan silmez.
+- Demo değişmez: `DEMO_MODU=evet`, `COK_FIRMA` kapalı, konteyner içinde geçici SQLite dosyası. Tek firma `varsayilan` ile eski davranış sürer; eski testler geçmelidir.
+- Yeni ayrı müşteri servisi veya Postgres açılmaz. Kapso deneme numarası aynı sistemde "Orkeflow Test" firmasına bağlanır.
+- Canlıya geçiş ve geri dönüş sırası `TEK_VERITABANI_PLANI.md` içindedir.
 
 ## 4. Geliştirme ortamı
 
-- Railway'de boş bir `gelistirme` ortamı: yalnız yeni servis + kendi Postgres'i, `cok-firma` dalını izler. Demo ve denemeye dokunmaz. Tahmini maliyet: test süresince ayda 3-5 $, iş bitince kapatılabilir.
-- Yerel testler SQLite ile; RLS testleri bu geliştirme Postgres'ine karşı (`TEST_PG_URL` yoksa atlanır).
+- Yerel uygulama testleri SQLite ile çalışır. Postgres testleri `TEST_PG_ADMIN_URL` varsa rastgele adlı geçici veritabanları açar ve sonunda siler; kalıcı yeni servis veya veritabanı kurulmaz.
+- Yerel testler SQLite ile; RLS testleri bu geliştirme Postgres'ine karşı (`TEST_PG_ADMIN_URL` yoksa atlanır).
 - Kapso deneme numarası geliştirme ortamına bağlanarak gerçek telefon testi.
 
 ## 5. Test planı
@@ -196,9 +164,9 @@ Firmalar listesi (ad, durum, numara bağlı mı, bugünkü sipariş, son mesaj) 
 | 2 | Giriş: kullanıcılar, e-posta/şifre, geçici şifre, şifre değiştirme sayfası | Giriş testleri |
 | 3 | Firma bağlamı, webhook yönlendirme, gönderim, zamanlayıcı | Uçtan uca iki firmalı test |
 | 4 | Yönetim ekranı (firmalar, link, şifre, panele geç) | Panel görünümü bugünkü tasarımla |
-| 5 | Railway `gelistirme` ortamı, RLS + uygulama rolü, Postgres testleri, göç provası | Senin deneyeceğin adres |
+| 5 | Geçici Postgres veritabanlarında RLS, göç ve yedek provası | Test raporu |
 | 6 | Kapso deneme numarasıyla telefon testi, güvenlik incelemesi | Test raporu |
-| 7 | **Onayınla** canlı: yeni servis + Postgres, değişkenler, göç, ilk firma | Canlı adres |
+| 7 | **Onayınla** canlı: mevcut servis + tek Postgres, yedekli temizlik, değişkenler, ilk firma | Canlı adres |
 
 Tahmini süre: 1-6. fazlar 3-4 çalışma oturumu.
 

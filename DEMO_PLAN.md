@@ -9,7 +9,7 @@ sistemi denemesi. Asıl sistemle hiçbir şey paylaşılmaz.
 | Konu | Asıl sistem | Demo |
 |---|---|---|
 | Railway servisi | `siparis-asistani` | Aynı projede ayrı servis: `siparis-asistani-demo` (ücretsiz plan yeni proje açtırmadı) |
-| Veritabanı | `Postgres` servisi | Ayrı Postgres servisi: `Postgres-vCq9` |
+| Veritabanı | `Postgres` servisi | konteyner içi geçici SQLite dosyası (Railway'de veritabanı servisi yok) |
 | WhatsApp | Kapso anahtarı ve numarası tanımlı | Hiçbir WhatsApp anahtarı tanımlı değil: kimseye mesaj gidemez |
 | Adres | siparis-asistani-production.up.railway.app | siparis-asistani-demo-production.up.railway.app |
 | Şifreler | Asıl yönetici ve müşteri şifreleri | Ayrı, herkese açık bir demo şifresi + ayrı yönetici şifresi |
@@ -56,11 +56,11 @@ Tek sayfa (`/demo`):
 3. Otomatik testler: demo kapalıyken 404, oturum ve mesaj akışı, sıfırlama, hız sınırı,
    asıl sistemin davranışının değişmediği.
 4. GitHub'a yükleme (asıl sistem de güncellenir ama demo uçları orada kapalı kalır, kontrol edilir).
-5. Railway'de ayrı demo servisi (aynı proje, ayrı Postgres servisi) + aynı GitHub deposu,
+5. Railway'de ayrı demo servisi (aynı proje, konteyner içi geçici SQLite dosyası) + aynı GitHub deposu,
    demo değişkenleri, kendi adresi. WhatsApp ve Kapso anahtarı tanımlanmaz.
 6. Canlı demoda uçtan uca deneme ve ekran görüntüsüyle kontrol.
 
 ## 6. Maliyet
 
-Demo servisi ve veritabanı Railway kullanım hakkından yer. Ücretsiz plan sınırı aşılırsa Hobby planı
+Demo servisi Railway kullanım hakkından yer; ayrı veritabanı servisi yoktur. Ücretsiz plan sınırı aşılırsa Hobby planı
 (aylık 5 dolar) gerekir. WhatsApp ve Kapso maliyeti yok.

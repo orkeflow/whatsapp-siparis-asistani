@@ -6,6 +6,14 @@ hesaplar, özet gönderir; bayi **Onayla** düğmesine basınca (ya da ONAY yaz�
 kaydeder. Seçim soruları WhatsApp düğmesi ya da listesiyle cevaplanır.
 Her onaylanan siparişi toptancıya anında bildirir, gün sonunda icmal hazırlar (iptal edilen siparişler sayılmaz). Müşteri her şeyi tek sayfalık panelden görür.
 
+## Mimari
+
+Çok firmalı hedef yapı tek Railway `Postgres` ve mevcut `siparis-asistani` servisidir (`COK_FIRMA=evet`). Tek Orkeflow Kapso projesinde her müşterinin kendi numarası bulunur; webhook `phone_number_id` ile firmayı seçer. Telefon testleri aynı veritabanındaki "Orkeflow Test" firmasında yapılır.
+
+Firma verileri `firma_id` ve Postgres RLS (`app.firma_id`) ile ayrılır. `DATABASE_URL`, süper kullanıcı olmayan ve RLS'i atlayamayan `siparis_uygulama` rolünü kullanır; `DATABASE_ADMIN_URL` yalnız şema ve göç içindir. E-posta ve şifreyle `/giris`, firma için `/panel`, Orkeflow için `/yonetim` kullanılır. Yeni müşteri bu ekrandan eklenir; yeni proje, servis veya veritabanı açılmaz.
+
+Canlıya geçerken eski deneme verisi yedeklenip temizlenecektir; adımlar `TEK_VERITABANI_PLANI.md` içindedir. Demo servisi `DEMO_MODU=evet` ile tek firma modunda, konteyner içi geçici SQLite dosyasında değişmeden çalışır. Çok firmalı kodun hazır olması canlıya alındığı anlamına gelmez.
+
 ## Parçalar
 
 | Parça | Görevi |
@@ -23,7 +31,7 @@ app/
   katalog.py      ürün/bayi/mesaj/ayar okuma (veritabanı), önbellek; örnek veri yükleme
   depo.py         Postgres/SQLite: bütün tablolar, stok düşme/iade, mükerrer engeli
   yonetim.py      ürün/bayi doğrulama, Excel içe/dışa aktarma, mesaj açıklamaları
-  oturum.py       panel girişi (yönetici + müşteri şifresi, imzalı çerez, deneme sınırı)
+  oturum.py       panel girişi (çok firmada e-posta, tek firmada ortak şifre; imzalı çerez)
   mesajlasma.py   Kapso/Meta gönderimi, webhook çözme, taslak/otomatik gönderim
   main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu zamanlayıcısı
   panel.html, giris.html
@@ -81,7 +89,7 @@ git commit -am "değişiklik"
 .\yonet.ps1 guncelle      # testler + git push
 ```
 
-Railway değişkenleri `.env` ile aynıdır; `DATABASE_URL=${{Postgres.DATABASE_URL}}`.
+Railway değişkenleri `.env.example` içinde açıklanır. Çok firmalı canlıda `DATABASE_URL` uygulama rolünü, `DATABASE_ADMIN_URL=${{Postgres.DATABASE_URL}}` yönetici bağlantısını kullanır.
 Meta panelinde webhook adresi: `https://<railway-alan-adi>/webhook`, doğrulama metni `WHATSAPP_VERIFY_TOKEN`,
 abonelik alanı `messages`.
 

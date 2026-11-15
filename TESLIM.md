@@ -3,7 +3,7 @@
 ## Panel
 
 - Adres: https://siparis-asistani-production.up.railway.app/panel
-- Giriş: Türkçe giriş sayfası, yalnız şifre. İki şifre var: `MUSTERI_SIFRE` (müşteriye verilir) ve `PANEL_SIFRE` (yönetici; ek olarak deneme ucunu kullanabilir). Oturum 7 gün açık kalır, "Çıkış" ile kapanır; 15 dakikada 8 hatalı denemeden sonra o adres geçici olarak engellenir. Şifre değişince bütün oturumlar düşer.
+- Giriş: Çok firmalı sistemde `/giris` sayfasında e-posta ve şifre kullanılır. Yeni kullanıcı ilk girişte geçici şifresini değiştirir. Orkeflow yöneticisi `/yonetim` ekranından firmaları yönetir; müşteri kendi firmasının panelini görür. Şifre sıfırlama ve firma durdurma ilgili oturumları kapatır. Demo tek firma modunda mevcut şifreli girişini korur.
 - **Sekmeler:** Özet (bugün), Siparişler (tarih/durum/arama, durum değiştirme, Excel), Ürünler (ekle/düzenle/pasif, fiyat ve stok hücreden, Excel indir/yükle), Bayiler (ekle/düzenle/pasif, Excel), Mesaj metinleri (düzenle, varsayılana dön).
 - **Firma bilgileri formu:** `kurulum_tamam=evet` yoksa panel açılınca kendiliğinden çıkar. Gönderim modu (onay/otomatik) aynı formda yalnız yöneticiye görünür.
 - **Excel yükleme:** Dosyada tek hatalı satır varsa hiçbir şey kaydedilmez, hatalar satır numarasıyla gösterilir. Dosyada olmayan kayıtlara dokunulmaz.
@@ -31,12 +31,17 @@ Proje klasöründe PowerShell'de:
 | `.\yonet.ps1 baslat` | Durdurulan sistemi son sürümle yeniden açar |
 | `.\yonet.ps1 yeniden` | Çalışan sistemi yeniden başlatır |
 | `.\yonet.ps1 kayitlar` | Son 100 sunucu kaydı |
+| `.\yonet.ps1 yedek` | Railway Postgres yedeğini tablo satır sayılarıyla `yedekler/` klasörüne alır |
 | `.\yonet.ps1 yerel` | Bilgisayarda çalıştırır: http://127.0.0.1:8077/panel |
 
-## İkinci müşteriye taşıma (5 madde)
+## Yeni müşteri ekleme (tek veritabanı)
 
-1. **Railway:** Yeni proje + Postgres aç, servisi `railway up` ile yükle; `yonet.ps1` içindeki proje kimliği ve adresi yeni projeninkiyle değiştir.
-2. **WhatsApp (Kapso):** Kapso'da müşteri için bağlantı linki oluştur, müşteri Facebook ile girip kendi numarasını bağlasın (mevcut WhatsApp Business numarası korunabilir). Yeni numaranın kimliğini `KAPSO_PHONE_NUMBER_ID`'ye yaz, o numaraya `/webhook/kapso` adresini bağla. Anahtar ve numara aynı Kapso projesinde olmalı. Ardından `python araclar/sablon_olustur.py` ile gün sonu raporu ve sipariş bildirimi şablonlarını Meta onayına gönder (`... durum` ile onayı kontrol et); onaylanmazsa toptancı 24 saat yazmadığında bu bildirimler gitmez.
-3. **Railway değişkenleri:** `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `GONDERIM_YOLU=kapso`, `KAPSO_API_KEY`, `KAPSO_PHONE_NUMBER_ID`, `KAPSO_WEBHOOK_SECRET`, `YONETICI_TELEFON`. Örnek veri istenmiyorsa `ORNEK_VERI` boş kalır.
-4. **Ayarlar sayfası:** Çalışma günleri/saatleri, icmal saati, toptancı telefonu ve gönderim modu (onay/otomatik) müşteriye göre.
-5. **Gizli bilgiler ve veri:** Yeni `PANEL_SIFRE` ve `MUSTERI_SIFRE`; boş veritabanında mesaj metinleri ve ayarlar kendiliğinden yüklenir, müşteri ürün ve bayileri panelden ya da Excel ile girer; yeni `WHATSAPP_VERIFY_TOKEN`, `YONETICI_TELEFON`; Mesajlar sayfasında firma adı ve hitap dili.
+Her müşteri aynı Railway projesini, `siparis-asistani` servisini ve tek `Postgres` veritabanını kullanır. Müşteri başına yeni Railway projesi, servis veya veritabanı açılmaz. Kayıtlar `firma_id` ve RLS ile ayrılır.
+
+1. **Yeni firma:** Orkeflow hesabıyla `/yonetim` ekranına gir, firma adı, kısa ad ve yetkili e-postasıyla firma oluştur. Geçici şifreyle ilk girişte yeni şifre belirlenir.
+2. **Kapso bağlantı linki:** Yönetim ekranından bağlantı linki oluştur. Müşteri Facebook ile kendi WhatsApp numarasını bağlasın.
+3. **Numarayı bağla:** Kapso numara kimliğini yönetim ekranında bu firmaya bağla. Webhook ortak `/webhook/kapso` adresidir; gelen numara kimliği firmayı belirler.
+4. **Firma ayarları:** Firmanın paneline geç; çalışma günleri/saatleri, icmal saati, toptancı telefonu ve gönderim modunu düzenle. Ürünler ve bayiler panelden veya Excel ile girilir.
+5. **WhatsApp şablonları:** Firmanın WhatsApp hesabında gün sonu raporu ve sipariş bildirimi şablonlarını onaya gönder, durumunu kontrol et. Onay yoksa 24 saat dışında bu bildirimler gönderilemez.
+
+Canlıya geçişte eski deneme verisi yedeklenip insan tarafından sıfırlama aracıyla temizlenir. Telefon denemeleri aynı veritabanındaki "Orkeflow Test" firmasıyla yapılır. Demo kendi geçici SQLite dosyasında değişmeden kalır. Geçiş sırası `TEK_VERITABANI_PLANI.md` içindedir.
