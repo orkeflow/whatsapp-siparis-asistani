@@ -47,7 +47,9 @@ or touch `main`.
 2. **`yonet.ps1 yedek`** — new command. Reads `RAILWAY_TOKEN` from master.env like the existing code, queries Railway GraphQL
    (`https://backboard.railway.com/graphql/v2`, header `Authorization: Bearer <token>`) for the `Postgres` service variables
    (project `b6432d0f-00fb-47c9-a724-2c5c02dd3819`, environment `044a8b67-7642-4772-a284-e1f50029639f`, service
-   `ae346aa6-acaa-4a37-982b-933ef736357b`), takes `DATABASE_PUBLIC_URL`, and runs
+   `ae346aa6-acaa-4a37-982b-933ef736357b`; query `variables(projectId:, environmentId:, serviceId:)`). There is NO
+   `DATABASE_PUBLIC_URL`: build `postgresql://<PGUSER>:<url-encoded PGPASSWORD>@<RAILWAY_TCP_PROXY_DOMAIN>:<RAILWAY_TCP_PROXY_PORT>/<PGDATABASE>`
+   from the returned variables, and runs
    `.venv\Scripts\python araclar\yedek_al.py al <url> yedekler\yedek_<yyyyMMdd-HHmm>.json`. Never print the URL. Print the
    per-table row counts the tool returns and the output file path. Add the command to the header comment and `ValidateSet`.
 

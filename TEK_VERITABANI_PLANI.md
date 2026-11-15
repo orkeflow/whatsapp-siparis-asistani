@@ -63,7 +63,7 @@ Yeni müşteri = `/yonetim` ekranında form. Yeni servis, yeni veritabanı yok.
 2. Codex için rocket-fuel motoru indirilir (`git clone ... ~/rocket-fuel-skill`), Codex girişi kontrol edilir.
 
 ### Faz 1: Yedek ve prova (Claude, canlıya dokunmaz)
-1. Postgres'in dış adresi (`DATABASE_PUBLIC_URL`) Railway GraphQL ile okunur, ekrana ya da dosyaya yazılmaz.
+1. Postgres'in dış adresi (TCP vekil adresi + kullanıcı bilgileri) Railway GraphQL ile okunur, ekrana ya da dosyaya yazılmaz.
 2. `python araclar/yedek_al.py al <url> yedekler/deneme_2026-11-15.json`: tablo ve satır sayıları not edilir.
 3. Geri yükleme provası: aynı sunucuda geçici `yedek_prova_<ek>` veritabanı açılır, yedek yüklenir, satır sayıları karşılaştırılır, geçici veritabanı silinir.
 4. RLS ve göç testleri: `TEST_PG_ADMIN_URL` aynı sunucuyu gösterir. Test kendi geçici veritabanlarını (`rls_test_*`, `goc_test_*`) ve geçici rolünü açıp siler; asıl veritabanının tablolarına dokunmaz. Gerçek müşteri olmadığı için bu bir kerelik kabul edilir; canlı müşteri geldikten sonra bu testler canlı sunucuda koşulmaz.
