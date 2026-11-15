@@ -8,11 +8,11 @@ Her onaylanan siparişi toptancıya anında bildirir, gün sonunda icmal hazırl
 
 ## Mimari
 
-Çok firmalı hedef yapı tek Railway `Postgres` ve mevcut `siparis-asistani` servisidir (`COK_FIRMA=evet`). Tek Orkeflow Kapso projesinde her müşterinin kendi numarası bulunur; webhook `phone_number_id` ile firmayı seçer. Telefon testleri aynı veritabanındaki "Orkeflow Test" firmasında yapılır.
+Çok firmalı yapı tek Railway `Postgres` ve mevcut `siparis-asistani` servisidir (`COK_FIRMA=evet`). Tek Orkeflow Kapso projesinde her müşterinin kendi numarası bulunur; webhook `phone_number_id` ile firmayı seçer. Telefon testleri aynı veritabanındaki "Orkeflow Test" firmasında yapılır.
 
 Firma verileri `firma_id` ve Postgres RLS (`app.firma_id`) ile ayrılır. `DATABASE_URL`, süper kullanıcı olmayan ve RLS'i atlayamayan `siparis_uygulama` rolünü kullanır; `DATABASE_ADMIN_URL` yalnız şema ve göç içindir. E-posta ve şifreyle `/giris`, firma için `/panel`, Orkeflow için `/yonetim` kullanılır. Yeni müşteri bu ekrandan eklenir; yeni proje, servis veya veritabanı açılmaz.
 
-Canlıya geçerken eski deneme verisi yedeklenip temizlenecektir; adımlar `TEK_VERITABANI_PLANI.md` içindedir. Demo servisi `DEMO_MODU=evet` ile tek firma modunda, konteyner içi geçici SQLite dosyasında değişmeden çalışır. Çok firmalı kodun hazır olması canlıya alındığı anlamına gelmez.
+Canlıda (2026-11-15'ten beri) bu yapı çalışır; eski deneme verisi yedeklenip temizlendi, adımlar `TEK_VERITABANI_PLANI.md` içindedir. Demo servisi `DEMO_MODU=evet` ile tek firma modunda, konteyner içi geçici SQLite dosyasında değişmeden çalışır.
 
 ## Parçalar
 

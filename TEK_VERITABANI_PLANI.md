@@ -1,6 +1,6 @@
 # Tek Veritabanı: Canlıya Geçiş Planı
 
-Tarih: 2026-11-15. Durum: ONAY BEKLİYOR. Bu plan yazılırken hiçbir Railway, veritabanı ya da `main` değişikliği yapılmadı.
+Tarih: 2026-11-15. Durum: CANLI (2026-11-15, commit 485d39d). Deneme verisi `yedekler/son_deneme_2026-11-15.json` yedeğinden sonra silindi; "Orkeflow Test" firması açıldı, Kapso deneme numarası ona bağlandı, eski deneme ürün/bayi/ayarları bu firmaya taşındı. Açık kalan: sunucudaki boş `orkeflow_test` veritabanının silinmesi (kullanıcı onayı bekliyor), telefon testi.
 Bağlı belge: `PLAN_COK_FIRMA.md` (çok firmalı yapının teknik tasarımı; kodu `cok-firma` dalında hazır).
 
 ## 1. Kullanıcının isteği

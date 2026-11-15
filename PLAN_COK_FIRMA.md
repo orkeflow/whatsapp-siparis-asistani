@@ -1,6 +1,6 @@
 # Çok Firmalı Yapı: Teknik Analiz ve Uygulama Planı
 
-Durum: UYGULANDI (cok-firma dalı), canlıya geçiş TEK_VERITABANI_PLANI.md ile
+Durum: CANLI (2026-11-15). Tek Postgres, mevcut siparis-asistani servisi COK_FIRMA=evet; geçiş adımları TEK_VERITABANI_PLANI.md.
 
 ## 1. Durum ve canlıya geçiş kararı
 
