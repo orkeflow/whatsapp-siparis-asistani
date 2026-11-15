@@ -149,8 +149,10 @@ def test_onay_modunda_taslak_bekler(ortam):
 
 
 def test_webhook_cozme_ve_imza():
-    govde = {"entry": [{"changes": [{"value": {"messages": [{"from": "905301110001", "id": "wamid.X", "type": "text", "text": {"body": "5 koli spagetti"}}]}}]}]}
-    assert gelen_mesajlar(govde) == [{"telefon": "905301110001", "metin": "5 koli spagetti", "mesaj_id": "wamid.X", "tur": "text"}]
+    govde = {"entry": [{"changes": [{"value": {"metadata": {"phone_number_id": "555"},
+                                               "messages": [{"from": "905301110001", "id": "wamid.X", "type": "text", "text": {"body": "5 koli spagetti"}}]}}]}]}
+    assert gelen_mesajlar(govde) == [{"telefon": "905301110001", "metin": "5 koli spagetti", "mesaj_id": "wamid.X", "tur": "text",
+                                      "numara_id": "555"}]
     import hashlib, hmac
     imza = "sha256=" + hmac.new(b"sir", b"abc", hashlib.sha256).hexdigest()
     assert imza_dogru("sir", b"abc", imza) and not imza_dogru("sir", b"abd", imza)
@@ -161,7 +163,8 @@ def test_kapso_webhook_cozme_ve_imza():
     import hashlib, hmac
     tek = {"message": {"id": "wamid.1", "type": "text", "from": "905441089676", "text": {"body": "5 koli spagetti"},
                        "kapso": {"direction": "inbound"}}, "phone_number_id": "123"}
-    beklenen = [{"telefon": "905441089676", "metin": "5 koli spagetti", "mesaj_id": "wamid.1", "tur": "text"}]
+    # mesajın yazıldığı numara (phone_number_id) çok firmalı yapıda firmayı belirler
+    beklenen = [{"telefon": "905441089676", "metin": "5 koli spagetti", "mesaj_id": "wamid.1", "tur": "text", "numara_id": "123"}]
     assert kapso_gelen_mesajlar(tek) == beklenen
     assert kapso_gelen_mesajlar({"type": "whatsapp.message.received", "batch": True, "data": [tek, tek]}) == beklenen * 2
     giden = {"message": {"id": "wamid.2", "type": "text", "from": "x", "text": {"body": "a"}, "kapso": {"direction": "outbound"}}}

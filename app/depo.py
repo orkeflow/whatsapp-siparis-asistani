@@ -2,11 +2,17 @@
 
 Canlıda Railway Postgres (pg8000), yerel testte SQLite kullanılır. SQL ikisinde de aynıdır
 (soru işareti parametre biçimi).
+
+Çok firmalı yapı: her veri tablosunda firma_id vardır. Depo nesnesi tek bir firmaya bağlıdır
+(depo.firma("x") aynı bağlantıyla başka firmanın görünümünü verir); her sorgu firma_id ile süzülür.
+Çok firmalı Postgres'te ayrıca Row Level Security açıktır: uygulama RLS'e tabi ayrı bir rolle bağlanır
+ve her işlemin başında app.firma_id ayarlanır; veritabanı başka firmanın satırını vermez.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 from datetime import datetime
@@ -17,20 +23,58 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
+SEMA_SURUMU = 2
+VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
+
+_KIMLIK_SEMA = """
+CREATE TABLE IF NOT EXISTS firmalar (
+    id TEXT PRIMARY KEY,
+    ad TEXT NOT NULL,
+    durum TEXT NOT NULL DEFAULT 'aktif',
+    kapso_numara_id TEXT UNIQUE,
+    kapso_musteri_id TEXT,
+    olusturuldu TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kullanicilar (
+    id {ID},
+    firma_id TEXT REFERENCES firmalar(id),
+    eposta TEXT NOT NULL UNIQUE,
+    ad TEXT NOT NULL DEFAULT '',
+    sifre_ozeti TEXT NOT NULL,
+    rol TEXT NOT NULL,
+    sifre_degismeli INTEGER NOT NULL DEFAULT 1,
+    gecici_bitis TEXT,
+    oturum_surumu INTEGER NOT NULL DEFAULT 1,
+    aktif INTEGER NOT NULL DEFAULT 1,
+    olusturuldu TEXT NOT NULL,
+    son_giris TEXT
+);
+CREATE TABLE IF NOT EXISTS sema_surumu (
+    surum INTEGER PRIMARY KEY,
+    uygulandi TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS kullanicilar_firma ON kullanicilar (firma_id);
+"""
+
 _SEMA = """
 CREATE TABLE IF NOT EXISTS islenen_mesajlar (
-    mesaj_id TEXT PRIMARY KEY,
-    alindi TEXT NOT NULL
+    firma_id TEXT NOT NULL {FK},
+    mesaj_id TEXT NOT NULL,
+    alindi TEXT NOT NULL,
+    PRIMARY KEY (firma_id, mesaj_id)
 );
 CREATE TABLE IF NOT EXISTS konusmalar (
-    telefon TEXT PRIMARY KEY,
+    firma_id TEXT NOT NULL {FK},
+    telefon TEXT NOT NULL,
     durum TEXT NOT NULL,
     veri TEXT NOT NULL,
-    guncellendi TEXT NOT NULL
+    guncellendi TEXT NOT NULL,
+    PRIMARY KEY (firma_id, telefon)
 );
 CREATE TABLE IF NOT EXISTS siparisler (
     id {ID},
-    siparis_no TEXT NOT NULL UNIQUE,
+    firma_id TEXT NOT NULL {FK},
+    siparis_no TEXT NOT NULL,
     gun TEXT NOT NULL,
     tarih TEXT NOT NULL,
     telefon TEXT NOT NULL,
@@ -41,10 +85,13 @@ CREATE TABLE IF NOT EXISTS siparisler (
     iskonto {PARA} NOT NULL,
     toplam {PARA} NOT NULL,
     durum TEXT NOT NULL,
-    sepet_hash TEXT NOT NULL UNIQUE
+    sepet_hash TEXT NOT NULL,
+    CONSTRAINT siparisler_firma_no UNIQUE (firma_id, siparis_no),
+    CONSTRAINT siparisler_firma_hash UNIQUE (firma_id, sepet_hash)
 );
 CREATE TABLE IF NOT EXISTS stok_yok_talepler (
     id {ID},
+    firma_id TEXT NOT NULL {FK},
     gun TEXT NOT NULL,
     tarih TEXT NOT NULL,
     telefon TEXT NOT NULL,
@@ -56,6 +103,7 @@ CREATE TABLE IF NOT EXISTS stok_yok_talepler (
 );
 CREATE TABLE IF NOT EXISTS taslaklar (
     id {ID},
+    firma_id TEXT NOT NULL {FK},
     tarih TEXT NOT NULL,
     alici TEXT NOT NULL,
     metin TEXT NOT NULL,
@@ -67,6 +115,7 @@ CREATE TABLE IF NOT EXISTS taslaklar (
 );
 CREATE TABLE IF NOT EXISTS islem_log (
     id {ID},
+    firma_id TEXT {FK},
     tarih TEXT NOT NULL,
     adim TEXT NOT NULL,
     girdi TEXT,
@@ -75,7 +124,8 @@ CREATE TABLE IF NOT EXISTS islem_log (
     hata TEXT
 );
 CREATE TABLE IF NOT EXISTS urunler (
-    kod TEXT PRIMARY KEY,
+    firma_id TEXT NOT NULL {FK},
+    kod TEXT NOT NULL,
     ad TEXT NOT NULL,
     birim TEXT NOT NULL,
     fiyat {PARA},
@@ -83,37 +133,62 @@ CREATE TABLE IF NOT EXISTS urunler (
     es_anlamlilar TEXT NOT NULL DEFAULT '',
     alternatif_kod TEXT NOT NULL DEFAULT '',
     aktif INTEGER NOT NULL DEFAULT 1,
-    guncellendi TEXT NOT NULL
+    guncellendi TEXT NOT NULL,
+    PRIMARY KEY (firma_id, kod)
 );
 CREATE TABLE IF NOT EXISTS bayiler (
-    telefon TEXT PRIMARY KEY,
+    firma_id TEXT NOT NULL {FK},
+    telefon TEXT NOT NULL,
     bayi_adi TEXT NOT NULL,
     iskonto_orani {PARA} NOT NULL DEFAULT 0,
     aktif INTEGER NOT NULL DEFAULT 1,
-    guncellendi TEXT NOT NULL
+    guncellendi TEXT NOT NULL,
+    PRIMARY KEY (firma_id, telefon)
 );
 CREATE TABLE IF NOT EXISTS mesaj_metinleri (
-    anahtar TEXT PRIMARY KEY,
+    firma_id TEXT NOT NULL {FK},
+    anahtar TEXT NOT NULL,
     metin TEXT NOT NULL,
-    guncellendi TEXT NOT NULL
+    guncellendi TEXT NOT NULL,
+    PRIMARY KEY (firma_id, anahtar)
 );
 CREATE TABLE IF NOT EXISTS ayarlar (
-    anahtar TEXT PRIMARY KEY,
+    firma_id TEXT NOT NULL {FK},
+    anahtar TEXT NOT NULL,
     deger TEXT NOT NULL,
-    guncellendi TEXT NOT NULL
+    guncellendi TEXT NOT NULL,
+    PRIMARY KEY (firma_id, anahtar)
 );
 CREATE TABLE IF NOT EXISTS muhasebe_baglantilari (
-    program TEXT PRIMARY KEY,
+    firma_id TEXT NOT NULL {FK},
+    program TEXT NOT NULL,
     adres TEXT NOT NULL,
     kullanici TEXT NOT NULL,
     firma_kodu TEXT NOT NULL,
     gizli TEXT NOT NULL,
-    guncellendi TEXT NOT NULL
+    guncellendi TEXT NOT NULL,
+    PRIMARY KEY (firma_id, program)
 );
-CREATE INDEX IF NOT EXISTS siparisler_gun ON siparisler (gun);
-CREATE INDEX IF NOT EXISTS stok_yok_gun ON stok_yok_talepler (gun);
-CREATE INDEX IF NOT EXISTS taslak_durum ON taslaklar (durum);
+CREATE INDEX IF NOT EXISTS siparisler_firma_gun ON siparisler (firma_id, gun);
+CREATE INDEX IF NOT EXISTS siparisler_firma_telefon ON siparisler (firma_id, telefon);
+CREATE INDEX IF NOT EXISTS stok_yok_firma_gun ON stok_yok_talepler (firma_id, gun);
+CREATE INDEX IF NOT EXISTS taslak_firma_durum ON taslaklar (firma_id, durum);
+CREATE INDEX IF NOT EXISTS islem_log_firma_adim ON islem_log (firma_id, adim);
 """
+
+# firma verisi tutan tablolar (RLS bunlarda açılır); anahtar sütunları sürüm 1 → 2 taşımasında kullanılır
+VERI_TABLOLARI = {
+    "islenen_mesajlar": ("mesaj_id",), "konusmalar": ("telefon",), "siparisler": None, "stok_yok_talepler": None,
+    "taslaklar": None, "islem_log": None, "urunler": ("kod",), "bayiler": ("telefon",), "mesaj_metinleri": ("anahtar",),
+    "ayarlar": ("anahtar",), "muhasebe_baglantilari": ("program",),
+}
+
+FIRMA_KIMLIGI = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
+_ROL_ADI = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+
+
+class FirmaSecilmedi(RuntimeError):
+    """Firma seçilmeden firma verisine erişilmeye çalışıldı (programlama hatası, veri sızıntısını önler)."""
 
 
 def _simdi() -> str:
@@ -121,58 +196,53 @@ def _simdi() -> str:
     return datetime.now(ZoneInfo(os.getenv("SAAT_DILIMI", "Europe/Istanbul"))).replace(tzinfo=None).isoformat(timespec="seconds")
 
 
-class Depo:
-    def __init__(self, database_url: str | None):
-        self._kilit = threading.RLock()
+def _baglanti_bilgisi(database_url: str) -> dict:
+    u = urlparse(database_url)
+    return dict(user=unquote(u.username or ""), password=unquote(u.password or ""),
+                host=u.hostname, port=u.port or 5432, database=(u.path or "/").lstrip("/"))
+
+
+def _pg_baglan(bilgi: dict):
+    import ssl as ssl_mod
+    ctx = None
+    # Canlıda bağlantı Railway iç ağından gider (şifreleme ağ katmanında).
+    # Yerelden Railway'in genel kapısına bağlanırken sertifika Railway'in kendi
+    # imzalı sertifikasıdır; trafik şifrelenir ama sertifika zinciri doğrulanamaz.
+    if bilgi["host"] not in ("localhost", "127.0.0.1") and not str(bilgi["host"]).endswith(".railway.internal"):
+        ctx = ssl_mod.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl_mod.CERT_NONE
+    return pg8000.dbapi.connect(**bilgi, ssl_context=ctx, timeout=15)
+
+
+class _Baglanti:
+    """Tek veritabanı bağlantısı; bütün firma görünümleri bunu paylaşır (kilitle sıralı)."""
+
+    def __init__(self, database_url: str | None, rls: bool):
+        self.kilit = threading.RLock()
         self.pg = bool(database_url) and database_url.startswith("postgres")
+        self.rls = rls and self.pg
         if self.pg:
-            u = urlparse(database_url)
-            self._baglanti_bilgisi = dict(
-                user=unquote(u.username or ""), password=unquote(u.password or ""),
-                host=u.hostname, port=u.port or 5432, database=(u.path or "/").lstrip("/"),
-            )
-            self._con = None
+            self.bilgi = _baglanti_bilgisi(database_url)
+            self.con = None
         else:
             yol = database_url.replace("sqlite:///", "") if database_url else ":memory:"
-            self._con = sqlite3.connect(yol, check_same_thread=False)
-        sema = _SEMA.format(
-            ID="BIGSERIAL PRIMARY KEY" if self.pg else "INTEGER PRIMARY KEY AUTOINCREMENT",
-            PARA="NUMERIC(14,2)" if self.pg else "REAL",
-        )
-        for komut in [k.strip() for k in sema.split(";") if k.strip()]:
-            self._calistir(komut)
-        # önceden açılmış veritabanına sonradan eklenen sütunlar
-        mevcut = set() if self.pg else {r["name"] for r in self._calistir("PRAGMA table_info(taslaklar)", getir="hepsi")}
-        for sutun in ("butonlar", "ek"):
-            if self.pg:
-                self._calistir(f"ALTER TABLE taslaklar ADD COLUMN IF NOT EXISTS {sutun} TEXT")
-            elif sutun not in mevcut:
-                self._calistir(f"ALTER TABLE taslaklar ADD COLUMN {sutun} TEXT")
+            self.con = sqlite3.connect(yol, check_same_thread=False)
 
-    # --- alt seviye ---
-    def _baglan(self):
-        if not self.pg:
-            return self._con
-        if self._con is None:
-            ssl = self._baglanti_bilgisi["host"] not in ("localhost", "127.0.0.1") and not str(self._baglanti_bilgisi["host"]).endswith(".railway.internal")
-            import ssl as ssl_mod
-            ctx = None
-            # Canlıda bağlantı Railway iç ağından gider (şifreleme ağ katmanında).
-            # Yerelden Railway'in genel kapısına bağlanırken sertifika Railway'in kendi
-            # imzalı sertifikasıdır; trafik şifrelenir ama sertifika zinciri doğrulanamaz.
-            if ssl:
-                ctx = ssl_mod.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl_mod.CERT_NONE
-            self._con = pg8000.dbapi.connect(**self._baglanti_bilgisi, ssl_context=ctx, timeout=15)
-        return self._con
+    def baglan(self):
+        if self.pg and self.con is None:
+            self.con = _pg_baglan(self.bilgi)
+        return self.con
 
-    def _calistir(self, sql: str, params: tuple = (), getir: str | None = None):
-        with self._kilit:
+    def calistir(self, sql: str, params: tuple, getir: str | None, firma_id: str | None):
+        with self.kilit:
             for deneme in range(2):
-                con = self._baglan()
+                con = self.baglan()
                 try:
                     cur = con.cursor()
+                    if self.rls:
+                        # yalnız bu işlem için geçerli; commit'le birlikte silinir, başka isteğe sızmaz
+                        cur.execute("SELECT set_config('app.firma_id', ?, true)", (firma_id or "",))
                     cur.execute(sql, params)
                     sonuc = None
                     if getir == "bir":
@@ -190,12 +260,250 @@ class Depo:
                 except (pg8000.dbapi.InterfaceError, OSError):
                     # kopan bağlantı: bir kez yeniden bağlan
                     if self.pg and deneme == 0:
-                        self._con = None
+                        self.con = None
                         continue
                     raise
                 except Exception:
                     con.rollback()
                     raise
+
+
+def _toplu(con, pg: bool, komutlar: list[str]) -> None:
+    """Komutları tek işlemde çalıştırır (biri hata verirse hiçbiri kalmaz)."""
+    cur = con.cursor()
+    try:
+        if not pg:
+            cur.execute("BEGIN")
+        for k in komutlar:
+            cur.execute(k)
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+
+
+def _sutunlar(con, pg: bool, tablo: str) -> set[str]:
+    cur = con.cursor()
+    if pg:
+        cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ?",
+                    (tablo,))
+        sonuc = {r[0] for r in cur.fetchall()}
+    else:
+        cur.execute(f"PRAGMA table_info({tablo})")
+        sonuc = {r[1] for r in cur.fetchall()}
+    con.commit()
+    return sonuc
+
+
+def _komutlar(sema: str, pg: bool) -> list[str]:
+    s = sema.format(ID="BIGSERIAL PRIMARY KEY" if pg else "INTEGER PRIMARY KEY AUTOINCREMENT",
+                    PARA="NUMERIC(14,2)" if pg else "REAL", FK="REFERENCES firmalar(id)")
+    return [k.strip() for k in s.split(";") if k.strip()]
+
+
+def _goc_1_2(con, pg: bool) -> None:
+    """Sürüm 1 (tek firma, firma_id yok) → 2. Bütün eski satırlar 'varsayilan' firmasına geçer; hiçbir satır silinmez."""
+    var = {t for t in VERI_TABLOLARI if _sutunlar(con, pg, t)}
+    # sürüm 1'e sonradan eklenmiş sütunlar (çok eski veritabanı)
+    if "taslaklar" in var:
+        eksik = {"butonlar", "ek"} - _sutunlar(con, pg, "taslaklar")
+        _toplu(con, pg, [f"ALTER TABLE taslaklar ADD COLUMN {s} TEXT" for s in sorted(eksik)])
+    k = [f"INSERT INTO firmalar (id, ad, durum, olusturuldu) VALUES ('{VARSAYILAN_FIRMA}', 'Varsayılan', 'aktif', '{_simdi()}') "
+         "ON CONFLICT (id) DO NOTHING"]
+    if pg:
+        k += ["DROP INDEX IF EXISTS siparisler_gun", "DROP INDEX IF EXISTS stok_yok_gun", "DROP INDEX IF EXISTS taslak_durum"]
+        for t, anahtar in VERI_TABLOLARI.items():
+            if t not in var:
+                continue
+            k.append(f"ALTER TABLE {t} ADD COLUMN IF NOT EXISTS firma_id TEXT")
+            k.append(f"UPDATE {t} SET firma_id = '{VARSAYILAN_FIRMA}' WHERE firma_id IS NULL")
+            if t != "islem_log":
+                k.append(f"ALTER TABLE {t} ALTER COLUMN firma_id SET NOT NULL")
+            k.append(f"ALTER TABLE {t} ADD CONSTRAINT {t}_firma_fk FOREIGN KEY (firma_id) REFERENCES firmalar(id)")
+            if anahtar:
+                k.append(f"ALTER TABLE {t} DROP CONSTRAINT IF EXISTS {t}_pkey")
+                k.append(f"ALTER TABLE {t} ADD PRIMARY KEY (firma_id, {', '.join(anahtar)})")
+        if "siparisler" in var:
+            k += ["ALTER TABLE siparisler DROP CONSTRAINT IF EXISTS siparisler_siparis_no_key",
+                  "ALTER TABLE siparisler DROP CONSTRAINT IF EXISTS siparisler_sepet_hash_key",
+                  "ALTER TABLE siparisler ADD CONSTRAINT siparisler_firma_no UNIQUE (firma_id, siparis_no)",
+                  "ALTER TABLE siparisler ADD CONSTRAINT siparisler_firma_hash UNIQUE (firma_id, sepet_hash)"]
+        _toplu(con, pg, k)
+        return
+    # SQLite birincil anahtar değiştiremez: tablo yeni yapıyla kurulur, satırlar kopyalanır
+    for t in var:
+        k.append(f"ALTER TABLE {t} RENAME TO {t}_eski")
+    k += ["DROP INDEX IF EXISTS siparisler_gun", "DROP INDEX IF EXISTS stok_yok_gun", "DROP INDEX IF EXISTS taslak_durum"]
+    k += _komutlar(_SEMA, pg=False)
+    for t in var:
+        sut = ", ".join(sorted(_sutunlar(con, pg, t)))
+        k.append(f"INSERT INTO {t} (firma_id, {sut}) SELECT '{VARSAYILAN_FIRMA}', {sut} FROM {t}_eski")
+        k.append(f"DROP TABLE {t}_eski")
+    _toplu(con, pg, k)
+
+
+def _rls_kur(con, uygulama_rolu: str | None, uygulama_sifresi: str | None) -> None:
+    """Çok firmalı Postgres: uygulama rolü, yetkiler ve her veri tablosunda firma izolasyonu politikası."""
+    k = []
+    if uygulama_rolu:
+        if not _ROL_ADI.match(uygulama_rolu):
+            raise ValueError("uygulama rolü adı geçersiz")
+        sifre = (uygulama_sifresi or "").replace("'", "''")
+        k += [f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{uygulama_rolu}') THEN "
+              f"CREATE ROLE {uygulama_rolu} LOGIN; END IF; END $$",
+              f"ALTER ROLE {uygulama_rolu} LOGIN PASSWORD '{sifre}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE",
+              "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+              f"GRANT USAGE ON SCHEMA public TO {uygulama_rolu}",
+              f"GRANT SELECT, INSERT, UPDATE ON firmalar, kullanicilar TO {uygulama_rolu}",
+              f"GRANT SELECT ON sema_surumu TO {uygulama_rolu}",
+              f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {uygulama_rolu}"]
+    for t in VERI_TABLOLARI:
+        if t == "islem_log":
+            # firma_id boş satırlar sistem kaydıdır; yalnız firma seçilmemiş bağlamda görünür
+            kosul = "firma_id IS NOT DISTINCT FROM (SELECT NULLIF(current_setting('app.firma_id', true), ''))"
+        else:
+            kosul = "firma_id = (SELECT current_setting('app.firma_id', true))"
+        k += [f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY", f"ALTER TABLE {t} FORCE ROW LEVEL SECURITY",
+              f"DROP POLICY IF EXISTS firma_izolasyonu ON {t}",
+              f"CREATE POLICY firma_izolasyonu ON {t} USING ({kosul}) WITH CHECK ({kosul})"]
+        if uygulama_rolu:
+            k.append(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {t} TO {uygulama_rolu}")
+    _toplu(con, True, k)
+
+
+def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None, uygulama_sifresi: str | None = None) -> None:
+    """Tabloları kurar, eski sürümü taşır, istenirse RLS'i açar. Tekrar çalıştırmak güvenlidir."""
+    _toplu(con, pg, _komutlar(_KIMLIK_SEMA, pg))
+    cur = con.cursor()
+    cur.execute("SELECT MAX(surum) FROM sema_surumu")
+    surum = cur.fetchone()[0]
+    con.commit()
+    if not surum and any((s := _sutunlar(con, pg, t)) and "firma_id" not in s for t in VERI_TABLOLARI):
+        _goc_1_2(con, pg)
+    _toplu(con, pg, _komutlar(_SEMA, pg))
+    if (surum or 0) < SEMA_SURUMU:
+        _toplu(con, pg, [f"INSERT INTO sema_surumu (surum, uygulandi) VALUES ({SEMA_SURUMU}, '{_simdi()}') ON CONFLICT (surum) DO NOTHING"])
+    if rls and pg:
+        _rls_kur(con, uygulama_rolu, uygulama_sifresi)
+
+
+class Depo:
+    """Bir firmanın verisine erişim. firma_id None ise yalnız sistem işleri (firma/kullanıcı, sistem logu) yapılabilir."""
+
+    def __init__(self, database_url: str | None, firma_id: str | None = VARSAYILAN_FIRMA,
+                 yonetici_url: str | None = None, rls: bool = False):
+        self._b = _Baglanti(database_url, rls)
+        self.firma_id = firma_id
+        if yonetici_url and self._b.pg:
+            # çok firmalı canlı: tablolar ve RLS yönetici kullanıcısıyla kurulur, uygulama RLS'e tabi rolle bağlanır
+            yon = _pg_baglan(_baglanti_bilgisi(yonetici_url))
+            try:
+                sema_kur(yon, True, rls=rls, uygulama_rolu=self._b.bilgi["user"], uygulama_sifresi=self._b.bilgi["password"])
+            finally:
+                yon.close()
+        else:
+            with self._b.kilit:
+                sema_kur(self._b.baglan(), self._b.pg, rls=rls)
+        if firma_id:
+            self.firma_ekle(firma_id, "Varsayılan" if firma_id == VARSAYILAN_FIRMA else firma_id)
+
+    def firma(self, firma_id: str) -> "Depo":
+        """Aynı bağlantıyla başka bir firmanın görünümü."""
+        if not firma_id:
+            raise FirmaSecilmedi("firma kimliği boş")
+        v = object.__new__(Depo)
+        v._b, v.firma_id = self._b, firma_id
+        return v
+
+    @property
+    def pg(self) -> bool:
+        return self._b.pg
+
+    @property
+    def _kilit(self):
+        return self._b.kilit
+
+    # --- alt seviye ---
+    def _f(self) -> str:
+        if not self.firma_id:
+            raise FirmaSecilmedi("firma seçilmeden firma verisine erişilemez")
+        return self.firma_id
+
+    def _calistir(self, sql: str, params: tuple = (), getir: str | None = None):
+        return self._b.calistir(sql, params, getir, self.firma_id)
+
+    # --- firmalar ve kullanıcılar (RLS dışı; yalnız sunucu kodu erişir) ---
+    def firma_ekle(self, firma_id: str, ad: str) -> bool:
+        """Firmayı ekler; bu kimlikle firma zaten varsa dokunmaz ve False döner."""
+        r = self._calistir("INSERT INTO firmalar (id, ad, durum, olusturuldu) VALUES (?, ?, 'aktif', ?) "
+                           "ON CONFLICT (id) DO NOTHING RETURNING id", (firma_id, ad, _simdi()), getir="bir")
+        return r is not None
+
+    def rls_dogrula(self) -> None:
+        """Çok firmalı canlıda uygulama rolü RLS'i atlayamamalı; atlayabiliyorsa sunucu açılmaz."""
+        r = self._calistir("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user", getir="bir")
+        if not r or r["rolsuper"] or r["rolbypassrls"]:
+            raise RuntimeError("Uygulama veritabanına RLS'i atlayabilen bir kullanıcıyla bağlanıyor; DATABASE_URL uygulama rolü olmalı.")
+
+    def firmalar(self) -> list[dict]:
+        return self._calistir("SELECT * FROM firmalar ORDER BY ad", getir="hepsi")
+
+    def firma_al(self, firma_id: str) -> dict | None:
+        return self._calistir("SELECT * FROM firmalar WHERE id = ?", (firma_id,), getir="bir")
+
+    def firma_numaradan(self, numara_id: str) -> dict | None:
+        if not numara_id:
+            return None
+        return self._calistir("SELECT * FROM firmalar WHERE kapso_numara_id = ?", (numara_id,), getir="bir")
+
+    def firma_guncelle(self, firma_id: str, **alanlar) -> None:
+        izinli = {"ad", "durum", "kapso_numara_id", "kapso_musteri_id"}
+        if not alanlar or set(alanlar) - izinli:
+            raise ValueError("geçersiz firma alanı")
+        atama = ", ".join(f"{a} = ?" for a in alanlar)
+        self._calistir(f"UPDATE firmalar SET {atama} WHERE id = ?", tuple(alanlar.values()) + (firma_id,))
+
+    @staticmethod
+    def _kullanici(r: dict | None) -> dict | None:
+        if r:
+            for a in ("sifre_degismeli", "aktif"):
+                r[a] = bool(r[a])
+        return r
+
+    def kullanici_ekle(self, firma_id: str | None, eposta: str, sifre_ozeti: str, rol: str, ad: str = "",
+                       sifre_degismeli: bool = True, gecici_bitis: str | None = None) -> int:
+        r = self._calistir(
+            "INSERT INTO kullanicilar (firma_id, eposta, ad, sifre_ozeti, rol, sifre_degismeli, gecici_bitis, olusturuldu) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            (firma_id, eposta.strip().lower(), ad, sifre_ozeti, rol, 1 if sifre_degismeli else 0, gecici_bitis, _simdi()), getir="bir")
+        return int(r["id"])
+
+    def kullanici_eposta(self, eposta: str) -> dict | None:
+        return self._kullanici(self._calistir("SELECT * FROM kullanicilar WHERE eposta = ?", (eposta.strip().lower(),), getir="bir"))
+
+    def kullanici_al(self, kullanici_id: int) -> dict | None:
+        return self._kullanici(self._calistir("SELECT * FROM kullanicilar WHERE id = ?", (kullanici_id,), getir="bir"))
+
+    def kullanicilar(self, firma_id: str | None = None, rol: str | None = None) -> list[dict]:
+        kosul, p = [], []
+        if firma_id:
+            kosul.append("firma_id = ?"); p.append(firma_id)
+        if rol:
+            kosul.append("rol = ?"); p.append(rol)
+        nerede = f"WHERE {' AND '.join(kosul)} " if kosul else ""
+        return [self._kullanici(r) for r in self._calistir(f"SELECT * FROM kullanicilar {nerede}ORDER BY id", tuple(p), getir="hepsi")]
+
+    def kullanici_sifre_yaz(self, kullanici_id: int, sifre_ozeti: str, sifre_degismeli: bool, gecici_bitis: str | None = None) -> None:
+        """Şifreyi yazar ve oturum sürümünü artırır: o kullanıcının açık bütün oturumları düşer."""
+        self._calistir("UPDATE kullanicilar SET sifre_ozeti = ?, sifre_degismeli = ?, gecici_bitis = ?, oturum_surumu = oturum_surumu + 1 "
+                       "WHERE id = ?", (sifre_ozeti, 1 if sifre_degismeli else 0, gecici_bitis, kullanici_id))
+
+    def kullanici_aktif_yap(self, kullanici_id: int, aktif: bool) -> None:
+        self._calistir("UPDATE kullanicilar SET aktif = ?, oturum_surumu = oturum_surumu + 1 WHERE id = ?",
+                       (1 if aktif else 0, kullanici_id))
+
+    def kullanici_giris_yazildi(self, kullanici_id: int) -> None:
+        self._calistir("UPDATE kullanicilar SET son_giris = ? WHERE id = ?", (_simdi(), kullanici_id))
 
     # --- mükerrer mesaj ---
     def mesaj_yeni_mi(self, mesaj_id: str) -> bool:
@@ -203,27 +511,28 @@ class Depo:
         if not mesaj_id:
             return True
         r = self._calistir(
-            "INSERT INTO islenen_mesajlar (mesaj_id, alindi) VALUES (?, ?) ON CONFLICT (mesaj_id) DO NOTHING RETURNING mesaj_id",
-            (mesaj_id, _simdi()), getir="bir")
+            "INSERT INTO islenen_mesajlar (firma_id, mesaj_id, alindi) VALUES (?, ?, ?) "
+            "ON CONFLICT (firma_id, mesaj_id) DO NOTHING RETURNING mesaj_id",
+            (self._f(), mesaj_id, _simdi()), getir="bir")
         return r is not None
 
     # --- konuşma durumu ---
     def konusma_al(self, telefon: str) -> tuple[str, dict]:
-        r = self._calistir("SELECT durum, veri FROM konusmalar WHERE telefon = ?", (telefon,), getir="bir")
+        r = self._calistir("SELECT durum, veri FROM konusmalar WHERE firma_id = ? AND telefon = ?", (self._f(), telefon), getir="bir")
         if not r:
             return "BOS", {}
         return r["durum"], json.loads(r["veri"])
 
     def konusma_kaydet(self, telefon: str, durum: str, veri: dict) -> None:
         self._calistir(
-            "INSERT INTO konusmalar (telefon, durum, veri, guncellendi) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT (telefon) DO UPDATE SET durum = EXCLUDED.durum, veri = EXCLUDED.veri, guncellendi = EXCLUDED.guncellendi",
-            (telefon, durum, json.dumps(veri, ensure_ascii=False), _simdi()))
+            "INSERT INTO konusmalar (firma_id, telefon, durum, veri, guncellendi) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT (firma_id, telefon) DO UPDATE SET durum = EXCLUDED.durum, veri = EXCLUDED.veri, guncellendi = EXCLUDED.guncellendi",
+            (self._f(), telefon, durum, json.dumps(veri, ensure_ascii=False), _simdi()))
 
     def bekleyen_konusmalar(self) -> list[dict]:
         rows = self._calistir(
-            "SELECT telefon, durum, veri, guncellendi FROM konusmalar WHERE durum <> 'BOS' ORDER BY guncellendi DESC",
-            getir="hepsi")
+            "SELECT telefon, durum, veri, guncellendi FROM konusmalar WHERE firma_id = ? AND durum <> 'BOS' ORDER BY guncellendi DESC",
+            (self._f(),), getir="hepsi")
         for r in rows:
             r["veri"] = json.loads(r["veri"])
         return rows
@@ -231,28 +540,30 @@ class Depo:
     # --- siparişler ---
     def siparis_kaydet(self, s: dict) -> tuple[str, bool]:
         """Siparişi yazar. Aynı sepet daha önce yazıldıysa (mükerrer) eski numarayı ve False döner."""
+        f = self._f()
         with self._kilit:
-            eski = self._calistir("SELECT siparis_no FROM siparisler WHERE sepet_hash = ?", (s["sepet_hash"],), getir="bir")
+            eski = self._calistir("SELECT siparis_no FROM siparisler WHERE firma_id = ? AND sepet_hash = ?", (f, s["sepet_hash"]), getir="bir")
             if eski:
                 return eski["siparis_no"], False
             on_ek = "SP-" + s["gun"].replace("-", "")[2:] + "-"
-            r = self._calistir("SELECT COUNT(*) AS n FROM siparisler WHERE gun = ?", (s["gun"],), getir="bir")
+            r = self._calistir("SELECT COUNT(*) AS n FROM siparisler WHERE firma_id = ? AND gun = ?", (f, s["gun"]), getir="bir")
             sira = int(r["n"]) + 1
             while True:
                 no = f"{on_ek}{sira:03d}"
                 try:
                     self._calistir(
-                        "INSERT INTO siparisler (siparis_no, gun, tarih, telefon, bayi_adi, kalemler, ara_toplam, iskonto_orani, iskonto, toplam, durum, sepet_hash) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (no, s["gun"], s["tarih"], s["telefon"], s["bayi_adi"], json.dumps(s["kalemler"], ensure_ascii=False),
+                        "INSERT INTO siparisler (firma_id, siparis_no, gun, tarih, telefon, bayi_adi, kalemler, ara_toplam, iskonto_orani, "
+                        "iskonto, toplam, durum, sepet_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (f, no, s["gun"], s["tarih"], s["telefon"], s["bayi_adi"], json.dumps(s["kalemler"], ensure_ascii=False),
                          s["ara_toplam"], s["iskonto_orani"], s["iskonto"], s["toplam"], s["durum"], s["sepet_hash"]))
                     self._stok_uygula(s["kalemler"], -1)
                     return no, True
                 except Exception as e:  # numara çakışması: sıradakini dene; hash çakışması: mükerrer
-                    eski = self._calistir("SELECT siparis_no FROM siparisler WHERE sepet_hash = ?", (s["sepet_hash"],), getir="bir")
+                    eski = self._calistir("SELECT siparis_no FROM siparisler WHERE firma_id = ? AND sepet_hash = ?",
+                                          (f, s["sepet_hash"]), getir="bir")
                     if eski:
                         return eski["siparis_no"], False
-                    if "siparis_no" not in str(e) and "UNIQUE" not in str(e).upper() and "23505" not in str(e):
+                    if "siparis" not in str(e) and "UNIQUE" not in str(e).upper() and "23505" not in str(e):
                         raise
                     sira += 1
 
@@ -260,7 +571,7 @@ class Depo:
                    ara: str = "", durum: str = "", limit: int = 2000) -> list[dict]:
         if gun:
             baslangic = bitis = gun
-        kosul, p = ["gun >= ?", "gun <= ?"], [baslangic or "0000", bitis or "9999"]
+        kosul, p = ["firma_id = ?", "gun >= ?", "gun <= ?"], [self._f(), baslangic or "0000", bitis or "9999"]
         if ara:
             kosul.append("(LOWER(bayi_adi) LIKE ? OR LOWER(siparis_no) LIKE ? OR telefon LIKE ?)")
             a = f"%{ara.lower()}%"
@@ -276,15 +587,24 @@ class Depo:
                 r[k] = float(r[k])
         return rows
 
+    def siparis_al(self, siparis_no: str) -> dict | None:
+        r = self._calistir("SELECT * FROM siparisler WHERE firma_id = ? AND siparis_no = ?", (self._f(), siparis_no), getir="bir")
+        if r:
+            r["kalemler"] = json.loads(r["kalemler"])
+            for k in ("ara_toplam", "iskonto_orani", "iskonto", "toplam"):
+                r[k] = float(r[k])
+        return r
+
     def siparis_durum_degistir(self, siparis_no: str, durum: str) -> str | None:
         """Durumu değiştirir. İptale geçen siparişin stoğu geri eklenir, iptalden çıkanınki yeniden düşülür.
         Eski durumu döner (sipariş yoksa None)."""
+        f = self._f()
         with self._kilit:
-            r = self._calistir("SELECT durum, kalemler FROM siparisler WHERE siparis_no = ?", (siparis_no,), getir="bir")
+            r = self._calistir("SELECT durum, kalemler FROM siparisler WHERE firma_id = ? AND siparis_no = ?", (f, siparis_no), getir="bir")
             if not r:
                 return None
             eski = r["durum"]
-            self._calistir("UPDATE siparisler SET durum = ? WHERE siparis_no = ?", (durum, siparis_no))
+            self._calistir("UPDATE siparisler SET durum = ? WHERE firma_id = ? AND siparis_no = ?", (durum, f, siparis_no))
             eski_iptal, yeni_iptal = eski.startswith("iptal"), durum.startswith("iptal")
             if yeni_iptal != eski_iptal:
                 self._stok_uygula(json.loads(r["kalemler"]), +1 if yeni_iptal else -1)
@@ -293,32 +613,38 @@ class Depo:
     def siparis_kalemleri_degistir(self, siparis_no: str, kalemler: list[dict], ara_toplam: float, iskonto: float,
                                    toplam: float) -> None:
         """Personel düzeltmesi: kalemleri ve tutarları yazar, miktar farkı kadar stoğu düzeltir."""
+        f = self._f()
         with self._kilit:
-            r = self._calistir("SELECT kalemler FROM siparisler WHERE siparis_no = ?", (siparis_no,), getir="bir")
+            r = self._calistir("SELECT kalemler FROM siparisler WHERE firma_id = ? AND siparis_no = ?", (f, siparis_no), getir="bir")
+            if not r:
+                return
             fark: dict[str, float] = {}
             for k in json.loads(r["kalemler"]):
                 fark[k["kod"]] = fark.get(k["kod"], 0) - float(k["miktar"])
             for k in kalemler:
                 fark[k["kod"]] = fark.get(k["kod"], 0) + float(k["miktar"])
-            self._calistir("UPDATE siparisler SET kalemler = ?, ara_toplam = ?, iskonto = ?, toplam = ? WHERE siparis_no = ?",
-                           (json.dumps(kalemler, ensure_ascii=False), ara_toplam, iskonto, toplam, siparis_no))
-            self._stok_uygula([{"kod": kod, "miktar": f} for kod, f in fark.items() if f], -1)
+            self._calistir("UPDATE siparisler SET kalemler = ?, ara_toplam = ?, iskonto = ?, toplam = ? WHERE firma_id = ? AND siparis_no = ?",
+                           (json.dumps(kalemler, ensure_ascii=False), ara_toplam, iskonto, toplam, f, siparis_no))
+            self._stok_uygula([{"kod": kod, "miktar": fk} for kod, fk in fark.items() if fk], -1)
 
     def _stok_uygula(self, kalemler: list[dict], yon: int) -> None:
         """yon=-1: stoktan düş, yon=+1: stoğa geri ekle. Stok bilgisi boş ürünlere dokunulmaz, stok eksiye inmez."""
+        f = self._f()
         for k in kalemler:
-            self._calistir("UPDATE urunler SET stok = stok + ?, guncellendi = ? WHERE kod = ? AND stok IS NOT NULL",
-                           (yon * float(k["miktar"]), _simdi(), k["kod"]))
-            self._calistir("UPDATE urunler SET stok = 0 WHERE kod = ? AND stok < 0", (k["kod"],))
+            self._calistir("UPDATE urunler SET stok = stok + ?, guncellendi = ? WHERE firma_id = ? AND kod = ? AND stok IS NOT NULL",
+                           (yon * float(k["miktar"]), _simdi(), f, k["kod"]))
+            self._calistir("UPDATE urunler SET stok = 0 WHERE firma_id = ? AND kod = ? AND stok < 0", (f, k["kod"]))
 
     # --- stok yok talepleri ---
     def stok_yok_ekle(self, gun: str, telefon: str, bayi_adi: str, urun: dict, istenen: float, stok: float) -> None:
         self._calistir(
-            "INSERT INTO stok_yok_talepler (gun, tarih, telefon, bayi_adi, urun_kodu, urun_adi, istenen, stok) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (gun, _simdi(), telefon, bayi_adi, urun.get("kod", ""), urun.get("ad", ""), istenen, stok))
+            "INSERT INTO stok_yok_talepler (firma_id, gun, tarih, telefon, bayi_adi, urun_kodu, urun_adi, istenen, stok) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (self._f(), gun, _simdi(), telefon, bayi_adi, urun.get("kod", ""), urun.get("ad", ""), istenen, stok))
 
     def stok_yok_talepler(self, gun: str) -> list[dict]:
-        rows = self._calistir("SELECT * FROM stok_yok_talepler WHERE gun = ? ORDER BY tarih DESC", (gun,), getir="hepsi")
+        rows = self._calistir("SELECT * FROM stok_yok_talepler WHERE firma_id = ? AND gun = ? ORDER BY tarih DESC",
+                              (self._f(), gun), getir="hepsi")
         for r in rows:
             r["istenen"] = float(r["istenen"] or 0); r["stok"] = float(r["stok"] or 0)
         return rows
@@ -329,8 +655,8 @@ class Depo:
         def _js(x):
             return json.dumps(x, ensure_ascii=False) if x else None
         r = self._calistir(
-            "INSERT INTO taslaklar (tarih, alici, metin, tur, durum, butonlar, ek) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
-            (_simdi(), alici, metin, tur, durum, _js(butonlar), _js(ek)), getir="bir")
+            "INSERT INTO taslaklar (firma_id, tarih, alici, metin, tur, durum, butonlar, ek) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            (self._f(), _simdi(), alici, metin, tur, durum, _js(butonlar), _js(ek)), getir="bir")
         return int(r["id"])
 
     @staticmethod
@@ -341,19 +667,26 @@ class Depo:
         return r
 
     def taslak_al(self, taslak_id: int) -> dict | None:
-        return self._taslak(self._calistir("SELECT * FROM taslaklar WHERE id = ?", (taslak_id,), getir="bir"))
+        return self._taslak(self._calistir("SELECT * FROM taslaklar WHERE firma_id = ? AND id = ?", (self._f(), taslak_id), getir="bir"))
 
-    def taslak_guncelle(self, taslak_id: int, durum: str, hata: str | None = None) -> None:
-        self._calistir("UPDATE taslaklar SET durum = ?, hata = ? WHERE id = ?", (durum, hata, taslak_id))
+    def taslak_guncelle(self, taslak_id: int, durum: str, hata: str | None = None) -> bool:
+        """Taslak bu firmada yoksa hiçbir şey yapmaz ve False döner."""
+        r = self._calistir("UPDATE taslaklar SET durum = ?, hata = ? WHERE firma_id = ? AND id = ? RETURNING id",
+                           (durum, hata, self._f(), taslak_id), getir="bir")
+        return r is not None
 
     def taslaklar(self, durum: str | None = None, limit: int = 100) -> list[dict]:
         if durum:
-            rows = self._calistir("SELECT * FROM taslaklar WHERE durum = ? ORDER BY id DESC LIMIT ?", (durum, limit), getir="hepsi")
+            rows = self._calistir("SELECT * FROM taslaklar WHERE firma_id = ? AND durum = ? ORDER BY id DESC LIMIT ?",
+                                  (self._f(), durum, limit), getir="hepsi")
         else:
-            rows = self._calistir("SELECT * FROM taslaklar ORDER BY id DESC LIMIT ?", (limit,), getir="hepsi")
+            rows = self._calistir("SELECT * FROM taslaklar WHERE firma_id = ? ORDER BY id DESC LIMIT ?", (self._f(), limit), getir="hepsi")
         return [self._taslak(r) for r in rows]
 
-    # --- log ---
+    # --- log (firma seçilmemişse sistem kaydı) ---
+    def _log_kosulu(self) -> tuple[str, tuple]:
+        return ("firma_id = ?", (self.firma_id,)) if self.firma_id else ("firma_id IS NULL", ())
+
     def log(self, adim: str, girdi=None, cikti=None, sure_ms: int | None = None, hata: str | None = None) -> None:
         def _yazi(x):
             if x is None or isinstance(x, str):
@@ -361,107 +694,124 @@ class Depo:
             return json.dumps(x, ensure_ascii=False, default=str)
         try:
             self._calistir(
-                "INSERT INTO islem_log (tarih, adim, girdi, cikti, sure_ms, hata) VALUES (?, ?, ?, ?, ?, ?)",
-                (_simdi(), adim, _yazi(girdi), _yazi(cikti), sure_ms, hata))
+                "INSERT INTO islem_log (firma_id, tarih, adim, girdi, cikti, sure_ms, hata) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (self.firma_id, _simdi(), adim, _yazi(girdi), _yazi(cikti), sure_ms, hata))
         except Exception as e:  # log yazılamazsa uygulama durmasın
-            print(f"[log yazılamadı] {adim}: {e}", flush=True)
+            print(f"[log yazılamadı] {self.firma_id} {adim}: {e}", flush=True)
 
     def log_var_mi(self, adim: str, girdi: str) -> bool:
-        r = self._calistir("SELECT 1 AS v FROM islem_log WHERE adim = ? AND girdi = ? AND hata IS NULL LIMIT 1", (adim, girdi), getir="bir")
+        kosul, p = self._log_kosulu()
+        r = self._calistir(f"SELECT 1 AS v FROM islem_log WHERE {kosul} AND adim = ? AND girdi = ? AND hata IS NULL LIMIT 1",
+                           p + (adim, girdi), getir="bir")
         return r is not None
 
     def son_hatalar(self, limit: int = 20) -> list[dict]:
+        kosul, p = self._log_kosulu()
         return self._calistir(
-            "SELECT tarih, adim, girdi, hata FROM islem_log WHERE hata IS NOT NULL ORDER BY id DESC LIMIT ?",
-            (limit,), getir="hepsi")
+            f"SELECT tarih, adim, girdi, hata FROM islem_log WHERE {kosul} AND hata IS NOT NULL ORDER BY id DESC LIMIT ?",
+            p + (limit,), getir="hepsi")
+
+    def saglik(self) -> None:
+        self._calistir("SELECT 1 AS v", getir="bir")
 
     # --- katalog: ürünler, bayiler, mesaj metinleri, ayarlar ---
     @staticmethod
     def _urun_satiri(r: dict) -> dict:
         r = dict(r)
+        r.pop("firma_id", None)
         r["fiyat"] = None if r["fiyat"] is None else float(r["fiyat"])
         r["stok"] = None if r["stok"] is None else float(r["stok"])
         r["aktif"] = bool(r["aktif"])
         return r
 
     def urunler(self) -> list[dict]:
-        return [self._urun_satiri(r) for r in self._calistir("SELECT * FROM urunler ORDER BY ad", getir="hepsi")]
+        return [self._urun_satiri(r) for r in self._calistir("SELECT * FROM urunler WHERE firma_id = ? ORDER BY ad", (self._f(),), getir="hepsi")]
 
     def urun_al(self, kod: str) -> dict | None:
-        r = self._calistir("SELECT * FROM urunler WHERE kod = ?", (kod,), getir="bir")
+        r = self._calistir("SELECT * FROM urunler WHERE firma_id = ? AND kod = ?", (self._f(), kod), getir="bir")
         return self._urun_satiri(r) if r else None
 
     def urun_kaydet(self, u: dict) -> bool:
         """Ürünü ekler ya da günceller. Yeni eklendiyse True."""
+        f = self._f()
         with self._kilit:
-            vardi = self._calistir("SELECT 1 AS v FROM urunler WHERE kod = ?", (u["kod"],), getir="bir") is not None
+            vardi = self._calistir("SELECT 1 AS v FROM urunler WHERE firma_id = ? AND kod = ?", (f, u["kod"]), getir="bir") is not None
             self._calistir(
-                "INSERT INTO urunler (kod, ad, birim, fiyat, stok, es_anlamlilar, alternatif_kod, aktif, guncellendi) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (kod) DO UPDATE SET ad = EXCLUDED.ad, birim = EXCLUDED.birim, "
+                "INSERT INTO urunler (firma_id, kod, ad, birim, fiyat, stok, es_anlamlilar, alternatif_kod, aktif, guncellendi) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (firma_id, kod) DO UPDATE SET ad = EXCLUDED.ad, birim = EXCLUDED.birim, "
                 "fiyat = EXCLUDED.fiyat, stok = EXCLUDED.stok, es_anlamlilar = EXCLUDED.es_anlamlilar, "
                 "alternatif_kod = EXCLUDED.alternatif_kod, aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi",
-                (u["kod"], u["ad"], u["birim"], u.get("fiyat"), u.get("stok"), u.get("es_anlamlilar", ""),
+                (f, u["kod"], u["ad"], u["birim"], u.get("fiyat"), u.get("stok"), u.get("es_anlamlilar", ""),
                  u.get("alternatif_kod", ""), 1 if u.get("aktif", True) else 0, _simdi()))
             return not vardi
 
     def bayiler(self) -> list[dict]:
-        rows = self._calistir("SELECT * FROM bayiler ORDER BY bayi_adi", getir="hepsi")
+        rows = self._calistir("SELECT * FROM bayiler WHERE firma_id = ? ORDER BY bayi_adi", (self._f(),), getir="hepsi")
         for r in rows:
+            r.pop("firma_id", None)
             r["iskonto_orani"] = float(r["iskonto_orani"]); r["aktif"] = bool(r["aktif"])
         return rows
 
     def bayi_kaydet(self, b: dict) -> bool:
+        f = self._f()
         with self._kilit:
-            vardi = self._calistir("SELECT 1 AS v FROM bayiler WHERE telefon = ?", (b["telefon"],), getir="bir") is not None
+            vardi = self._calistir("SELECT 1 AS v FROM bayiler WHERE firma_id = ? AND telefon = ?", (f, b["telefon"]), getir="bir") is not None
             self._calistir(
-                "INSERT INTO bayiler (telefon, bayi_adi, iskonto_orani, aktif, guncellendi) VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT (telefon) DO UPDATE SET bayi_adi = EXCLUDED.bayi_adi, iskonto_orani = EXCLUDED.iskonto_orani, "
+                "INSERT INTO bayiler (firma_id, telefon, bayi_adi, iskonto_orani, aktif, guncellendi) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (firma_id, telefon) DO UPDATE SET bayi_adi = EXCLUDED.bayi_adi, iskonto_orani = EXCLUDED.iskonto_orani, "
                 "aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi",
-                (b["telefon"], b["bayi_adi"], b.get("iskonto_orani", 0), 1 if b.get("aktif", True) else 0, _simdi()))
+                (f, b["telefon"], b["bayi_adi"], b.get("iskonto_orani", 0), 1 if b.get("aktif", True) else 0, _simdi()))
             return not vardi
 
     # --- muhasebe bağlantıları (gizli alan şifreli metin olarak gelir, burada çözülmez)
     def muhasebe_baglantilari(self) -> list[dict]:
-        return self._calistir("SELECT * FROM muhasebe_baglantilari ORDER BY program", (), getir="hepsi")
+        rows = self._calistir("SELECT * FROM muhasebe_baglantilari WHERE firma_id = ? ORDER BY program", (self._f(),), getir="hepsi")
+        for r in rows:
+            r.pop("firma_id", None)
+        return rows
 
     def muhasebe_kaydet(self, b: dict) -> None:
         self._calistir(
-            "INSERT INTO muhasebe_baglantilari (program, adres, kullanici, firma_kodu, gizli, guncellendi) VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT (program) DO UPDATE SET adres = EXCLUDED.adres, kullanici = EXCLUDED.kullanici, "
+            "INSERT INTO muhasebe_baglantilari (firma_id, program, adres, kullanici, firma_kodu, gizli, guncellendi) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (firma_id, program) DO UPDATE SET adres = EXCLUDED.adres, kullanici = EXCLUDED.kullanici, "
             "firma_kodu = EXCLUDED.firma_kodu, gizli = EXCLUDED.gizli, guncellendi = EXCLUDED.guncellendi",
-            (b["program"], b["adres"], b["kullanici"], b["firma_kodu"], b["gizli"], _simdi()))
+            (self._f(), b["program"], b["adres"], b["kullanici"], b["firma_kodu"], b["gizli"], _simdi()))
 
     def muhasebe_sil(self, program: str) -> None:
-        self._calistir("DELETE FROM muhasebe_baglantilari WHERE program = ?", (program,))
+        self._calistir("DELETE FROM muhasebe_baglantilari WHERE firma_id = ? AND program = ?", (self._f(), program))
 
     def bayi_telefon_degistir(self, eski: str, yeni: str) -> None:
-        self._calistir("UPDATE bayiler SET telefon = ?, guncellendi = ? WHERE telefon = ?", (yeni, _simdi(), eski))
+        self._calistir("UPDATE bayiler SET telefon = ?, guncellendi = ? WHERE firma_id = ? AND telefon = ?", (yeni, _simdi(), self._f(), eski))
 
     def mesaj_metinleri(self) -> dict[str, str]:
-        return {r["anahtar"]: r["metin"] for r in self._calistir("SELECT anahtar, metin FROM mesaj_metinleri", getir="hepsi")}
+        return {r["anahtar"]: r["metin"] for r in self._calistir("SELECT anahtar, metin FROM mesaj_metinleri WHERE firma_id = ?",
+                                                                 (self._f(),), getir="hepsi")}
 
     def mesaj_kaydet(self, anahtar: str, metin: str) -> None:
         self._calistir(
-            "INSERT INTO mesaj_metinleri (anahtar, metin, guncellendi) VALUES (?, ?, ?) "
-            "ON CONFLICT (anahtar) DO UPDATE SET metin = EXCLUDED.metin, guncellendi = EXCLUDED.guncellendi",
-            (anahtar, metin, _simdi()))
+            "INSERT INTO mesaj_metinleri (firma_id, anahtar, metin, guncellendi) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (firma_id, anahtar) DO UPDATE SET metin = EXCLUDED.metin, guncellendi = EXCLUDED.guncellendi",
+            (self._f(), anahtar, metin, _simdi()))
 
     def ayarlar(self) -> dict[str, str]:
-        return {r["anahtar"]: r["deger"] for r in self._calistir("SELECT anahtar, deger FROM ayarlar", getir="hepsi")}
+        return {r["anahtar"]: r["deger"] for r in self._calistir("SELECT anahtar, deger FROM ayarlar WHERE firma_id = ?",
+                                                                 (self._f(),), getir="hepsi")}
 
     def ayar_kaydet(self, degerler: dict[str, str]) -> None:
+        f = self._f()
         for k, v in degerler.items():
             self._calistir(
-                "INSERT INTO ayarlar (anahtar, deger, guncellendi) VALUES (?, ?, ?) "
-                "ON CONFLICT (anahtar) DO UPDATE SET deger = EXCLUDED.deger, guncellendi = EXCLUDED.guncellendi",
-                (k, str(v), _simdi()))
+                "INSERT INTO ayarlar (firma_id, anahtar, deger, guncellendi) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (firma_id, anahtar) DO UPDATE SET deger = EXCLUDED.deger, guncellendi = EXCLUDED.guncellendi",
+                (f, k, str(v), _simdi()))
 
     def tum_verileri_sil(self) -> None:
-        """Yalnız demo sıfırlaması için: işlem kaydı dışındaki bütün tabloları boşaltır."""
+        """Yalnız demo sıfırlaması için: bu firmanın işlem kaydı dışındaki bütün verisini siler."""
+        f = self._f()
         with self._kilit:
             for t in ("siparisler", "stok_yok_talepler", "taslaklar", "konusmalar", "islenen_mesajlar",
                       "urunler", "bayiler", "mesaj_metinleri", "ayarlar"):
-                self._calistir(f"DELETE FROM {t}")
+                self._calistir(f"DELETE FROM {t} WHERE firma_id = ?", (f,))
 
     def katalog_bos_mu(self) -> bool:
-        return self._calistir("SELECT COUNT(*) AS n FROM mesaj_metinleri", getir="bir")["n"] == 0
+        return self._calistir("SELECT COUNT(*) AS n FROM mesaj_metinleri WHERE firma_id = ?", (self._f(),), getir="bir")["n"] == 0

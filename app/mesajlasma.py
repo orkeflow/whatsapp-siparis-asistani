@@ -71,19 +71,27 @@ class MetaGonderici(_Gonderici):
 
 
 class KapsoGonderici(_Gonderici):
-    """Kapso'nun Meta uyumlu kapısı: gövde Meta Cloud API ile aynı, kimlik X-API-Key başlığında."""
+    """Kapso'nun Meta uyumlu kapısı: gövde Meta Cloud API ile aynı, kimlik X-API-Key başlığında.
+    Çok firmalı yapıda her firma kendi numarasından gönderir (numara_id)."""
 
     ADRES = "https://api.kapso.ai/meta/whatsapp/v24.0"
 
+    def __init__(self, ayar, numara_id: str | None = None):
+        super().__init__(ayar)
+        self.numara_id = numara_id or ayar.KAPSO_PHONE_NUMBER_ID
+
     def _gonder(self, govde: dict) -> str:
-        r = httpx.post(f"{self.ADRES}/{self.ayar.KAPSO_PHONE_NUMBER_ID}/messages", timeout=20,
+        r = httpx.post(f"{self.ADRES}/{self.numara_id}/messages", timeout=20,
                        headers={"X-API-Key": self.ayar.KAPSO_API_KEY}, json=govde)
         if r.status_code >= 300:
             raise GonderimHatasi(f"Kapso {r.status_code}: {r.text[:300]}")
         return r.json().get("messages", [{}])[0].get("id", "")
 
 
-def gonderici_olustur(ayar):
+def gonderici_olustur(ayar, numara_id: str | None = None):
+    """numara_id verilirse o firmanın Kapso numarasından gönderen (çok firmalı yapı)."""
+    if numara_id:
+        return KapsoGonderici(ayar, numara_id) if ayar.KAPSO_API_KEY else None
     if not ayar.whatsapp_hazir:
         return None
     return KapsoGonderici(ayar) if ayar.GONDERIM_YOLU == "kapso" else MetaGonderici(ayar)
@@ -134,7 +142,9 @@ def kapso_gelen_mesajlar(govde: dict) -> list[dict]:
         if not m or (m.get("kapso") or {}).get("direction", "inbound") != "inbound":
             continue
         sonuc.append({"telefon": m.get("from") or (o.get("conversation") or {}).get("phone_number", ""),
-                      "metin": _metin_cikar(m), "mesaj_id": m.get("id", ""), "tur": m.get("type")})
+                      "metin": _metin_cikar(m), "mesaj_id": m.get("id", ""), "tur": m.get("type"),
+                      # mesajın yazıldığı numara: çok firmalı yapıda firmayı belirler
+                      "numara_id": str(o.get("phone_number_id") or (o.get("conversation") or {}).get("phone_number_id") or "")})
     return sonuc
 
 
@@ -144,8 +154,10 @@ def gelen_mesajlar(govde: dict) -> list[dict]:
     for entry in govde.get("entry", []) or []:
         for change in entry.get("changes", []) or []:
             value = change.get("value", {}) or {}
+            numara_id = str((value.get("metadata") or {}).get("phone_number_id") or "")
             for m in value.get("messages", []) or []:
-                sonuc.append({"telefon": m.get("from", ""), "metin": _metin_cikar(m), "mesaj_id": m.get("id", ""), "tur": m.get("type")})
+                sonuc.append({"telefon": m.get("from", ""), "metin": _metin_cikar(m), "mesaj_id": m.get("id", ""), "tur": m.get("type"),
+                              "numara_id": numara_id})
     return sonuc
 
 
@@ -163,10 +175,13 @@ class Postaci:
     gonderim_modu = "otomatik" -> doğrudan gönderilir (kayıt yine tutulur)
     Toptancının kendisine giden icmal ve sipariş bildirimi onay beklemez.
     Hata bildirimleri yöneticiye (sana) gider; müşteri adına sayılmaz.
+    Çok firmalı yapıda hata bildirimi firmanın numarasından değil Orkeflow'un numarasından (sistem göndericisi)
+    gider, firmanın taslaklarına yazılmaz; sistem göndericisi yoksa yalnız sistem loguna düşer.
     """
 
-    def __init__(self, ayar, katalog, depo, gonderici):
+    def __init__(self, ayar, katalog, depo, gonderici, sistem: tuple | None = None):
         self.ayar, self.k, self.depo, self.gonderici = ayar, katalog, depo, gonderici
+        self.sistem = sistem  # (sistem_gonderici | None, sistem_depo) ya da None (tek firma: eski davranış)
 
     def mod(self) -> str:
         m = (self.k.ayar_degeri("gonderim_modu", "onay") or "onay").lower()
@@ -177,6 +192,9 @@ class Postaci:
         for c in cevaplar:
             tur = c["tur"]
             alici = c.get("alici")
+            if tur == "hata_bildirimi" and self.sistem is not None:
+                sonuc.append(self._sisteme_bildir(c["metin"]))
+                continue
             if tur == "hata_bildirimi":
                 alici = alici or self.ayar.YONETICI_TELEFON
                 if not alici:
@@ -201,6 +219,19 @@ class Postaci:
                 tid = self.depo.taslak_ekle(alici, c["metin"], tur, "bekliyor", butonlar)
                 sonuc.append({"id": tid, "durum": "bekliyor"})
         return sonuc
+
+    def _sisteme_bildir(self, metin: str) -> dict:
+        gonderici, sistem_depo = self.sistem
+        alici = self.ayar.YONETICI_TELEFON
+        metin = f"[{self.k.ayar_degeri('firma_adi', self.depo.firma_id)}] {metin}"
+        if not (gonderici and alici):
+            return {"durum": "atlandi"}
+        try:
+            gonderici.gonder(alici, metin)
+            return {"durum": "gonderildi"}
+        except Exception as e:
+            sistem_depo.log("hata_bildirimi", {"firma": self.depo.firma_id}, None, hata=f"{type(e).__name__}: {e}")
+            return {"durum": "hata"}
 
     def _gonder_ve_kaydet(self, alici: str, metin: str, tur: str, butonlar: dict | None = None, ek: dict | None = None) -> dict:
         tid = self.depo.taslak_ekle(alici, metin, tur, "gonderiliyor", butonlar, ek)

@@ -17,6 +17,11 @@ def _e(ad: str, varsayilan: str = "") -> str:
 @dataclass
 class Ayar:
     DATABASE_URL: str = field(default_factory=lambda: _e("DATABASE_URL", "sqlite:///yerel.db"))
+    # Çok firmalı canlı: tabloları ve RLS'i kuran yönetici bağlantısı. DATABASE_URL ise RLS'e tabi uygulama rolüdür
+    # (rol yoksa açılışta bu adresteki kullanıcı adı ve şifreyle oluşturulur).
+    DATABASE_ADMIN_URL: str = field(default_factory=lambda: _e("DATABASE_ADMIN_URL"))
+    # evet: gerçek müşteriler (her firma ayrı veri, e-posta ile giriş, /yonetim). Boş: demo ve deneme (tek firma)
+    COK_FIRMA: bool = field(default_factory=lambda: _e("COK_FIRMA", "hayir").lower() in ("evet", "1", "true"))
     SAAT_DILIMI: str = field(default_factory=lambda: _e("SAAT_DILIMI", "Europe/Istanbul"))
 
     # WhatsApp (Meta Cloud API)
@@ -37,6 +42,16 @@ class Ayar:
     PANEL_SIFRE: str = field(default_factory=lambda: _e("PANEL_SIFRE"))        # yönetici (sen)
     MUSTERI_SIFRE: str = field(default_factory=lambda: _e("MUSTERI_SIFRE"))    # müşteri (toptancı)
     YONETICI_TELEFON: str = field(default_factory=lambda: _e("YONETICI_TELEFON"))
+    # Çok firmalı: Orkeflow yöneticisinin e-postası (ilk açılışta PANEL_SIFRE ile hesabı oluşturulur),
+    # oturum imza anahtarı (en az 32 karakter) ve e-postalardaki giriş adresi
+    YONETICI_EPOSTA: str = field(default_factory=lambda: _e("YONETICI_EPOSTA").lower())
+    OTURUM_ANAHTARI: str = field(default_factory=lambda: _e("OTURUM_ANAHTARI"))
+    PANEL_ADRESI: str = field(default_factory=lambda: _e("PANEL_ADRESI").rstrip("/"))
+    # Geçici şifre e-postası (Gmail API; gönderim izni olan hesabın OAuth bilgileri)
+    GMAIL_ISTEMCI_ID: str = field(default_factory=lambda: _e("GMAIL_ISTEMCI_ID"))
+    GMAIL_ISTEMCI_SIRRI: str = field(default_factory=lambda: _e("GMAIL_ISTEMCI_SIRRI"))
+    GMAIL_YENILEME_JETONU: str = field(default_factory=lambda: _e("GMAIL_YENILEME_JETONU"))
+    GMAIL_GONDEREN: str = field(default_factory=lambda: _e("GMAIL_GONDEREN"))
     # Herkese açık demo (ayrı Railway projesinde, WhatsApp anahtarı olmadan çalışır)
     DEMO_MODU: bool = field(default_factory=lambda: _e("DEMO_MODU", "hayir").lower() in ("evet", "1", "true"))
     TEST_UCU_ACIK: bool = field(default_factory=lambda: _e("TEST_UCU_ACIK", "hayir").lower() in ("evet", "1", "true"))

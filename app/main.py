@@ -1,4 +1,11 @@
-"""Sunucu: WhatsApp webhook'u, test ucu, panel ve gün sonu icmali zamanlayıcısı."""
+"""Sunucu: WhatsApp webhook'u, test ucu, panel, yönetim ve gün sonu icmali zamanlayıcısı.
+
+İki modda çalışır:
+- tek firma (COK_FIRMA boş; demo ve deneme): bütün veri 'varsayilan' firmasında, giriş iki ortak şifreyle.
+- çok firma (COK_FIRMA=evet; gerçek müşteriler): her firma yalnız kendi verisini görür (sorgu süzgeci + Postgres RLS),
+  giriş e-posta ve şifreyle, gelen WhatsApp mesajı yazıldığı numaraya göre firmaya gider, firmaları Orkeflow
+  yöneticisi /yonetim sayfasından açar ve yönetir.
+"""
 from __future__ import annotations
 
 import html
@@ -7,9 +14,10 @@ import os
 import re
 import secrets
 import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs
 from contextlib import asynccontextmanager
-from datetime import datetime
 from pathlib import Path
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -17,64 +25,113 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from .akis import Asistan, miktar_yaz, para
+from .akis import miktar_yaz, para
 from .ayarlar import Ayar
-from .depo import Depo
-from .katalog import Katalog, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
-from . import yonetim
+from .baglam import Baglam, Baglamlar
+from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, Depo
+from .katalog import ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
+from . import kapso, kimlik, yonetim
+from .eposta import Postane, giris_bilgisi_metni
 from .yonetim import DogrulamaHatasi
 from .oturum import CEREZ, SURE_SN, Oturum
 from .yapay_zeka import YapayZeka
 from .muhasebe import PROGRAMLAR, Kasa, baglanti_dogrula, maskele
-from .mesajlasma import Postaci, gelen_mesajlar, gonderici_olustur, imza_dogru, kapso_gelen_mesajlar, kapso_imza_dogru
+from .mesajlasma import gelen_mesajlar, imza_dogru, kapso_gelen_mesajlar, kapso_imza_dogru
 
 ayar = Ayar()
-depo = Depo(ayar.DATABASE_URL)
-if depo.katalog_bos_mu():
-    # ilk açılış: mesaj metinleri ve ayarlar her zaman, örnek ürün/bayi yalnız ORNEK_VERI=evet ise
-    ornek_veri_yukle(depo, sadece_ayar_ve_mesaj=os.getenv("ORNEK_VERI", "").lower() != "evet")
-katalog = Katalog(depo)
-asistan = Asistan(katalog, depo, ayar.SAAT_DILIMI,
-                  yz=YapayZeka(ayar.OPENAI_API_KEY, ayar.OPENAI_MODEL) if ayar.yapay_zeka_acik else None)
+COK = ayar.COK_FIRMA
+if COK:
+    if ayar.DEMO_MODU:
+        raise RuntimeError("Demo modu çok firmalı kurulumda açılamaz.")
+    if ayar.DATABASE_URL.startswith("postgres") and not ayar.DATABASE_ADMIN_URL:
+        raise RuntimeError("Çok firmalı Postgres kurulumu DATABASE_ADMIN_URL (tabloları kuran yönetici) ister.")
+    kok_depo = Depo(ayar.DATABASE_URL, firma_id=None, yonetici_url=ayar.DATABASE_ADMIN_URL or None, rls=True)
+    if kok_depo.pg:
+        kok_depo.rls_dogrula()
+    kullanici_cerezi = kimlik.KullaniciCerezi(ayar.OTURUM_ANAHTARI, SURE_SN)
+else:
+    kok_depo = Depo(ayar.DATABASE_URL)
+    kullanici_cerezi = None
+baglamlar = Baglamlar(kok_depo, ayar, yz=YapayZeka(ayar.OPENAI_API_KEY, ayar.OPENAI_MODEL) if ayar.yapay_zeka_acik else None,
+                      cok_firma=COK)
+if COK:
+    depo = kok_depo                       # yalnız sistem işleri (firma seçilmeden firma verisine erişilemez)
+    katalog = asistan = postaci = None
+else:
+    _b = baglamlar.al(VARSAYILAN_FIRMA)
+    depo, katalog, asistan, postaci = _b.depo, _b.katalog, _b.asistan, _b.postaci
 kasa = Kasa(ayar.SIFRELEME_ANAHTARI)
-postaci = Postaci(ayar, katalog, depo, gonderici_olustur(ayar))
+postane = Postane(ayar)
 zamanlayici = BackgroundScheduler(timezone=ayar.SAAT_DILIMI)
 PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
 GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8")
-oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE)
+YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8")
+oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE)  # çok firmada yalnız deneme sınırı için kullanılır
 
 
-def icmal_kontrol(zorla: bool = False) -> dict | None:
+def _yonetici_hesabi_kur() -> None:
+    """Çok firma: Orkeflow yöneticisi yoksa YONETICI_EPOSTA + PANEL_SIFRE ile bir kez oluşturulur.
+    Sonrasında şifre veritabanındadır; PANEL_SIFRE değişse de hesaba dokunulmaz."""
+    if not (ayar.YONETICI_EPOSTA and ayar.PANEL_SIFRE) or kok_depo.kullanici_eposta(ayar.YONETICI_EPOSTA):
+        return
+    if len(ayar.PANEL_SIFRE) < kimlik.SIFRE_EN_AZ:
+        raise RuntimeError(f"PANEL_SIFRE en az {kimlik.SIFRE_EN_AZ} karakter olmalı.")
+    kok_depo.kullanici_ekle(None, ayar.YONETICI_EPOSTA, kimlik.sifre_ozeti(ayar.PANEL_SIFRE), "orkeflow", ad="Orkeflow",
+                            sifre_degismeli=False)
+    kok_depo.log("yonetici_hesabi", ayar.YONETICI_EPOSTA, "oluşturuldu")
+
+
+if COK:
+    _yonetici_hesabi_kur()
+
+
+def icmal_kontrol(b: Baglam | None = None, zorla: bool = False) -> dict | None:
     """Her dakika çalışır; icmal saati geldiyse ve bugün hazırlanmadıysa icmali hazırlar.
-    Sipariş olmayan gün rapor gönderilmez (panelden elle istenirse gider)."""
+    Sipariş olmayan gün rapor gönderilmez (panelden elle istenirse gider). b verilmezse tek firmanın bağlamı."""
+    b = b or baglamlar.al(VARSAYILAN_FIRMA)
     try:
-        an = asistan._simdi()
+        an = b.asistan._simdi()
         gun = an.strftime("%Y-%m-%d")
-        saat = katalog.ayar_degeri("icmal_saati", "18:30")
-        if not zorla and (an.strftime("%H:%M") < saat or depo.log_var_mi("icmal", gun)):
+        saat = b.katalog.ayar_degeri("icmal_saati", "18:30")
+        if not zorla and (an.strftime("%H:%M") < saat or b.depo.log_var_mi("icmal", gun)):
             return None
-        r = asistan.icmal_hazirla(gun)
+        r = b.asistan.icmal_hazirla(gun)
         if not r["siparis_sayisi"] and not zorla:
-            depo.log("icmal", gun, {"atlandi": "sipariş yok"})
+            b.depo.log("icmal", gun, {"atlandi": "sipariş yok"})
             return None
-        sonuc = postaci.ilet([{"alici": None, "metin": r["metin"], "tur": "icmal", "ozet": r["ozet"]}])
-        depo.log("icmal", gun, {"metin": r["metin"], "sonuc": sonuc})
+        sonuc = b.postaci.ilet([{"alici": None, "metin": r["metin"], "tur": "icmal", "ozet": r["ozet"]}])
+        b.depo.log("icmal", gun, {"metin": r["metin"], "sonuc": sonuc})
         return {"metin": r["metin"], "sonuc": sonuc}
     except Exception as e:
-        depo.log("icmal", None, None, hata=f"{type(e).__name__}: {e}")
-        postaci.ilet([{"alici": None, "metin": f"Gün sonu icmali hazırlanamadı: {e}", "tur": "hata_bildirimi"}])
+        b.depo.log("icmal", None, None, hata=f"{type(e).__name__}: {e}")
+        b.postaci.ilet([{"alici": None, "metin": f"Gün sonu icmali hazırlanamadı: {e}", "tur": "hata_bildirimi"}])
         return None
+
+
+def icmal_hepsi() -> None:
+    """Bütün aktif firmaların icmalini kontrol eder; bir firmanın hatası diğerlerini durdurmaz."""
+    try:
+        firmalar = baglamlar.aktif_firmalar()
+    except Exception as e:
+        kok_depo.log("icmal_hepsi", None, None, hata=f"{type(e).__name__}: {e}")
+        return
+    for fid in firmalar:
+        try:
+            icmal_kontrol(baglamlar.al(fid))
+        except Exception as e:
+            kok_depo.log("icmal_hepsi", fid, None, hata=f"{type(e).__name__}: {e}")
 
 
 @asynccontextmanager
 async def omur(app: FastAPI):
-    zamanlayici.add_job(icmal_kontrol, "cron", minute="*", id="icmal", max_instances=1, coalesce=True)
+    zamanlayici.add_job(icmal_hepsi, "cron", minute="*", id="icmal", max_instances=1, coalesce=True)
     if ayar.DEMO_MODU:
         from .demo import demo_sifirla
         zamanlayici.add_job(lambda: demo_sifirla(depo, katalog), "cron", hour=4, minute=0, id="demo_sifirla", coalesce=True)
     zamanlayici.start()
-    depo.log("sunucu_basladi", {"katalog": katalog.kaynak, "whatsapp": ayar.whatsapp_hazir, "mod": postaci.mod(),
-                                "yapay_zeka": ayar.OPENAI_MODEL if ayar.yapay_zeka_acik else "kapali"})
+    kok_depo.log("sunucu_basladi", {"cok_firma": COK, "katalog": "veritabani",
+                                    "whatsapp": ayar.whatsapp_hazir, "mod": postaci.mod() if postaci else None,
+                                    "yapay_zeka": ayar.OPENAI_MODEL if ayar.yapay_zeka_acik else "kapali"})
     yield
     zamanlayici.shutdown(wait=False)
 
@@ -83,33 +140,130 @@ app = FastAPI(title="WhatsApp Sipariş Asistanı", lifespan=omur, docs_url=None,
 guvenlik = HTTPBasic(auto_error=False)
 
 
+# ------------------------------------------------------------------ yetki
 class GirisGerekli(Exception):
     pass
 
 
-def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guvenlik)) -> str:
-    """Panel çerezi (tarayıcı) ya da Basic şifre (yönetim araçları) kabul edilir. Rolü döner."""
-    if not oturum.sifreler:
-        raise HTTPException(503, "Panel şifresi tanımlı değil (PANEL_SIFRE / MUSTERI_SIFRE).")
-    rol = oturum.cerez_coz(request.cookies.get(CEREZ))
-    if not rol and k:
-        rol = oturum.rol_bul(k.password)
-    if not rol:
+class SifreDegismeli(Exception):
+    pass
+
+
+class FirmaSecilmeli(Exception):
+    pass
+
+
+@dataclass
+class Erisim:
+    """Panel isteğinin kimliği ve firması. rol panelin anladığı roldür: yonetici (Orkeflow) ya da musteri."""
+    rol: str
+    baglam: Baglam
+    kullanici: dict | None = None
+
+    @property
+    def orkeflow(self) -> bool:
+        return self.rol == "yonetici"
+
+    @property
+    def depo(self):
+        return self.baglam.depo
+
+    @property
+    def katalog(self):
+        return self.baglam.katalog
+
+    @property
+    def asistan(self):
+        return self.baglam.asistan
+
+    @property
+    def postaci(self):
+        return self.baglam.postaci
+
+
+def _oturum_kullanicisi(request: Request) -> tuple[dict, dict] | None:
+    """Çok firma: çerezi çözer, kullanıcının hâlâ aktif olduğunu ve oturum sürümünü doğrular. (kullanici, cerez) döner."""
+    v = kullanici_cerezi.coz(request.cookies.get(CEREZ))
+    if not v:
+        return None
+    k = kok_depo.kullanici_al(v["u"])
+    if not k or not k["aktif"] or k["oturum_surumu"] != v.get("v"):
+        return None
+    if k["rol"] != "orkeflow":
+        f = kok_depo.firma_al(k["firma_id"]) if k["firma_id"] else None
+        if not f or f["durum"] != "aktif" or v.get("f") != k["firma_id"]:
+            return None
+    return k, v
+
+
+def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guvenlik)) -> Erisim:
+    """Tek firma: panel çerezi (tarayıcı) ya da Basic şifre (yönetim araçları). Çok firma: kullanıcı çerezi.
+    Firma yalnız sunucu tarafındaki oturumdan gelir; adres ya da formdaki hiçbir bilgi firmayı değiştiremez."""
+    if not COK:
+        if not oturum.sifreler:
+            raise HTTPException(503, "Panel şifresi tanımlı değil (PANEL_SIFRE / MUSTERI_SIFRE).")
+        rol = oturum.cerez_coz(request.cookies.get(CEREZ))
+        if not rol and k:
+            rol = oturum.rol_bul(k.password)
+        if not rol:
+            raise GirisGerekli()
+        return Erisim(rol, baglamlar.al(VARSAYILAN_FIRMA))
+    o = _oturum_kullanicisi(request)
+    if not o:
         raise GirisGerekli()
-    return rol
+    kul, v = o
+    if kul["sifre_degismeli"]:
+        raise SifreDegismeli()
+    firma_id = v.get("f") if kul["rol"] == "orkeflow" else kul["firma_id"]
+    if not firma_id or not kok_depo.firma_al(firma_id):
+        raise FirmaSecilmeli()
+    return Erisim("yonetici" if kul["rol"] == "orkeflow" else "musteri", baglamlar.al(firma_id), kul)
 
 
-def yonetici_yetki(rol: str = Depends(panel_yetki)) -> str:
-    if rol != "yonetici":
+def yonetici_yetki(er: Erisim = Depends(panel_yetki)) -> Erisim:
+    if er.rol != "yonetici":
         raise HTTPException(403, "Bu işlem yalnız yönetici içindir.")
-    return rol
+    return er
+
+
+def orkeflow_yetki(request: Request) -> dict:
+    """Çok firma yönetim ekranı: yalnız Orkeflow yöneticisi, firma seçili olmasa da girer."""
+    if not COK:
+        raise HTTPException(404)
+    o = _oturum_kullanicisi(request)
+    if not o:
+        raise GirisGerekli()
+    kul, _ = o
+    if kul["sifre_degismeli"]:
+        raise SifreDegismeli()
+    if kul["rol"] != "orkeflow":
+        raise HTTPException(403, "Bu sayfa yalnız Orkeflow yöneticisi içindir.")
+    return kul
+
+
+def _sayfa_mi(request: Request) -> bool:
+    return request.method == "GET" and request.url.path in ("/panel", "/yonetim")
 
 
 @app.exception_handler(GirisGerekli)
 async def giris_gerekli(request: Request, exc: GirisGerekli):
-    if request.method == "GET" and request.url.path == "/panel":
+    if _sayfa_mi(request):
         return RedirectResponse("/giris", status_code=303)
     return JSONResponse({"hata": "giriş gerekli"}, status_code=401)
+
+
+@app.exception_handler(SifreDegismeli)
+async def sifre_degismeli(request: Request, exc: SifreDegismeli):
+    if _sayfa_mi(request):
+        return RedirectResponse("/sifre", status_code=303)
+    return JSONResponse({"hata": "Devam etmeden önce şifrenizi değiştirin."}, status_code=403)
+
+
+@app.exception_handler(FirmaSecilmeli)
+async def firma_secilmeli(request: Request, exc: FirmaSecilmeli):
+    if _sayfa_mi(request):
+        return RedirectResponse("/yonetim", status_code=303)
+    return JSONResponse({"hata": "Önce yönetim ekranından bir firma seçin."}, status_code=409)
 
 
 def _istemci_adresi(request: Request) -> str:
@@ -117,40 +271,160 @@ def _istemci_adresi(request: Request) -> str:
     return ileri.split(",")[0].strip() or (request.client.host if request.client else "?")
 
 
-def _giris_sayfasi(hata: str = "", durum: int = 200) -> HTMLResponse:
+def _guvenli_baglanti(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+def _cerez_yaz(yanit: Response, request: Request, deger: str) -> Response:
+    yanit.set_cookie(CEREZ, deger, max_age=SURE_SN, httponly=True, secure=_guvenli_baglanti(request), samesite="strict", path="/")
+    return yanit
+
+
+# ------------------------------------------------------------------ giriş
+_GOSTER = ("<button type=\"button\" class=\"goster\" onclick=\"const i=this.previousElementSibling;"
+           "i.type=i.type==='password'?'text':'password';this.textContent=i.type==='password'?'Göster':'Gizle'\">Göster</button>")
+
+
+def _sifre_alani(ad: str, etiket: str, otomatik: str, odak: bool = False) -> str:
+    return (f'<div class="alan"><label for="{ad}">{etiket}</label><div class="sifre"><input id="{ad}" name="{ad}" type="password" '
+            f'autocomplete="{otomatik}" required{" autofocus" if odak else ""} maxlength="{kimlik.SIFRE_EN_COK}">{_GOSTER}</div></div>')
+
+
+def _html_sayfa(baslik: str, alt: str, form: str, not_: str, hata: str = "", durum: int = 200) -> HTMLResponse:
+    sayfa = (GIRIS_HTML.replace("{{FIRMA}}", html.escape(baslik))
+             .replace("{{BAS_HARF}}", html.escape(baslik[:1].upper() or "S"))
+             .replace("{{ALT}}", html.escape(alt)).replace("{{NOT}}", html.escape(not_))
+             .replace("{{HATA}}", f'<div class="hata" role="alert">{html.escape(hata)}</div>' if hata else "")
+             .replace("{{FORM}}", form))
+    return HTMLResponse(sayfa, status_code=durum, headers={"Cache-Control": "no-store"})
+
+
+def _giris_sayfasi(hata: str = "", durum: int = 200, eposta: str = "") -> HTMLResponse:
+    if COK:
+        form = ('<form method="post" action="/giris" autocomplete="on">'
+                '<div class="alan"><label for="eposta">E-posta</label><input id="eposta" name="eposta" type="email" '
+                f'autocomplete="username" required maxlength="254" value="{html.escape(eposta)}"{"" if eposta else " autofocus"}></div>'
+                + _sifre_alani("sifre", "Şifre", "current-password", odak=bool(eposta)) +
+                '<button class="gir" type="submit">Giriş yap</button></form>')
+        return _html_sayfa("Sipariş Paneli", "Sipariş paneline giriş", form, "Oturum bu cihazda 7 gün açık kalır.", hata, durum)
     firma = katalog.ayar_degeri("firma_adi", "Sipariş Paneli")
-    sayfa = (GIRIS_HTML.replace("{{FIRMA}}", html.escape(firma))
-             .replace("{{BAS_HARF}}", html.escape(firma[:1].upper() or "S"))
-             .replace("{{HATA}}", f'<div class="hata" role="alert">{html.escape(hata)}</div>' if hata else ""))
-    return HTMLResponse(sayfa, status_code=durum)
+    form = ('<form method="post" action="/giris" autocomplete="on">'
+            + _sifre_alani("sifre", "Şifre", "current-password", odak=True) +
+            '<button class="gir" type="submit">Giriş yap</button></form>')
+    return _html_sayfa(firma, "Sipariş paneline giriş", form, "Oturum bu cihazda 7 gün açık kalır.", hata, durum)
+
+
+async def _form(request: Request) -> dict[str, str]:
+    alanlar = parse_qs((await request.body()).decode("utf-8", "replace"))
+    return {k: (v or [""])[0] for k, v in alanlar.items()}
 
 
 @app.get("/giris", response_class=HTMLResponse)
 def giris_formu(request: Request):
+    if COK:
+        o = _oturum_kullanicisi(request)
+        if o:
+            return RedirectResponse(_giris_sonrasi(o[0]), status_code=303)
+        return _giris_sayfasi()
     if oturum.cerez_coz(request.cookies.get(CEREZ)):
         return RedirectResponse("/panel", status_code=303)
     return _giris_sayfasi()
 
 
+def _giris_sonrasi(kul: dict) -> str:
+    if kul["sifre_degismeli"]:
+        return "/sifre"
+    return "/yonetim" if kul["rol"] == "orkeflow" else "/panel"
+
+
 @app.post("/giris")
 async def giris_yap(request: Request):
     adres = _istemci_adresi(request)
-    if oturum.engelli_mi(adres):
-        depo.log("panel_giris", {"adres": adres}, "engellendi", hata="çok fazla hatalı deneme")
-        return _giris_sayfasi("Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
-    alanlar = parse_qs((await request.body()).decode("utf-8", "replace"))
-    rol = oturum.rol_bul((alanlar.get("sifre") or [""])[0])
-    if not rol:
-        oturum.hata_ekle(adres)
-        depo.log("panel_giris", {"adres": adres}, "basarisiz")
-        return _giris_sayfasi("Şifre yanlış.", 401)
-    oturum.hatalari_sil(adres)
-    depo.log("panel_giris", {"adres": adres, "rol": rol}, "basarili")
-    yanit = RedirectResponse("/panel", status_code=303)
-    yanit.set_cookie(CEREZ, oturum.cerez_uret(rol), max_age=SURE_SN, httponly=True,
-                     secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https",
-                     samesite="strict", path="/")
-    return yanit
+    if not COK:
+        if oturum.engelli_mi(adres):
+            depo.log("panel_giris", {"adres": adres}, "engellendi", hata="çok fazla hatalı deneme")
+            return _giris_sayfasi("Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
+        rol = oturum.rol_bul((await _form(request)).get("sifre", ""))
+        if not rol:
+            oturum.hata_ekle(adres)
+            depo.log("panel_giris", {"adres": adres}, "basarisiz")
+            return _giris_sayfasi("Şifre yanlış.", 401)
+        oturum.hatalari_sil(adres)
+        depo.log("panel_giris", {"adres": adres, "rol": rol}, "basarili")
+        return _cerez_yaz(RedirectResponse("/panel", status_code=303), request, oturum.cerez_uret(rol))
+
+    alanlar = await _form(request)
+    eposta, sifre = kimlik.eposta_temizle(alanlar.get("eposta", ""))[:254], alanlar.get("sifre", "")[:kimlik.SIFRE_EN_COK]
+    if oturum.engelli_mi(adres) or oturum.engelli_mi("e:" + eposta):
+        kok_depo.log("panel_giris", {"adres": adres, "eposta": eposta}, "engellendi", hata="çok fazla hatalı deneme")
+        return _giris_sayfasi("Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429, eposta)
+    kul = kok_depo.kullanici_eposta(eposta) if eposta else None
+    sifre_tutar = kimlik.sifre_dogru(sifre, kul["sifre_ozeti"] if kul else kimlik.SAHTE_OZET)
+    firma_aktif = True
+    if kul and kul["rol"] != "orkeflow":
+        f = kok_depo.firma_al(kul["firma_id"]) if kul["firma_id"] else None
+        firma_aktif = bool(f and f["durum"] == "aktif")
+    if not (kul and sifre_tutar and kul["aktif"] and firma_aktif):
+        oturum.hata_ekle(adres); oturum.hata_ekle("e:" + eposta)
+        kok_depo.log("panel_giris", {"adres": adres, "eposta": eposta}, "basarisiz")
+        return _giris_sayfasi("E-posta ya da şifre yanlış.", 401, eposta)
+    if kul["sifre_degismeli"] and kul.get("gecici_bitis") and kul["gecici_bitis"] < _tr_simdi().isoformat(timespec="seconds"):
+        kok_depo.log("panel_giris", {"adres": adres, "eposta": eposta}, "gecici_sifre_suresi_doldu")
+        return _giris_sayfasi("Geçici şifrenizin süresi doldu. Yeni şifre için Orkeflow ile iletişime geçin.", 401, eposta)
+    oturum.hatalari_sil(adres); oturum.hatalari_sil("e:" + eposta)
+    kok_depo.kullanici_giris_yazildi(kul["id"])
+    kok_depo.log("panel_giris", {"adres": adres, "eposta": eposta, "firma": kul["firma_id"]}, "basarili")
+    deger = kullanici_cerezi.uret(kul["id"], kul["firma_id"], kul["oturum_surumu"])
+    return _cerez_yaz(RedirectResponse(_giris_sonrasi(kul), status_code=303), request, deger)
+
+
+def _sifre_sayfasi(kul: dict, hata: str = "", durum: int = 200) -> HTMLResponse:
+    zorunlu = kul["sifre_degismeli"]
+    form = ('<form method="post" action="/sifre" autocomplete="on">'
+            + (f'<div class="bilgi">Devam etmeden önce kendinize ait yeni bir şifre belirleyin. En az {kimlik.SIFRE_EN_AZ} karakter.</div>'
+               if zorunlu else "")
+            + f'<input type="hidden" name="eposta" autocomplete="username" value="{html.escape(kul["eposta"])}">'
+            + _sifre_alani("mevcut", "Geçici şifre" if zorunlu else "Mevcut şifre", "current-password", odak=True)
+            + _sifre_alani("yeni", "Yeni şifre", "new-password")
+            + _sifre_alani("yeni2", "Yeni şifre (tekrar)", "new-password")
+            + '<button class="gir" type="submit">Şifreyi kaydet</button></form>')
+    return _html_sayfa("Sipariş Paneli", "Şifre belirleme", form, kul["eposta"], hata, durum)
+
+
+@app.get("/sifre", response_class=HTMLResponse)
+def sifre_formu(request: Request):
+    if not COK:
+        raise HTTPException(404)
+    o = _oturum_kullanicisi(request)
+    if not o:
+        return RedirectResponse("/giris", status_code=303)
+    return _sifre_sayfasi(o[0])
+
+
+@app.post("/sifre")
+async def sifre_degistir(request: Request):
+    if not COK:
+        raise HTTPException(404)
+    o = _oturum_kullanicisi(request)
+    if not o:
+        return RedirectResponse("/giris", status_code=303)
+    kul, v = o
+    adres = _istemci_adresi(request)
+    if oturum.engelli_mi(adres) or oturum.engelli_mi("e:" + kul["eposta"]):
+        return _sifre_sayfasi(kul, "Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
+    alanlar = await _form(request)
+    mevcut = alanlar.get("mevcut", "")[:kimlik.SIFRE_EN_COK]
+    if not kimlik.sifre_dogru(mevcut, kul["sifre_ozeti"]):
+        oturum.hata_ekle(adres); oturum.hata_ekle("e:" + kul["eposta"])
+        return _sifre_sayfasi(kul, ("Geçici şifre" if kul["sifre_degismeli"] else "Mevcut şifre") + " yanlış.", 401)
+    hata = kimlik.yeni_sifre_hatasi(alanlar.get("yeni", ""), alanlar.get("yeni2", ""), kul["eposta"], eski=mevcut)
+    if hata:
+        return _sifre_sayfasi(kul, hata, 422)
+    kok_depo.kullanici_sifre_yaz(kul["id"], kimlik.sifre_ozeti(alanlar["yeni"]), sifre_degismeli=False)
+    kok_depo.log("sifre_degisti", {"kullanici": kul["id"], "eposta": kul["eposta"]}, "kaydedildi")
+    kul = kok_depo.kullanici_al(kul["id"])
+    deger = kullanici_cerezi.uret(kul["id"], v.get("f"), kul["oturum_surumu"])
+    return _cerez_yaz(RedirectResponse(_giris_sonrasi(kul), status_code=303), request, deger)
 
 
 @app.get("/cikis")
@@ -169,12 +443,14 @@ def kok():
 @app.get("/saglik")
 def saglik():
     try:
-        depo.log_var_mi("saglik", "x")
+        kok_depo.saglik()
         db = "ok"
     except Exception as e:
         db = f"hata: {type(e).__name__}"
-    return {"durum": "ok" if db == "ok" else "sorunlu", "veritabani": db, "katalog": katalog.kaynak,
-            "whatsapp": ayar.whatsapp_hazir, "gonderim_modu": postaci.mod()}
+    v = {"durum": "ok" if db == "ok" else "sorunlu", "veritabani": db, "cok_firma": COK}
+    if not COK:
+        v.update({"katalog": katalog.kaynak, "whatsapp": ayar.whatsapp_hazir, "gonderim_modu": postaci.mod()})
+    return v
 
 
 # ---------------------------------------------------------------- webhook
@@ -187,22 +463,45 @@ def webhook_dogrula(request: Request):
     raise HTTPException(403, "doğrulama başarısız")
 
 
+def _gelen_baglam(m: dict) -> Baglam | None:
+    """Mesajın yazıldığı numaraya göre firmayı bulur. Çok firmada numarası bağlı olmayan ya da durdurulmuş
+    firmaya gelen mesaj işlenmez (bayiye cevap gitmez), sistem loguna düşer."""
+    if not COK:
+        return baglamlar.al(VARSAYILAN_FIRMA)
+    f = kok_depo.firma_numaradan(m.get("numara_id", ""))
+    if not f:
+        kok_depo.log("bilinmeyen_numara", {"numara_id": m.get("numara_id"), "mesaj_id": m.get("mesaj_id")}, None,
+                     hata="mesajın geldiği numara hiçbir firmaya bağlı değil")
+        return None
+    if f["durum"] != "aktif":
+        kok_depo.log("durdurulmus_firma", {"firma": f["id"], "mesaj_id": m.get("mesaj_id")}, "işlenmedi")
+        return None
+    return baglamlar.al(f["id"])
+
+
 def _mesaji_isle(m: dict) -> None:
+    b = None
     try:
-        if m["tur"] not in ("text", "button", "interactive") or not m["metin"]:
-            if not depo.mesaj_yeni_mi(m["mesaj_id"]):
-                return
-            cevap = katalog.mesaj("sadece_metin") if katalog.bayi(m["telefon"]) else katalog.mesaj("kayitsiz")
-            postaci.ilet([{"alici": m["telefon"], "metin": cevap, "tur": "bayi_cevap"}])
+        b = _gelen_baglam(m)
+        if b is None:
             return
-        postaci.ilet(asistan.mesaj_isle(m["telefon"], m["metin"], m["mesaj_id"]))
+        if m["tur"] not in ("text", "button", "interactive") or not m["metin"]:
+            if not b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+                return
+            cevap = b.katalog.mesaj("sadece_metin") if b.katalog.bayi(m["telefon"]) else b.katalog.mesaj("kayitsiz")
+            b.postaci.ilet([{"alici": m["telefon"], "metin": cevap, "tur": "bayi_cevap"}])
+            return
+        b.postaci.ilet(b.asistan.mesaj_isle(m["telefon"], m["metin"], m["mesaj_id"]))
     except Exception as e:  # buraya düşmemeli; düşerse yine de sunucu ayakta kalır
-        depo.log("webhook_isle", m, None, hata=f"{type(e).__name__}: {e}")
-        postaci.ilet([{"alici": None, "metin": f"Webhook işlenemedi: {e}", "tur": "hata_bildirimi"}])
+        (b.depo if b else kok_depo).log("webhook_isle", m, None, hata=f"{type(e).__name__}: {e}")
+        if b:
+            b.postaci.ilet([{"alici": None, "metin": f"Webhook işlenemedi: {e}", "tur": "hata_bildirimi"}])
 
 
 @app.post("/webhook")
 async def webhook_al(request: Request, arka: BackgroundTasks):
+    if COK:
+        raise HTTPException(404)  # çok firmalı kurulumda WhatsApp yalnız Kapso üzerinden bağlanır
     govde = await request.body()
     if not imza_dogru(ayar.WHATSAPP_APP_SECRET, govde, request.headers.get("x-hub-signature-256")):
         depo.log("webhook_imza", None, None, hata="imza doğrulanamadı")
@@ -220,7 +519,7 @@ async def webhook_al(request: Request, arka: BackgroundTasks):
 async def kapso_webhook(request: Request, arka: BackgroundTasks):
     govde = await request.body()
     if not kapso_imza_dogru(ayar.KAPSO_WEBHOOK_SECRET, govde, request.headers.get("x-webhook-signature")):
-        depo.log("kapso_imza", {"olay": request.headers.get("x-webhook-event")}, None, hata="imza doğrulanamadı")
+        kok_depo.log("kapso_imza", {"olay": request.headers.get("x-webhook-event")}, None, hata="imza doğrulanamadı")
         raise HTTPException(401, "imza geçersiz")
     try:
         veri = json.loads(govde or b"{}")
@@ -255,28 +554,28 @@ def baglanamadi():
 
 
 # ---------------------------------------------------------------- test ucu
-@app.post("/test/mesaj", dependencies=[Depends(yonetici_yetki)])
-async def test_mesaj(request: Request):
-    """WhatsApp'a gitmeden konuşmayı dener. Cevaplar yalnız ekrana döner."""
+@app.post("/test/mesaj")
+async def test_mesaj(request: Request, er: Erisim = Depends(yonetici_yetki)):
+    """WhatsApp'a gitmeden konuşmayı dener (çok firmada yöneticinin seçtiği firmada). Cevaplar yalnız ekrana döner."""
     if not ayar.TEST_UCU_ACIK:
         raise HTTPException(404)
     v = await request.json()
-    cevaplar = asistan.mesaj_isle(telefon_normalize(v["telefon"]), v["metin"], v.get("mesaj_id"))
+    cevaplar = er.asistan.mesaj_isle(telefon_normalize(v["telefon"]), v["metin"], v.get("mesaj_id"))
     return {"cevaplar": cevaplar}
 
 
 # ------------------------------------------------------------------- panel
-@app.get("/panel", response_class=HTMLResponse, dependencies=[Depends(panel_yetki)])
-def panel():
+@app.get("/panel", response_class=HTMLResponse)
+def panel(er: Erisim = Depends(panel_yetki)):
     return PANEL_HTML
 
 
 @app.get("/panel/veri")
-def panel_veri(rol: str = Depends(panel_yetki)):
-    an = asistan._simdi()
+def panel_veri(er: Erisim = Depends(panel_yetki)):
+    an = er.asistan._simdi()
     gun = an.strftime("%Y-%m-%d")
-    bugun = depo.siparisler(gun=gun)
-    ay = depo.siparisler(baslangic=an.strftime("%Y-%m-01"))
+    bugun = er.depo.siparisler(gun=gun)
+    ay = er.depo.siparisler(baslangic=an.strftime("%Y-%m-01"))
     bayi_toplam: dict[str, dict] = {}
     for s in ay:
         if s["durum"].startswith("iptal"):
@@ -285,22 +584,24 @@ def panel_veri(rol: str = Depends(panel_yetki)):
         b["ay_adet"] += 1; b["ay_tutar"] += s["toplam"]
         if s["gun"] == gun:
             b["bugun_adet"] += 1; b["bugun_tutar"] += s["toplam"]
-    stok_yok = depo.stok_yok_talepler(gun)
+    stok_yok = er.depo.stok_yok_talepler(gun)
     bekleyen = []
-    for k in depo.bekleyen_konusmalar():
-        bayi = katalog.bayi(k["telefon"]) or {"bayi_adi": "?"}
+    for k in er.depo.bekleyen_konusmalar():
+        bayi = er.katalog.bayi(k["telefon"]) or {"bayi_adi": "?"}
         bekleyen.append({"telefon": k["telefon"], "bayi": bayi["bayi_adi"], "durum": k["durum"], "guncellendi": k["guncellendi"],
                          "kalem_sayisi": len(k["veri"].get("sepet", [])), "soru_sayisi": len(k["veri"].get("sorular", []))})
     return {
-        "rol": rol, "firma": katalog.ayar_degeri("firma_adi", "Sipariş Paneli"),
-        "zaman": an.strftime("%d.%m.%Y %H:%M"), "mesai": asistan.mesai_icinde(an), "gonderim_modu": postaci.mod(),
-        "whatsapp": ayar.whatsapp_hazir, "katalog": katalog.kaynak,
+        "rol": er.rol, "firma": er.katalog.ayar_degeri("firma_adi", "Sipariş Paneli"),
+        "zaman": an.strftime("%d.%m.%Y %H:%M"), "mesai": er.asistan.mesai_icinde(an), "gonderim_modu": er.postaci.mod(),
+        "whatsapp": er.postaci.gonderici is not None, "katalog": er.katalog.kaynak,
+        # çok firmalı: Orkeflow yöneticisi bir firmanın panelindeyken üstte uyarı ve Firmalar bağlantısı görünür
+        "cok_firma": COK, "yonetim": er.orkeflow, "kullanici": (er.kullanici or {}).get("eposta", ""),
         "ozet": {"siparis": len(bugun), "tutar": round(sum(s["toplam"] for s in bugun if not s["durum"].startswith("iptal")), 2),
                  "bekleyen": len(bekleyen), "stok_yok": len(stok_yok)},
         "siparisler": bugun, "bekleyen": bekleyen, "stok_yok": stok_yok,
         "bayiler": sorted(bayi_toplam.values(), key=lambda b: -b["ay_tutar"]),
-        "taslaklar": depo.taslaklar("bekliyor") + depo.taslaklar("hata", 20) + depo.taslaklar("alici_eksik", 20),
-        "hatalar": depo.son_hatalar(10),
+        "taslaklar": er.depo.taslaklar("bekliyor") + er.depo.taslaklar("hata", 20) + er.depo.taslaklar("alici_eksik", 20),
+        "hatalar": er.depo.son_hatalar(10),
     }
 
 
@@ -308,10 +609,10 @@ FIRMA_ALANLARI = ("firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon
                   "calisma_gunleri", "calisma_baslangic", "calisma_bitis", "icmal_saati", "personel_kontrolu")
 
 
-def _firma_bilgisi() -> dict:
-    v = {a: katalog.ayar_degeri(a, "") for a in FIRMA_ALANLARI}
+def _firma_bilgisi(er: Erisim) -> dict:
+    v = {a: er.katalog.ayar_degeri(a, "") for a in FIRMA_ALANLARI}
     v["personel_kontrolu"] = v["personel_kontrolu"] or "acik"
-    v["kurulum_tamam"] = katalog.ayar_degeri("kurulum_tamam", "") == "evet"
+    v["kurulum_tamam"] = er.katalog.ayar_degeri("kurulum_tamam", "") == "evet"
     return v
 
 
@@ -348,13 +649,13 @@ def firma_dogrula(g: dict) -> tuple[dict, dict]:
     return temiz, hata
 
 
-@app.get("/panel/firma", dependencies=[Depends(panel_yetki)])
-def firma_getir():
-    return _firma_bilgisi()
+@app.get("/panel/firma")
+def firma_getir(er: Erisim = Depends(panel_yetki)):
+    return _firma_bilgisi(er)
 
 
 @app.post("/panel/firma")
-async def firma_kaydet(request: Request, rol: str = Depends(panel_yetki)):
+async def firma_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
     try:
         gelen = await request.json()
     except ValueError:
@@ -362,21 +663,21 @@ async def firma_kaydet(request: Request, rol: str = Depends(panel_yetki)):
     temiz, hatalar = firma_dogrula(gelen if isinstance(gelen, dict) else {})
     if hatalar:
         return JSONResponse({"hatalar": hatalar}, status_code=422)
-    eski = _firma_bilgisi()
+    eski = _firma_bilgisi(er)
     try:
-        katalog.ayarlari_kaydet({**temiz, "kurulum_tamam": "evet"})
+        er.katalog.ayarlari_kaydet({**temiz, "kurulum_tamam": "evet"})
     except Exception as e:
-        depo.log("firma_bilgisi", {"rol": rol}, None, hata=f"{type(e).__name__}: {e}")
+        er.depo.log("firma_bilgisi", {"rol": er.rol}, None, hata=f"{type(e).__name__}: {e}")
         return JSONResponse({"hatalar": {"genel": "Bilgiler kaydedilemedi, lütfen biraz sonra tekrar deneyin."}}, status_code=502)
     degisen = {k: v for k, v in temiz.items() if str(eski.get(k, "")) != v}
-    depo.log("firma_bilgisi", {"rol": rol}, degisen)
-    return _firma_bilgisi()
+    er.depo.log("firma_bilgisi", {"rol": er.rol}, degisen)
+    return _firma_bilgisi(er)
 
 
 # ------------------------------------------------- muhasebe bağlantıları
-def _muhasebe_listesi() -> dict:
+def _muhasebe_listesi(er: Erisim) -> dict:
     liste = []
-    for b in depo.muhasebe_baglantilari():
+    for b in er.depo.muhasebe_baglantilari():
         gizli = kasa.coz(b["gizli"]) if kasa.hazir else {}
         liste.append({"program": b["program"], "program_adi": PROGRAMLAR.get(b["program"], b["program"]),
                       "adres": b["adres"], "kullanici": b["kullanici"], "firma_kodu": b["firma_kodu"],
@@ -385,13 +686,13 @@ def _muhasebe_listesi() -> dict:
     return {"hazir": kasa.hazir, "programlar": PROGRAMLAR, "baglantilar": liste}
 
 
-@app.get("/panel/muhasebe", dependencies=[Depends(panel_yetki)])
-def muhasebe_getir():
-    return _muhasebe_listesi()
+@app.get("/panel/muhasebe")
+def muhasebe_getir(er: Erisim = Depends(panel_yetki)):
+    return _muhasebe_listesi(er)
 
 
 @app.post("/panel/muhasebe")
-async def muhasebe_kaydet(request: Request, rol: str = Depends(panel_yetki)):
+async def muhasebe_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
     if not kasa.hazir:
         return JSONResponse({"hatalar": {"genel": "Sunucuda şifreleme anahtarı tanımlı değil, bilgiler kaydedilemez."}}, status_code=503)
     try:
@@ -399,70 +700,74 @@ async def muhasebe_kaydet(request: Request, rol: str = Depends(panel_yetki)):
     except ValueError:
         return JSONResponse({"hatalar": {"genel": "Form okunamadı."}}, status_code=400)
     gelen = gelen if isinstance(gelen, dict) else {}
-    eski = next((b for b in depo.muhasebe_baglantilari() if b["program"] == gelen.get("program")), None)
+    eski = next((b for b in er.depo.muhasebe_baglantilari() if b["program"] == gelen.get("program")), None)
     eski_gizli = kasa.coz(eski["gizli"]) if eski else {}
     temiz, hatalar = baglanti_dogrula(gelen, yeni=not eski_gizli)
     if hatalar:
         return JSONResponse({"hatalar": hatalar}, status_code=422)
     # boş bırakılan gizli alan eskisini korur
     gizli = {a: temiz[a] or eski_gizli.get(a, "") for a in ("api_anahtari", "sifre")}
-    depo.muhasebe_kaydet({**{a: temiz[a] for a in ("program", "adres", "kullanici", "firma_kodu")}, "gizli": kasa.sifrele(gizli)})
-    depo.log("muhasebe_kaydet", {"rol": rol, "program": temiz["program"]}, "kaydedildi")  # değerler loglanmaz
-    return _muhasebe_listesi()
+    er.depo.muhasebe_kaydet({**{a: temiz[a] for a in ("program", "adres", "kullanici", "firma_kodu")}, "gizli": kasa.sifrele(gizli)})
+    er.depo.log("muhasebe_kaydet", {"rol": er.rol, "program": temiz["program"]}, "kaydedildi")  # değerler loglanmaz
+    return _muhasebe_listesi(er)
 
 
 @app.post("/panel/muhasebe/{program}/sil")
-def muhasebe_sil(program: str, rol: str = Depends(panel_yetki)):
-    depo.muhasebe_sil(program)
-    depo.log("muhasebe_sil", {"rol": rol, "program": program}, "silindi")
-    return _muhasebe_listesi()
+def muhasebe_sil(program: str, er: Erisim = Depends(panel_yetki)):
+    er.depo.muhasebe_sil(program)
+    er.depo.log("muhasebe_sil", {"rol": er.rol, "program": program}, "silindi")
+    return _muhasebe_listesi(er)
 
 
-@app.post("/panel/taslak/{taslak_id}/gonder", dependencies=[Depends(panel_yetki)])
-def taslak_gonder(taslak_id: int):
-    return postaci.taslak_gonder(taslak_id)
+@app.post("/panel/taslak/{taslak_id}/gonder")
+def taslak_gonder(taslak_id: int, er: Erisim = Depends(panel_yetki)):
+    sonuc = er.postaci.taslak_gonder(taslak_id)
+    if sonuc.get("durum") == "bulunamadi":
+        return JSONResponse({"hata": "Mesaj bulunamadı."}, status_code=404)
+    return sonuc
 
 
-@app.post("/panel/taslak/{taslak_id}/iptal", dependencies=[Depends(panel_yetki)])
-def taslak_iptal(taslak_id: int):
-    depo.taslak_guncelle(taslak_id, "iptal")
+@app.post("/panel/taslak/{taslak_id}/iptal")
+def taslak_iptal(taslak_id: int, er: Erisim = Depends(panel_yetki)):
+    if not er.depo.taslak_guncelle(taslak_id, "iptal"):
+        return JSONResponse({"hata": "Mesaj bulunamadı."}, status_code=404)
     return {"id": taslak_id, "durum": "iptal"}
 
 
-@app.post("/panel/icmal", dependencies=[Depends(panel_yetki)])
-def icmal_simdi():
-    return icmal_kontrol(zorla=True) or {"hata": "icmal hazırlanamadı"}
+@app.post("/panel/icmal")
+def icmal_simdi(er: Erisim = Depends(panel_yetki)):
+    return icmal_kontrol(er.baglam, zorla=True) or {"hata": "icmal hazırlanamadı"}
 
 
-@app.post("/panel/yenile", dependencies=[Depends(panel_yetki)])
-def katalog_yenile():
-    v = katalog.veri(zorla=True)
+@app.post("/panel/yenile")
+def katalog_yenile(er: Erisim = Depends(panel_yetki)):
+    v = er.katalog.veri(zorla=True)
     return {"urun": len(v["urunler"]), "bayi": len(v["bayiler"]), "mesaj": len(v["mesajlar"])}
 
 
 @app.post("/panel/siparis/{siparis_no}/durum")
-async def siparis_durum(siparis_no: str, request: Request, rol: str = Depends(panel_yetki)):
+async def siparis_durum(siparis_no: str, request: Request, er: Erisim = Depends(panel_yetki)):
     v = await request.json()
     durum = str(v.get("durum", ""))
     if durum not in yonetim.SIPARIS_DURUMLARI:
         return JSONResponse({"hata": "Geçersiz durum."}, status_code=422)
-    eski = depo.siparis_durum_degistir(siparis_no, durum)
+    eski = er.depo.siparis_durum_degistir(siparis_no, durum)
     if eski is None:
         return JSONResponse({"hata": "Sipariş bulunamadı."}, status_code=404)
-    katalog.yenile()  # iptalde stok geri eklenir
-    depo.log("siparis_durum", {"siparis_no": siparis_no, "rol": rol}, {"eski": eski, "yeni": durum})
+    er.katalog.yenile()  # iptalde stok geri eklenir
+    er.depo.log("siparis_durum", {"siparis_no": siparis_no, "rol": er.rol}, {"eski": eski, "yeni": durum})
     return {"siparis_no": siparis_no, "durum": durum}
 
 
 @app.post("/panel/siparis/{siparis_no}/duzelt")
-async def siparis_duzelt(siparis_no: str, request: Request, rol: str = Depends(panel_yetki)):
+async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends(panel_yetki)):
     """Personel kontrol bekleyen siparişte miktar düzeltir (0 kalemi çıkarır). Tutarlar ve stok yeniden hesaplanır;
     eski miktar kalemde personel_duzeltti olarak kalır, onay mesajında bayiye gösterilir."""
     try:
         v = await request.json()
     except ValueError:
         v = {}
-    s = next((x for x in depo.siparisler(ara=siparis_no, limit=20) if x["siparis_no"] == siparis_no), None)
+    s = er.depo.siparis_al(siparis_no)
     if not s:
         return JSONResponse({"hata": "Sipariş bulunamadı."}, status_code=404)
     if not s["durum"].startswith("kontrol_bekliyor"):
@@ -483,7 +788,7 @@ async def siparis_duzelt(siparis_no: str, request: Request, rol: str = Depends(p
             return JSONResponse({"hata": f"{k['ad']}: geçersiz miktar."}, status_code=422)
         if miktar == 0:
             continue
-        urun = katalog.urun(kod)
+        urun = er.katalog.urun(kod)
         artis = miktar - float(k["miktar"])
         if urun and urun.get("stok") is not None and artis > urun["stok"]:
             return JSONResponse({"hata": f"{k['ad']}: stokta yalnız {miktar_yaz(urun['stok'])} {k['birim']} daha var."}, status_code=422)
@@ -499,15 +804,15 @@ async def siparis_duzelt(siparis_no: str, request: Request, rol: str = Depends(p
     if not yeni:
         return JSONResponse({"hata": "Bütün kalemler çıkarılamaz; siparişi iptal etmek için Reddet'i kullanın."}, status_code=422)
     iskonto = round(ara * float(s["iskonto_orani"]) / 100, 2)
-    depo.siparis_kalemleri_degistir(siparis_no, yeni, round(ara, 2), iskonto, round(ara - iskonto, 2))
-    katalog.yenile()
-    depo.log("siparis_duzelt", {"siparis_no": siparis_no, "rol": rol},
+    er.depo.siparis_kalemleri_degistir(siparis_no, yeni, round(ara, 2), iskonto, round(ara - iskonto, 2))
+    er.katalog.yenile()
+    er.depo.log("siparis_duzelt", {"siparis_no": siparis_no, "rol": er.rol},
              {"eski": {kod: k["miktar"] for kod, k in eski.items()}, "yeni": {k["kod"]: k["miktar"] for k in yeni}})
     return {"siparis_no": siparis_no, "kalemler": yeni, "toplam": round(ara - iskonto, 2)}
 
 
 @app.post("/panel/siparis/{siparis_no}/karar")
-async def siparis_karar(siparis_no: str, request: Request, rol: str = Depends(panel_yetki)):
+async def siparis_karar(siparis_no: str, request: Request, er: Erisim = Depends(panel_yetki)):
     """Personel kontrolü: kontrol bekleyen siparişi onaylar (hazırlanıyor) ya da sebeple reddeder (iptal, stok geri).
     Sonuç bayiye WhatsApp'tan doğrudan gider."""
     try:
@@ -519,22 +824,22 @@ async def siparis_karar(siparis_no: str, request: Request, rol: str = Depends(pa
         return JSONResponse({"hata": "Geçersiz karar."}, status_code=422)
     if karar == "ret" and not 3 <= len(sebep) <= 300:
         return JSONResponse({"hata": "Ret sebebini yazın (en az 3 karakter)."}, status_code=422)
-    s = next((x for x in depo.siparisler(ara=siparis_no, limit=20) if x["siparis_no"] == siparis_no), None)
+    s = er.depo.siparis_al(siparis_no)
     if not s:
         return JSONResponse({"hata": "Sipariş bulunamadı."}, status_code=404)
     if not s["durum"].startswith("kontrol_bekliyor"):
         return JSONResponse({"hata": "Bu sipariş kontrol beklemiyor, karar zaten verilmiş."}, status_code=409)
-    depo.siparis_durum_degistir(siparis_no, "hazirlaniyor" if karar == "onay" else "iptal")
-    katalog.yenile()  # retde stok geri eklenir
+    er.depo.siparis_durum_degistir(siparis_no, "hazirlaniyor" if karar == "onay" else "iptal")
+    er.katalog.yenile()  # retde stok geri eklenir
     if karar == "onay":
         kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" + (
             f" (siz {miktar_yaz(k['personel_duzeltti'])} {k['birim']} yazmıştınız)" if k.get("personel_duzeltti") is not None else "")
             for k in s["kalemler"])
-        metin = katalog.mesaj("personel_onayladi", siparis_no=siparis_no, kalemler=kalemler, toplam=para(s["toplam"]))
+        metin = er.katalog.mesaj("personel_onayladi", siparis_no=siparis_no, kalemler=kalemler, toplam=para(s["toplam"]))
     else:
-        metin = katalog.mesaj("personel_reddetti", siparis_no=siparis_no, sebep=sebep)
-    gonderim = postaci.ilet([{"alici": s["telefon"], "metin": metin, "tur": "personel_karari"}])
-    depo.log("siparis_karar", {"siparis_no": siparis_no, "rol": rol}, {"karar": karar, "sebep": sebep, "gonderim": gonderim})
+        metin = er.katalog.mesaj("personel_reddetti", siparis_no=siparis_no, sebep=sebep)
+    gonderim = er.postaci.ilet([{"alici": s["telefon"], "metin": metin, "tur": "personel_karari"}])
+    er.depo.log("siparis_karar", {"siparis_no": siparis_no, "rol": er.rol}, {"karar": karar, "sebep": sebep, "gonderim": gonderim})
     return {"siparis_no": siparis_no, "durum": "hazirlaniyor" if karar == "onay" else "iptal", "gonderim": gonderim}
 
 
@@ -559,25 +864,25 @@ async def _govde(request: Request) -> dict:
 
 
 @app.get("/panel/siparisler")
-def siparis_ara(bas: str = "", bit: str = "", ara: str = "", durum: str = "", rol: str = Depends(panel_yetki)):
-    liste = depo.siparisler(baslangic=bas[:10] or None, bitis=bit[:10] or None, ara=ara[:60], durum=durum[:30], limit=1000)
+def siparis_ara(bas: str = "", bit: str = "", ara: str = "", durum: str = "", er: Erisim = Depends(panel_yetki)):
+    liste = er.depo.siparisler(baslangic=bas[:10] or None, bitis=bit[:10] or None, ara=ara[:60], durum=durum[:30], limit=1000)
     return {"siparisler": liste, "toplam": round(sum(s["toplam"] for s in liste if not s["durum"].startswith("iptal")), 2),
             "durumlar": yonetim.SIPARIS_DURUMLARI}
 
 
 @app.get("/panel/siparisler.xlsx")
-def siparis_excel(bas: str = "", bit: str = "", ara: str = "", durum: str = "", rol: str = Depends(panel_yetki)):
-    liste = depo.siparisler(baslangic=bas[:10] or None, bitis=bit[:10] or None, ara=ara[:60], durum=durum[:30], limit=20000)
+def siparis_excel(bas: str = "", bit: str = "", ara: str = "", durum: str = "", er: Erisim = Depends(panel_yetki)):
+    liste = er.depo.siparisler(baslangic=bas[:10] or None, bitis=bit[:10] or None, ara=ara[:60], durum=durum[:30], limit=20000)
     return _xlsx(yonetim.siparisler_excel(liste), yonetim.dosya_adi("siparisler"))
 
 
 @app.get("/panel/urunler")
-def urun_listesi(rol: str = Depends(panel_yetki)):
-    return {"urunler": depo.urunler(), "birimler": yonetim.BIRIMLER}
+def urun_listesi(er: Erisim = Depends(panel_yetki)):
+    return {"urunler": er.depo.urunler(), "birimler": yonetim.BIRIMLER}
 
 
 @app.post("/panel/urunler")
-async def urun_kaydet(request: Request, rol: str = Depends(panel_yetki)):
+async def urun_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
     """Ekleme ve düzenleme. Düzenlemede 'eski_kod' gelirse kod değiştirilemez (siparişlerle bağı korunur)."""
     try:
         g = await _govde(request)
@@ -585,22 +890,22 @@ async def urun_kaydet(request: Request, rol: str = Depends(panel_yetki)):
         eski_kod = str(g.get("eski_kod") or "").strip().upper()
         if eski_kod and eski_kod != u["kod"]:
             raise DogrulamaHatasi({"kod": "Kayıtlı ürünün kodu değiştirilemez."})
-        if not eski_kod and depo.urun_al(u["kod"]):
+        if not eski_kod and er.depo.urun_al(u["kod"]):
             raise DogrulamaHatasi({"kod": f"{u['kod']} kodlu bir ürün zaten var."})
-        if u["alternatif_kod"] and not depo.urun_al(u["alternatif_kod"]):
+        if u["alternatif_kod"] and not er.depo.urun_al(u["alternatif_kod"]):
             raise DogrulamaHatasi({"alternatif_kod": f"{u['alternatif_kod']} kodlu ürün yok."})
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    yeni = depo.urun_kaydet(u)
-    katalog.yenile()
-    depo.log("urun_kaydet", {"rol": rol, "kod": u["kod"]}, "eklendi" if yeni else "guncellendi")
-    return depo.urun_al(u["kod"])
+    yeni = er.depo.urun_kaydet(u)
+    er.katalog.yenile()
+    er.depo.log("urun_kaydet", {"rol": er.rol, "kod": u["kod"]}, "eklendi" if yeni else "guncellendi")
+    return er.depo.urun_al(u["kod"])
 
 
 @app.post("/panel/urunler/{kod}/hizli")
-async def urun_hizli(kod: str, request: Request, rol: str = Depends(panel_yetki)):
+async def urun_hizli(kod: str, request: Request, er: Erisim = Depends(panel_yetki)):
     """Listede fiyat ya da stoğu tek alan olarak değiştirir."""
-    u = depo.urun_al(kod)
+    u = er.depo.urun_al(kod)
     if not u:
         return JSONResponse({"hata": "Ürün bulunamadı."}, status_code=404)
     try:
@@ -611,80 +916,80 @@ async def urun_hizli(kod: str, request: Request, rol: str = Depends(panel_yetki)
         yeni = yonetim.urun_dogrula({**u, alan: g.get("deger")})
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    depo.urun_kaydet(yeni)
-    katalog.yenile()
-    depo.log("urun_hizli", {"rol": rol, "kod": kod, "alan": alan}, {"eski": u[alan], "yeni": yeni[alan]})
-    return depo.urun_al(kod)
+    er.depo.urun_kaydet(yeni)
+    er.katalog.yenile()
+    er.depo.log("urun_hizli", {"rol": er.rol, "kod": kod, "alan": alan}, {"eski": u[alan], "yeni": yeni[alan]})
+    return er.depo.urun_al(kod)
 
 
 @app.get("/panel/urunler.xlsx")
-def urun_excel(rol: str = Depends(panel_yetki)):
-    return _xlsx(yonetim.urunler_excel(depo.urunler()), yonetim.dosya_adi("urunler"))
+def urun_excel(er: Erisim = Depends(panel_yetki)):
+    return _xlsx(yonetim.urunler_excel(er.depo.urunler()), yonetim.dosya_adi("urunler"))
 
 
 @app.post("/panel/urunler/yukle")
-async def urun_excel_yukle(request: Request, rol: str = Depends(panel_yetki)):
+async def urun_excel_yukle(request: Request, er: Erisim = Depends(panel_yetki)):
     try:
-        urunler = yonetim.excel_urunleri_oku(await request.body(), {u["kod"] for u in depo.urunler()})
+        urunler = yonetim.excel_urunleri_oku(await request.body(), {u["kod"] for u in er.depo.urunler()})
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    eklenen = sum(depo.urun_kaydet(u) for u in urunler)
-    katalog.yenile()
-    depo.log("urun_excel", {"rol": rol}, {"eklenen": eklenen, "guncellenen": len(urunler) - eklenen})
+    eklenen = sum(er.depo.urun_kaydet(u) for u in urunler)
+    er.katalog.yenile()
+    er.depo.log("urun_excel", {"rol": er.rol}, {"eklenen": eklenen, "guncellenen": len(urunler) - eklenen})
     return {"eklenen": eklenen, "guncellenen": len(urunler) - eklenen}
 
 
 @app.get("/panel/bayiler")
-def bayi_listesi(rol: str = Depends(panel_yetki)):
-    return {"bayiler": depo.bayiler()}
+def bayi_listesi(er: Erisim = Depends(panel_yetki)):
+    return {"bayiler": er.depo.bayiler()}
 
 
 @app.post("/panel/bayiler")
-async def bayi_kaydet(request: Request, rol: str = Depends(panel_yetki)):
+async def bayi_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
     try:
         g = await _govde(request)
         b = yonetim.bayi_dogrula(g)
         eski = telefon_normalize(str(g.get("eski_telefon") or ""))
-        mevcut = {x["telefon"] for x in depo.bayiler()}
+        mevcut = {x["telefon"] for x in er.depo.bayiler()}
         if b["telefon"] in mevcut and b["telefon"] != eski:
             raise DogrulamaHatasi({"telefon": "Bu telefonla kayıtlı bir bayi zaten var."})
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
     if eski and eski != b["telefon"] and eski in mevcut:
-        depo.bayi_telefon_degistir(eski, b["telefon"])
-    yeni = depo.bayi_kaydet(b)
-    katalog.yenile()
-    depo.log("bayi_kaydet", {"rol": rol, "telefon": b["telefon"]}, "eklendi" if yeni else "guncellendi")
+        er.depo.bayi_telefon_degistir(eski, b["telefon"])
+    yeni = er.depo.bayi_kaydet(b)
+    er.katalog.yenile()
+    er.depo.log("bayi_kaydet", {"rol": er.rol, "telefon": b["telefon"]}, "eklendi" if yeni else "guncellendi")
     return b
 
 
 @app.get("/panel/bayiler.xlsx")
-def bayi_excel(rol: str = Depends(panel_yetki)):
-    return _xlsx(yonetim.bayiler_excel(depo.bayiler()), yonetim.dosya_adi("bayiler"))
+def bayi_excel(er: Erisim = Depends(panel_yetki)):
+    return _xlsx(yonetim.bayiler_excel(er.depo.bayiler()), yonetim.dosya_adi("bayiler"))
 
 
 @app.post("/panel/bayiler/yukle")
-async def bayi_excel_yukle(request: Request, rol: str = Depends(panel_yetki)):
+async def bayi_excel_yukle(request: Request, er: Erisim = Depends(panel_yetki)):
     try:
         bayiler = yonetim.excel_bayileri_oku(await request.body())
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    eklenen = sum(depo.bayi_kaydet(b) for b in bayiler)
-    katalog.yenile()
-    depo.log("bayi_excel", {"rol": rol}, {"eklenen": eklenen, "guncellenen": len(bayiler) - eklenen})
+    eklenen = sum(er.depo.bayi_kaydet(b) for b in bayiler)
+    er.katalog.yenile()
+    er.depo.log("bayi_excel", {"rol": er.rol}, {"eklenen": eklenen, "guncellenen": len(bayiler) - eklenen})
     return {"eklenen": eklenen, "guncellenen": len(bayiler) - eklenen}
 
 
 @app.get("/panel/mesajlar")
-def mesaj_listesi(rol: str = Depends(panel_yetki)):
-    metinler, varsayilan = katalog.veri()["mesajlar"], varsayilan_mesajlar()
+def mesaj_listesi(er: Erisim = Depends(panel_yetki)):
+    metinler, varsayilan = er.katalog.veri()["mesajlar"], varsayilan_mesajlar()
     return {"mesajlar": [{"anahtar": k, "baslik": bas, "degiskenler": deg, "metin": metinler.get(k, ""),
                           "varsayilan": varsayilan.get(k, ""), "degisti": metinler.get(k, "") != varsayilan.get(k, "")}
                          for k, (bas, deg) in yonetim.MESAJ_ACIKLAMALARI.items()]}
 
 
 @app.post("/panel/mesajlar/{anahtar}")
-async def mesaj_kaydet(anahtar: str, request: Request, rol: str = Depends(panel_yetki)):
+async def mesaj_kaydet(anahtar: str, request: Request, er: Erisim = Depends(panel_yetki)):
     if anahtar not in yonetim.MESAJ_ACIKLAMALARI:
         return JSONResponse({"hata": "Böyle bir mesaj yok."}, status_code=404)
     try:
@@ -698,19 +1003,219 @@ async def mesaj_kaydet(anahtar: str, request: Request, rol: str = Depends(panel_
             raise DogrulamaHatasi({"metin": "Bu mesajda kullanılamayan alan: " + ", ".join(bilinmeyen)})
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    depo.mesaj_kaydet(anahtar, metin)
-    katalog.yenile()
-    depo.log("mesaj_kaydet", {"rol": rol, "anahtar": anahtar}, None)
+    er.depo.mesaj_kaydet(anahtar, metin)
+    er.katalog.yenile()
+    er.depo.log("mesaj_kaydet", {"rol": er.rol, "anahtar": anahtar}, None)
     return {"anahtar": anahtar, "metin": metin}
 
 
 @app.post("/panel/gonderim-modu")
-async def gonderim_modu(request: Request, rol: str = Depends(yonetici_yetki)):
+async def gonderim_modu(request: Request, er: Erisim = Depends(yonetici_yetki)):
     g = await request.json()
     mod = "otomatik" if g.get("mod") == "otomatik" else "onay"
-    katalog.ayarlari_kaydet({"gonderim_modu": mod})
-    depo.log("gonderim_modu", {"rol": rol}, mod)
+    er.katalog.ayarlari_kaydet({"gonderim_modu": mod})
+    er.depo.log("gonderim_modu", {"rol": er.rol}, mod)
     return {"gonderim_modu": mod}
+
+
+# ------------------------------------------------- Orkeflow yönetimi (çok firma)
+def _tr_simdi() -> datetime:
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo(ayar.SAAT_DILIMI)).replace(tzinfo=None)
+
+
+def _firma_ozeti(f: dict) -> dict:
+    v = {a: f[a] for a in ("id", "ad", "durum", "kapso_numara_id", "olusturuldu")}
+    try:
+        d = kok_depo.firma(f["id"])
+        bugun = _tr_simdi().strftime("%Y-%m-%d")
+        siparisler = d.siparisler(gun=bugun, limit=500)
+        v["bugun_siparis"] = len(siparisler)
+        v["bayi_sayisi"] = len(d.bayiler())
+        v["urun_sayisi"] = len(d.urunler())
+    except Exception as e:  # tek firmanın sorunu listeyi bozmasın
+        v["hata"] = type(e).__name__
+    v["kullanicilar"] = [{a: k[a] for a in ("id", "eposta", "ad", "aktif", "sifre_degismeli", "son_giris")}
+                         for k in kok_depo.kullanicilar(firma_id=f["id"])]
+    return v
+
+
+def _gecici_sifre_ver(kul_id: int | None, firma: dict, eposta: str, ad: str, yeni_hesap: bool) -> dict:
+    """Geçici şifre üretir, yazar, e-postayla gönderir. E-posta gitmezse şifre yalnız bu cevapta (bir kez) döner."""
+    sifre = kimlik.gecici_sifre()
+    bitis = (_tr_simdi() + timedelta(days=kimlik.GECICI_SIFRE_GUN)).isoformat(timespec="seconds")
+    if kul_id is None:
+        kul_id = kok_depo.kullanici_ekle(firma["id"], eposta, kimlik.sifre_ozeti(sifre), "firma", ad=ad, gecici_bitis=bitis)
+    else:
+        kok_depo.kullanici_sifre_yaz(kul_id, kimlik.sifre_ozeti(sifre), sifre_degismeli=True, gecici_bitis=bitis)
+    sonuc = {"kullanici_id": kul_id, "eposta": eposta, "eposta_gonderildi": False}
+    if postane.hazir:
+        adres = ayar.PANEL_ADRESI or ""
+        konu, metin = giris_bilgisi_metni(ad, firma["ad"], eposta, sifre, adres, kimlik.GECICI_SIFRE_GUN, yeni_hesap)
+        try:
+            postane.gonder(eposta, konu, metin)
+            sonuc["eposta_gonderildi"] = True
+        except Exception as e:
+            kok_depo.log("gecici_sifre_epostasi", {"kullanici": kul_id}, None, hata=f"{type(e).__name__}: {e}")
+            sonuc["eposta_hatasi"] = "E-posta gönderilemedi."
+    if not sonuc["eposta_gonderildi"]:
+        sonuc["gecici_sifre"] = sifre  # yalnız bu cevapta görünür, hiçbir yere yazılmaz
+    kok_depo.log("gecici_sifre", {"kullanici": kul_id, "firma": firma["id"]},
+                 "eposta" if sonuc["eposta_gonderildi"] else "ekranda gösterildi")
+    return sonuc
+
+
+def _yeni_kullanici_dogrula(g: dict) -> tuple[str, str]:
+    eposta = kimlik.eposta_temizle(g.get("eposta", ""))
+    ad = " ".join(str(g.get("yetkili_adi") or g.get("ad") or "").split())[:80]
+    hatalar = {}
+    if not kimlik.eposta_gecerli(eposta):
+        hatalar["eposta"] = "Geçerli bir e-posta adresi yazın."
+    elif kok_depo.kullanici_eposta(eposta):
+        hatalar["eposta"] = "Bu e-posta ile kayıtlı bir kullanıcı zaten var."
+    if hatalar:
+        raise DogrulamaHatasi(hatalar)
+    return eposta, ad
+
+
+def _firma_bul(firma_id: str) -> dict:
+    f = kok_depo.firma_al(firma_id)
+    if not f:
+        raise HTTPException(404, "Firma bulunamadı.")
+    return f
+
+
+@app.get("/yonetim", response_class=HTMLResponse)
+def yonetim_sayfasi(kul: dict = Depends(orkeflow_yetki)):
+    return HTMLResponse(YONETIM_HTML, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/yonetim/firmalar")
+def yonetim_firmalar(kul: dict = Depends(orkeflow_yetki)):
+    return {"firmalar": [_firma_ozeti(f) for f in kok_depo.firmalar()], "eposta_hazir": postane.hazir,
+            "kapso_hazir": bool(ayar.KAPSO_API_KEY), "yonetici": kul["eposta"], "hatalar": kok_depo.son_hatalar(10)}
+
+
+@app.post("/yonetim/firmalar")
+async def yonetim_firma_ac(request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """Yeni firma: kısa ad (değişmez), ad, yetkili e-postası. Mesaj metinleri ve ayarlar varsayılanla gelir."""
+    try:
+        g = await _govde(request)
+        fid = str(g.get("id", "")).strip().lower()
+        ad = " ".join(str(g.get("ad", "")).split())
+        hatalar = {}
+        if not FIRMA_KIMLIGI.match(fid) or fid == VARSAYILAN_FIRMA:
+            hatalar["id"] = "Kısa ad 2-40 karakter; küçük harf, rakam ve tire olmalı (örnek: akdeniz-gida)."
+        elif kok_depo.firma_al(fid):
+            hatalar["id"] = "Bu kısa adla bir firma zaten var."
+        if not 2 <= len(ad) <= 80:
+            hatalar["ad"] = "Firma adı 2 ile 80 karakter arasında olmalı."
+        if hatalar:
+            raise DogrulamaHatasi(hatalar)
+        eposta, yetkili = _yeni_kullanici_dogrula(g)
+    except DogrulamaHatasi as e:
+        return _dogrulama_cevabi(e)
+    kok_depo.firma_ekle(fid, ad)
+    d = kok_depo.firma(fid)
+    ornek_veri_yukle(d, sadece_ayar_ve_mesaj=True)
+    d.ayar_kaydet({"firma_adi": ad, "yetkili_adi": yetkili})
+    kok_depo.log("firma_acildi", {"firma": fid, "yonetici": kul["eposta"]}, ad)
+    sonuc = _gecici_sifre_ver(None, kok_depo.firma_al(fid), eposta, yetkili, yeni_hesap=True)
+    return {"firma": _firma_ozeti(kok_depo.firma_al(fid)), **sonuc}
+
+
+@app.post("/yonetim/firmalar/{firma_id}/kullanici")
+async def yonetim_kullanici_ekle(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    f = _firma_bul(firma_id)
+    try:
+        eposta, ad = _yeni_kullanici_dogrula(await _govde(request))
+    except DogrulamaHatasi as e:
+        return _dogrulama_cevabi(e)
+    return _gecici_sifre_ver(None, f, eposta, ad, yeni_hesap=True)
+
+
+@app.post("/yonetim/kullanicilar/{kullanici_id}/sifre-sifirla")
+def yonetim_sifre_sifirla(kullanici_id: int, kul: dict = Depends(orkeflow_yetki)):
+    k = kok_depo.kullanici_al(kullanici_id)
+    if not k or k["rol"] != "firma":
+        raise HTTPException(404, "Kullanıcı bulunamadı.")
+    return _gecici_sifre_ver(k["id"], _firma_bul(k["firma_id"]), k["eposta"], k["ad"], yeni_hesap=False)
+
+
+@app.post("/yonetim/kullanicilar/{kullanici_id}/durum")
+async def yonetim_kullanici_durum(kullanici_id: int, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    k = kok_depo.kullanici_al(kullanici_id)
+    if not k or k["rol"] != "firma":
+        raise HTTPException(404, "Kullanıcı bulunamadı.")
+    aktif = bool((await _govde(request)).get("aktif"))
+    kok_depo.kullanici_aktif_yap(k["id"], aktif)
+    kok_depo.log("kullanici_durum", {"kullanici": k["id"], "yonetici": kul["eposta"]}, "aktif" if aktif else "kapatildi")
+    return {"id": k["id"], "aktif": aktif}
+
+
+@app.post("/yonetim/firmalar/{firma_id}/durum")
+async def yonetim_firma_durum(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """Durdurulan firmanın mesajları işlenmez, kullanıcıları giremez; verisi silinmez."""
+    f = _firma_bul(firma_id)
+    durum = "aktif" if (await _govde(request)).get("durum") == "aktif" else "durduruldu"
+    kok_depo.firma_guncelle(f["id"], durum=durum)
+    baglamlar.unut(f["id"])
+    kok_depo.log("firma_durum", {"firma": f["id"], "yonetici": kul["eposta"]}, durum)
+    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+
+
+@app.post("/yonetim/firmalar/{firma_id}/numara")
+async def yonetim_firma_numara(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """Firmanın WhatsApp numarasının Kapso kimliği (phone_number_id). Boş gönderilirse bağ kaldırılır."""
+    f = _firma_bul(firma_id)
+    numara = str((await _govde(request)).get("kapso_numara_id") or "").strip()
+    if numara and not re.fullmatch(r"\d{6,25}", numara):
+        return _dogrulama_cevabi(DogrulamaHatasi({"kapso_numara_id": "Numara kimliği yalnız rakamlardan oluşur."}))
+    sahibi = kok_depo.firma_numaradan(numara) if numara else None
+    if sahibi and sahibi["id"] != f["id"]:
+        return _dogrulama_cevabi(DogrulamaHatasi({"kapso_numara_id": f"Bu numara {sahibi['ad']} firmasına bağlı."}))
+    kok_depo.firma_guncelle(f["id"], kapso_numara_id=numara or None)
+    baglamlar.unut(f["id"])
+    kok_depo.log("firma_numara", {"firma": f["id"], "yonetici": kul["eposta"]}, numara or "kaldirildi")
+    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+
+
+@app.post("/yonetim/firmalar/{firma_id}/baglanti-linki")
+def yonetim_baglanti_linki(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    f = _firma_bul(firma_id)
+    donus = ayar.PANEL_ADRESI or str(request.base_url).rstrip("/")
+    try:
+        d = kapso.baglanti_linki(ayar.KAPSO_API_KEY, f["ad"], f["id"], donus)
+    except Exception as e:
+        kok_depo.log("baglanti_linki", {"firma": f["id"]}, None, hata=f"{type(e).__name__}: {e}")
+        return JSONResponse({"hata": "Bağlantı linki üretilemedi. Kapso anahtarını kontrol edin."}, status_code=502)
+    kok_depo.firma_guncelle(f["id"], kapso_musteri_id=d["musteri_id"])
+    kok_depo.log("baglanti_linki", {"firma": f["id"], "yonetici": kul["eposta"]}, {"son": d["son"]})
+    return d
+
+
+@app.get("/yonetim/firmalar/{firma_id}/numaralar")
+def yonetim_kapso_numaralari(firma_id: str, kul: dict = Depends(orkeflow_yetki)):
+    """Kapso'da bu firmanın müşteri kaydına bağlanmış numaralar (bağlantı linkinden sonra numarayı seçmek için)."""
+    f = _firma_bul(firma_id)
+    try:
+        liste = kapso.numaralar(ayar.KAPSO_API_KEY)
+    except Exception as e:
+        return JSONResponse({"hata": f"Kapso'ya ulaşılamadı: {type(e).__name__}"}, status_code=502)
+    def _musteri(n):
+        return n.get("customer_id") or (n.get("customer") or {}).get("id")
+    uygun = [n for n in liste if f["kapso_musteri_id"] and _musteri(n) == f["kapso_musteri_id"]]
+    return {"numaralar": [{"phone_number_id": n.get("phone_number_id"), "numara": n.get("display_phone_number") or n.get("phone_number"),
+                           "tur": n.get("kind")} for n in uygun]}
+
+
+@app.post("/yonetim/firmalar/{firma_id}/gec")
+def yonetim_firmaya_gec(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """Yöneticinin oturumuna firmayı yazar ve paneli açar. Firma seçimi yalnız imzalı çerezde durur."""
+    f = _firma_bul(firma_id)
+    kok_depo.log("firmaya_gecis", {"firma": f["id"], "yonetici": kul["eposta"]}, None)
+    deger = kullanici_cerezi.uret(kul["id"], f["id"], kul["oturum_surumu"])
+    return _cerez_yaz(JSONResponse({"git": "/panel"}), request, deger)
 
 
 if ayar.DEMO_MODU:
@@ -720,5 +1225,5 @@ if ayar.DEMO_MODU:
 
 @app.exception_handler(Exception)
 async def genel_hata(request: Request, exc: Exception):
-    depo.log("sunucu_hatasi", {"yol": str(request.url.path)}, None, hata=f"{type(exc).__name__}: {exc}")
+    kok_depo.log("sunucu_hatasi", {"yol": str(request.url.path)}, None, hata=f"{type(exc).__name__}: {exc}")
     return JSONResponse({"hata": "beklenmeyen bir sorun oluştu, kaydedildi"}, status_code=500)

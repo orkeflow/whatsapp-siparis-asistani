@@ -39,6 +39,8 @@
   p.alt { margin: 0 0 26px; color: var(--vurgu); font: 700 12px/1.4 "Space Mono", ui-monospace, monospace; text-transform: uppercase; letter-spacing: .14em; }
   label { display: block; font: 700 11.5px/1.4 "Space Mono", ui-monospace, monospace; text-transform: uppercase; letter-spacing: .12em; color: var(--soluk); margin-bottom: 8px; }
   .sifre { position: relative; }
+  .alan + .alan { margin-top: 16px; }
+  .bilgi { background: color-mix(in srgb, var(--turuncu) 10%, transparent); border-radius: .9rem; padding: 10px 14px; font-size: 14px; margin-bottom: 16px; }
   input { width: 100%; font: inherit; font-size: 16px; padding: 13px 64px 13px 16px; border: 1px solid var(--cizgi); border-radius: .9rem; background: var(--zemin); color: var(--yazi);
           transition: border-color .3s var(--egri), box-shadow .3s var(--egri); }
   input:focus { outline: none; border-color: var(--turuncu); box-shadow: 0 0 0 4px rgba(255,106,0,.18); }
@@ -63,17 +65,10 @@
 <main>
   <div class="logo" aria-hidden="true">{{BAS_HARF}}</div>
   <h1>{{FIRMA}}</h1>
-  <p class="alt">Sipariş paneline giriş</p>
+  <p class="alt">{{ALT}}</p>
   {{HATA}}
-  <form method="post" action="/giris" autocomplete="on">
-    <label for="sifre">Şifre</label>
-    <div class="sifre">
-      <input id="sifre" name="sifre" type="password" autocomplete="current-password" required autofocus>
-      <button type="button" class="goster" onclick="const i=document.getElementById('sifre');i.type=i.type==='password'?'text':'password';this.textContent=i.type==='password'?'Göster':'Gizle'">Göster</button>
-    </div>
-    <button class="gir" type="submit">Giriş yap</button>
-  </form>
-  <footer>Oturum bu cihazda 7 gün açık kalır.</footer>
+  {{FORM}}
+  <footer>{{NOT}}</footer>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" integrity="sha384-g4NTh/Iv5PPU4xPyhEWqPcwtNXOvdaDI8LLnyYfyNZOjKJeYQyjzQ9X5275eBjpt" crossorigin="anonymous"></script>
 <script>

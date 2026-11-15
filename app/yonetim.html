@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Firmalar · Orkeflow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap">
+<style>
+  /* Orkeflow yönetim ekranı: sipariş paneliyle aynı turuncu + grafit dil. */
+  :root {
+    --zemin: #f5f3ee; --kart: #ffffff; --ic: #f5f3ee; --yazi: #141416; --soluk: #5f5a53; --cizgi: rgba(17,17,17,.11); --satir: rgba(17,17,17,.035);
+    --turuncu: #ff6a00; --ana: #c94400; --ana-yazi: #ffffff; --ana-acik: #fff0e3; --grafit: #1b1b1e;
+    --iyi: #1e6b3a; --iyi-acik: #e5f3e9; --uyari: #8a5a00; --uyari-acik: #fcf0d4; --kirmizi: #b42318; --kirmizi-acik: #fde8e7;
+    --egri: cubic-bezier(0.25, 0.46, 0.45, 0.94); --mono: "Space Mono", ui-monospace, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --zemin: #111113; --kart: #1a1a1d; --ic: #232327; --yazi: #f2efea; --soluk: #a39e97; --cizgi: rgba(255,255,255,.09); --satir: rgba(255,255,255,.03);
+      --ana: #ff6a00; --ana-yazi: #141416; --ana-acik: #2a1d12; --grafit: #f2efea;
+      --iyi: #6fd08f; --iyi-acik: #15291c; --uyari: #f0b54a; --uyari-acik: #33280f; --kirmizi: #f07167; --kirmizi-acik: #3a1d1c; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(60rem 22rem at 50% -8rem, rgba(255,106,0,.10), transparent 70%), var(--zemin); color: var(--yazi);
+    font: 14px/1.5 "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 22px 16px 10px; max-width: 1240px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.025em; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+  h1::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--turuncu); flex: none; box-shadow: 0 0 0 4px var(--ana-acik); }
+  .ust-sag { color: var(--soluk); font-size: 13px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  main { max-width: 1240px; margin: 0 auto; padding: 14px 16px 48px; display: grid; gap: 16px; }
+  .kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .kpi div { background: var(--kart); border: 1px solid var(--cizgi); border-radius: 1.25rem; padding: 16px 18px; position: relative; overflow: hidden; }
+  .kpi div::after { content: ""; position: absolute; left: 18px; top: 0; width: 28px; height: 3px; border-radius: 0 0 3px 3px; background: var(--turuncu); }
+  .kpi b { display: block; font: 700 28px/1.2 var(--mono); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .kpi span { color: var(--soluk); font: 700 10.5px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .1em; }
+  section { background: var(--kart); border: 1px solid var(--cizgi); border-radius: 1.25rem; padding: 16px 18px; min-width: 0; }
+  section h2 { font-size: 15px; font-weight: 700; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .firma { border-top: 1px solid var(--cizgi); padding: 14px 0; display: grid; gap: 10px; }
+  .firma:first-of-type { border-top: 0; }
+  .firma .bas { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline; justify-content: space-between; }
+  .firma .bas b { font-size: 16px; }
+  .firma code, .kucuk { font: 12px/1.4 var(--mono); color: var(--soluk); }
+  .bilgiler { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .rozet { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font: 600 12px/1.5 "Space Grotesk", sans-serif; background: var(--iyi-acik); color: var(--iyi); }
+  .rozet::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+  .rozet.uyari { background: var(--uyari-acik); color: var(--uyari); }
+  .rozet.kirmizi { background: var(--kirmizi-acik); color: var(--kirmizi); }
+  .rozet.soluk { background: var(--ic); color: var(--soluk); }
+  .eylemler { display: flex; flex-wrap: wrap; gap: 6px; }
+  .kullanici { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--ic); border-radius: .9rem; }
+  .kullanici.pasif { opacity: .6; }
+  button, a.dugme { font: inherit; font-size: 13px; font-weight: 600; border: 1px solid var(--cizgi); background: var(--kart); color: var(--yazi); border-radius: .75rem; padding: 6px 12px; cursor: pointer;
+    position: relative; overflow: hidden; isolation: isolate; text-decoration: none; display: inline-block; transition: transform .3s var(--egri), color .3s var(--egri), border-color .3s var(--egri); }
+  button::before, a.dugme::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--grafit); transform: scaleY(0); transform-origin: bottom; transition: transform .35s var(--egri); }
+  button.ana { background: var(--ana); border-color: var(--ana); color: var(--ana-yazi); }
+  button.tehlike { color: var(--kirmizi); }
+  @media (hover: hover) {
+    button:not(:disabled):hover, a.dugme:hover { transform: scale(1.03); color: var(--kart); border-color: var(--grafit); }
+    button:not(:disabled):hover::before, a.dugme:hover::before { transform: scaleY(1); }
+  }
+  button:disabled { opacity: .5; cursor: default; }
+  .bos { color: var(--soluk); padding: 10px 0; }
+  dialog { border: 1px solid var(--cizgi); border-radius: 1.5rem; padding: 0; width: min(540px, calc(100vw - 32px)); background: var(--kart); color: var(--yazi);
+    box-shadow: 0 40px 80px -30px rgba(0,0,0,.45); }
+  dialog::backdrop { background: rgba(10, 10, 12, .5); backdrop-filter: blur(4px); }
+  dialog form { padding: 26px 26px 22px; display: grid; gap: 14px; }
+  dialog h2 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+  dialog p { margin: 0; color: var(--soluk); font-size: 13.5px; }
+  .alan label { display: block; font: 700 10.5px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--soluk); margin-bottom: 6px; }
+  .alan input, .alan select { width: 100%; font: inherit; font-size: 14px; padding: 10px 12px; border: 1px solid var(--cizgi); border-radius: .8rem; background: var(--ic); color: var(--yazi); }
+  .alan input:focus, .alan select:focus { outline: none; border-color: var(--turuncu); box-shadow: 0 0 0 4px rgba(255,106,0,.16); }
+  .alan small { display: block; color: var(--soluk); font-size: 12px; margin-top: 4px; }
+  .alan .hata-yazi { color: var(--kirmizi); font-size: 12px; margin-top: 3px; }
+  .alan.hatali input { border-color: var(--kirmizi); }
+  .dugmeler { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+  .dugmeler button { font-size: 14px; padding: 10px 18px; border-radius: 999px; }
+  .genel-hata { color: var(--kirmizi); font-size: 13px; }
+  .sifre-kutu { font: 700 22px/1.3 var(--mono); letter-spacing: .04em; background: var(--ana-acik); border-radius: 1rem; padding: 14px 16px; text-align: center; user-select: all; word-break: break-all; }
+  .link-kutu { font: 12px/1.5 var(--mono); background: var(--ic); border-radius: .9rem; padding: 10px 12px; word-break: break-all; user-select: all; }
+  .hatalar div { padding: 6px 0; border-bottom: 1px solid var(--cizgi); font-size: 13px; }
+  :focus-visible { outline: 2px solid var(--turuncu); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Orkeflow · Firmalar</h1>
+  <div class="ust-sag"><span id="yonetici"></span><a class="dugme" href="/sifre">Şifremi değiştir</a><a class="dugme" href="/cikis">Çıkış</a></div>
+</header>
+<main>
+  <div class="kpi" id="kpi"></div>
+  <section>
+    <h2>Firmalar <button type="button" class="ana" id="yeni-firma">Yeni firma</button></h2>
+    <div id="liste"><div class="bos">Yükleniyor...</div></div>
+  </section>
+  <section>
+    <h2>Son sistem hataları</h2>
+    <div class="hatalar" id="hatalar"></div>
+  </section>
+</main>
+
+<dialog id="firma-penceresi" aria-labelledby="fp-baslik">
+  <form id="firma-formu" method="dialog" novalidate>
+    <h2 id="fp-baslik">Yeni firma</h2>
+    <p>Firma açılınca yetkiliye giriş adresi ve geçici şifre gider. İlk girişte kendi şifresini belirler.</p>
+    <div class="alan" data-alan="ad"><label for="fp-ad">Firma adı</label><input id="fp-ad" maxlength="80" required autocomplete="off"><div class="hata-yazi"></div></div>
+    <div class="alan" data-alan="id"><label for="fp-id">Kısa ad</label><input id="fp-id" maxlength="40" required autocomplete="off" spellcheck="false">
+      <small>Küçük harf, rakam ve tire. Sonradan değişmez.</small><div class="hata-yazi"></div></div>
+    <div class="alan" data-alan="yetkili_adi"><label for="fp-yetkili">Yetkili adı</label><input id="fp-yetkili" maxlength="80" autocomplete="off"><div class="hata-yazi"></div></div>
+    <div class="alan" data-alan="eposta"><label for="fp-eposta">Yetkili e-postası</label><input id="fp-eposta" type="email" maxlength="254" required autocomplete="off"><div class="hata-yazi"></div></div>
+    <div class="genel-hata" role="alert"></div>
+    <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Firmayı aç</button></div>
+  </form>
+</dialog>
+
+<dialog id="kullanici-penceresi" aria-labelledby="kp-baslik">
+  <form id="kullanici-formu" method="dialog" novalidate>
+    <h2 id="kp-baslik">Kullanıcı ekle</h2>
+    <p id="kp-aciklama"></p>
+    <div class="alan" data-alan="ad"><label for="kp-ad">Ad</label><input id="kp-ad" maxlength="80" autocomplete="off"><div class="hata-yazi"></div></div>
+    <div class="alan" data-alan="eposta"><label for="kp-eposta">E-posta</label><input id="kp-eposta" type="email" maxlength="254" required autocomplete="off"><div class="hata-yazi"></div></div>
+    <div class="genel-hata" role="alert"></div>
+    <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Ekle</button></div>
+  </form>
+</dialog>
+
+<dialog id="numara-penceresi" aria-labelledby="np-baslik">
+  <form id="numara-formu" method="dialog" novalidate>
+    <h2 id="np-baslik">WhatsApp numarası</h2>
+    <p>Müşteri bağlantı linkiyle numarasını bağladıktan sonra numarayı buradan seçin. Gelen mesajlar bu numaraya göre bu firmaya gider.</p>
+    <div class="alan" data-alan="kapso_numara_id"><label for="np-numara">Kapso numara kimliği</label><input id="np-numara" inputmode="numeric" maxlength="25" autocomplete="off">
+      <small>Boş bırakıp kaydederseniz numaranın bağı kaldırılır.</small><div class="hata-yazi"></div></div>
+    <div id="np-liste" class="eylemler"></div>
+    <div class="genel-hata" role="alert"></div>
+    <div class="dugmeler"><button type="button" id="np-getir">Kapso'dan getir</button><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Kaydet</button></div>
+  </form>
+</dialog>
+
+<dialog id="sonuc-penceresi" aria-labelledby="sp-baslik">
+  <form method="dialog">
+    <h2 id="sp-baslik"></h2>
+    <div id="sp-govde"></div>
+    <div class="dugmeler"><button type="submit" class="ana">Tamam</button></div>
+  </form>
+</dialog>
+
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const tarih = s => s ? String(s).replace("T", " ").slice(0, 16) : "";
+let FIRMALAR = [], SECILI = null;
+
+async function istek(yol, govde) {
+  const r = await fetch(yol, govde === undefined ? {cache: "no-store"} :
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(govde)});
+  if (r.status === 401) { location.href = "/giris"; throw new Error("giriş"); }
+  let v = {};
+  try { v = await r.json(); } catch (e) {}
+  if (!r.ok) { const h = new Error(v.hata || v.detail || "İşlem yapılamadı."); h.hatalar = v.hatalar; throw h; }
+  return v;
+}
+
+async function yukle() {
+  const v = await istek("/yonetim/firmalar");
+  FIRMALAR = v.firmalar;
+  document.getElementById("yonetici").textContent = v.yonetici + (v.eposta_hazir ? "" : " · e-posta gönderimi kapalı");
+  const aktif = FIRMALAR.filter(f => f.durum === "aktif");
+  document.getElementById("kpi").innerHTML = [
+    ["Firma", FIRMALAR.length], ["Aktif", aktif.length], ["Numarası bağlı", FIRMALAR.filter(f => f.kapso_numara_id).length],
+    ["Bugünkü sipariş", FIRMALAR.reduce((t, f) => t + (f.bugun_siparis || 0), 0)]
+  ].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("");
+  document.getElementById("liste").innerHTML = FIRMALAR.length ? FIRMALAR.map(firmaKarti).join("") :
+    '<div class="bos">Henüz firma yok. "Yeni firma" ile ilk müşteriyi açın.</div>';
+  document.getElementById("hatalar").innerHTML = v.hatalar.length ? v.hatalar.map(h =>
+    `<div><span class="kucuk">${esc(tarih(h.tarih))} · ${esc(h.adim)}</span><br>${esc(h.hata)}</div>`).join("") : '<div class="bos">Hata yok.</div>';
+}
+
+function firmaKarti(f) {
+  const durum = f.durum === "aktif" ? '<span class="rozet">Aktif</span>' : '<span class="rozet kirmizi">Durduruldu</span>';
+  const numara = f.kapso_numara_id ? `<span class="rozet">WhatsApp bağlı</span>` : '<span class="rozet uyari">WhatsApp bağlı değil</span>';
+  const kullanicilar = f.kullanicilar.map(k => `
+    <div class="kullanici${k.aktif ? "" : " pasif"}">
+      <span>${esc(k.ad || "")} <span class="kucuk">${esc(k.eposta)}</span>
+        ${k.sifre_degismeli ? '<span class="rozet soluk">İlk giriş bekleniyor</span>' : ""}
+        ${k.son_giris ? `<span class="kucuk">son giriş ${esc(tarih(k.son_giris))}</span>` : ""}</span>
+      <span class="eylemler">
+        <button type="button" data-eylem="sifirla" data-k="${k.id}">Yeni geçici şifre</button>
+        <button type="button" data-eylem="kullanici-durum" data-k="${k.id}" data-aktif="${k.aktif ? 0 : 1}" class="${k.aktif ? "tehlike" : ""}">${k.aktif ? "Girişini kapat" : "Girişini aç"}</button>
+      </span>
+    </div>`).join("");
+  return `<div class="firma" data-firma="${esc(f.id)}">
+    <div class="bas"><span><b>${esc(f.ad)}</b> <code>${esc(f.id)}</code></span>
+      <span class="bilgiler">${durum}${numara}<span class="rozet soluk">Bugün ${f.bugun_siparis ?? "?"} sipariş</span>
+        <span class="rozet soluk">${f.bayi_sayisi ?? "?"} bayi · ${f.urun_sayisi ?? "?"} ürün</span></span></div>
+    <div class="eylemler">
+      <button type="button" class="ana" data-eylem="gec">Panelini aç</button>
+      <button type="button" data-eylem="link">WhatsApp bağlantı linki</button>
+      <button type="button" data-eylem="numara">Numarayı bağla</button>
+      <button type="button" data-eylem="kullanici">Kullanıcı ekle</button>
+      <button type="button" data-eylem="durum" class="${f.durum === "aktif" ? "tehlike" : ""}">${f.durum === "aktif" ? "Firmayı durdur" : "Firmayı aç"}</button>
+    </div>
+    ${kullanicilar}
+  </div>`;
+}
+
+function sonucGoster(baslik, govdeHtml) {
+  document.getElementById("sp-baslik").textContent = baslik;
+  document.getElementById("sp-govde").innerHTML = govdeHtml;
+  document.getElementById("sonuc-penceresi").showModal();
+}
+
+function sifreSonucu(v) {
+  if (v.eposta_gonderildi) {
+    sonucGoster("Giriş bilgisi gönderildi", `<p>Giriş adresi ve geçici şifre <b>${esc(v.eposta)}</b> adresine e-postayla gitti.</p>`);
+  } else {
+    sonucGoster("Geçici şifre", `<p>${v.eposta_hatasi ? "E-posta gönderilemedi. " : ""}Bu şifreyi <b>${esc(v.eposta)}</b> kişisine iletin.
+      Bu ekran kapanınca şifre bir daha görünmez. Şifre 7 gün geçerli, ilk girişte değiştirilir.</p>
+      <div class="sifre-kutu">${esc(v.gecici_sifre)}</div>`);
+  }
+}
+
+function formHatalari(form, e) {
+  form.querySelectorAll(".alan").forEach(a => { a.classList.remove("hatali"); a.querySelector(".hata-yazi").textContent = ""; });
+  form.querySelector(".genel-hata").textContent = "";
+  if (!e) return;
+  if (e.hatalar) {
+    for (const [k, m] of Object.entries(e.hatalar)) {
+      const a = form.querySelector(`.alan[data-alan="${k}"]`);
+      if (a) { a.classList.add("hatali"); a.querySelector(".hata-yazi").textContent = m; }
+      else form.querySelector(".genel-hata").textContent = m;
+    }
+  } else form.querySelector(".genel-hata").textContent = e.message;
+}
+
+document.querySelectorAll("[data-kapat]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
+
+// yeni firma
+const fp = document.getElementById("firma-penceresi"), ff = document.getElementById("firma-formu");
+const kisaAd = s => s.toLocaleLowerCase("tr").replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i").replace(/ö/g, "o").replace(/ş/g, "s")
+  .replace(/ü/g, "u").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+let kisaElle = false;
+document.getElementById("fp-ad").addEventListener("input", e => { if (!kisaElle) document.getElementById("fp-id").value = kisaAd(e.target.value); });
+document.getElementById("fp-id").addEventListener("input", () => { kisaElle = true; });
+document.getElementById("yeni-firma").addEventListener("click", () => { ff.reset(); kisaElle = false; formHatalari(ff); fp.showModal(); });
+ff.addEventListener("submit", async e => {
+  e.preventDefault();
+  const dugme = ff.querySelector("button[type=submit]"); dugme.disabled = true;
+  try {
+    const v = await istek("/yonetim/firmalar", {ad: document.getElementById("fp-ad").value, id: document.getElementById("fp-id").value,
+      yetkili_adi: document.getElementById("fp-yetkili").value, eposta: document.getElementById("fp-eposta").value});
+    fp.close(); await yukle(); sifreSonucu(v);
+  } catch (h) { formHatalari(ff, h); } finally { dugme.disabled = false; }
+});
+
+// kullanıcı ekle
+const kp = document.getElementById("kullanici-penceresi"), kf = document.getElementById("kullanici-formu");
+kf.addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    const v = await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/kullanici`,
+      {ad: document.getElementById("kp-ad").value, eposta: document.getElementById("kp-eposta").value});
+    kp.close(); await yukle(); sifreSonucu(v);
+  } catch (h) { formHatalari(kf, h); }
+});
+
+// numara
+const np = document.getElementById("numara-penceresi"), nf = document.getElementById("numara-formu");
+nf.addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/numara`, {kapso_numara_id: document.getElementById("np-numara").value});
+    np.close(); await yukle();
+  } catch (h) { formHatalari(nf, h); }
+});
+document.getElementById("np-getir").addEventListener("click", async () => {
+  const kutu = document.getElementById("np-liste");
+  kutu.innerHTML = '<span class="kucuk">Kapso soruluyor...</span>';
+  try {
+    const v = await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/numaralar`);
+    kutu.innerHTML = v.numaralar.length ? v.numaralar.map(n =>
+      `<button type="button" data-numara="${esc(n.phone_number_id)}">${esc(n.numara || n.phone_number_id)}${n.tur ? " · " + esc(n.tur) : ""}</button>`).join("")
+      : '<span class="kucuk">Bu firmaya bağlı numara bulunamadı. Müşteri bağlantı linkini tamamladı mı?</span>';
+  } catch (h) { kutu.innerHTML = `<span class="kucuk">${esc(h.message)}</span>`; }
+});
+document.getElementById("np-liste").addEventListener("click", e => {
+  const b = e.target.closest("[data-numara]");
+  if (b) document.getElementById("np-numara").value = b.dataset.numara;
+});
+
+// firma kartındaki düğmeler
+document.getElementById("liste").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-eylem]");
+  if (!b) return;
+  const kart = b.closest("[data-firma]"); SECILI = kart.dataset.firma;
+  const f = FIRMALAR.find(x => x.id === SECILI);
+  const eylem = b.dataset.eylem;
+  try {
+    if (eylem === "gec") {
+      const v = await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/gec`, {});
+      location.href = v.git;
+    } else if (eylem === "link") {
+      b.disabled = true;
+      const v = await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/baglanti-linki`, {});
+      sonucGoster("WhatsApp bağlantı linki", `<p>Bu linki <b>${esc(f.ad)}</b> yetkilisine gönderin. Facebook ile girip kendi WhatsApp numarasını bağlar.
+        Mevcut WhatsApp Business numarasını bırakmadan da bağlayabilir. Son geçerlilik: ${esc(tarih(v.son))}</p><div class="link-kutu">${esc(v.url)}</div>
+        <p>Bağladıktan sonra "Numarayı bağla" ile numarayı seçin.</p>`);
+    } else if (eylem === "numara") {
+      nf.reset(); formHatalari(nf); document.getElementById("np-liste").innerHTML = "";
+      document.getElementById("np-numara").value = f.kapso_numara_id || ""; np.showModal();
+    } else if (eylem === "kullanici") {
+      kf.reset(); formHatalari(kf); document.getElementById("kp-aciklama").textContent = f.ad + " paneline girecek yeni kişi. Geçici şifre e-postayla gider.";
+      kp.showModal();
+    } else if (eylem === "durum") {
+      const yeni = f.durum === "aktif" ? "durduruldu" : "aktif";
+      if (yeni === "durduruldu" && !confirm(f.ad + " durdurulsun mu? Gelen WhatsApp mesajları işlenmez ve kullanıcıları giremez. Veri silinmez.")) return;
+      await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/durum`, {durum: yeni}); await yukle();
+    } else if (eylem === "sifirla") {
+      if (!confirm("Yeni geçici şifre verilsin mi? Kullanıcının mevcut şifresi ve açık oturumları geçersiz olur.")) return;
+      sifreSonucu(await istek(`/yonetim/kullanicilar/${b.dataset.k}/sifre-sifirla`, {})); await yukle();
+    } else if (eylem === "kullanici-durum") {
+      await istek(`/yonetim/kullanicilar/${b.dataset.k}/durum`, {aktif: b.dataset.aktif === "1"}); await yukle();
+    }
+  } catch (h) {
+    sonucGoster("İşlem yapılamadı", `<p>${esc(h.message)}</p>`);
+  } finally { b.disabled = false; }
+});
+
+yukle().catch(h => { document.getElementById("liste").innerHTML = `<div class="bos">${esc(h.message)}</div>`; });
+</script>
+</body>
+</html>
