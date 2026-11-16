@@ -226,3 +226,40 @@ def test_postgres_eski_veritabani_kayipsiz_tasinir(goc_vt):
     d.firma("baska").urun_kaydet({"kod": "U1", "ad": "Başka un", "birim": "çuval"})
     assert d.urun_al("U1")["ad"] == "Un"
     d._b.con.close()
+
+
+YEDEK = os.getenv("TEST_YEDEK", "")
+
+
+@pytest.mark.skipif(not YEDEK, reason="TEST_YEDEK yok")
+def test_canli_yedegi_surum_3_e_kayipsiz_tasinir():
+    """Canlının yedeği geçici bir veritabanına yüklenir, uygulama canlıdaki gibi (RLS rolü + yönetici adresi) açılır:
+    satır sayıları aynı kalır, yalnız sütun eklenir, bütün firmalar süresiz olur, numaralar değişmez."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "araclar"))
+    from yedek_al import yukle
+    vt, rol, sifre = f"yedek_test_{EK}", f"yedek_test_uygulama_{EK}", secrets.token_urlsafe(18)
+    _yonetici_komut(f"CREATE DATABASE {vt}")
+    try:
+        yukle(YEDEK, _url(ADMIN, vt))
+        yedek = json.loads(Path(YEDEK).read_text(encoding="utf-8"))["tablolar"]
+        firmalar_once = {r[0]: r for r in yedek["firmalar"]["satirlar"]}
+        for _ in range(2):  # iki kez açmak güvenli
+            kok = Depo(_url(ADMIN, vt, rol, sifre), firma_id=None, yonetici_url=_url(ADMIN, vt), rls=True)
+            kok.rls_dogrula()
+            for f in kok.firmalar():
+                assert f["plan"] == "suresiz" and f["kapso_numara_id"] == firmalar_once[f["id"]][3]
+            assert all(k["iki_asama_acik"] is False for k in kok.kullanicilar())
+            kok._b.con.close()
+        con = _ham(_url(ADMIN, vt))
+        cur = con.cursor()
+        for t, v in yedek.items():
+            cur.execute(f"SELECT COUNT(*) FROM {t}")
+            beklenen = len(v["satirlar"]) + (1 if t == "sema_surumu" else 0)
+            if t != "islem_log":  # açılışta yeni log satırı yazılabilir
+                assert cur.fetchone()[0] == beklenen, t
+        cur.execute("SELECT MAX(surum) FROM sema_surumu")
+        assert cur.fetchone()[0] == 3
+        con.close()
+    finally:
+        _yonetici_komut(f"DROP DATABASE IF EXISTS {vt} WITH (FORCE)", f"DROP ROLE IF EXISTS {rol}")
