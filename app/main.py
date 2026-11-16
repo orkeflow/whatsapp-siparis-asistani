@@ -15,7 +15,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -67,6 +67,8 @@ PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
 GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8")
 YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8")
 oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE)  # çok firmada yalnız deneme sınırı için kullanılır
+TEST_FIRMASI = "orkeflow-test"   # telefon testlerinin firması: süresiz, numarası yeni akışlarla değişmez
+DENEME_GUN = 14
 
 
 def _yonetici_hesabi_kur() -> None:
@@ -153,6 +155,14 @@ class FirmaSecilmeli(Exception):
     pass
 
 
+class IkiAsamaGerekli(Exception):
+    """Orkeflow yöneticisi şifreden sonra doğrulama kodunu henüz girmedi."""
+
+
+class AbonelikBitti(Exception):
+    """Deneme ya da abonelik süresi dolan firmada panel salt okunur."""
+
+
 @dataclass
 class Erisim:
     """Panel isteğinin kimliği ve firması. rol panelin anladığı roldür: yonetici (Orkeflow) ya da musteri."""
@@ -214,9 +224,14 @@ def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guven
     kul, v = o
     if kul["sifre_degismeli"]:
         raise SifreDegismeli()
+    if kul["rol"] == "orkeflow" and not v.get("m"):
+        raise IkiAsamaGerekli()
     firma_id = v.get("f") if kul["rol"] == "orkeflow" else kul["firma_id"]
-    if not firma_id or not kok_depo.firma_al(firma_id):
+    f = kok_depo.firma_al(firma_id) if firma_id else None
+    if not f:
         raise FirmaSecilmeli()
+    if kul["rol"] != "orkeflow" and request.method not in ("GET", "HEAD") and not _abonelik(f)["aktif"]:
+        raise AbonelikBitti()
     return Erisim("yonetici" if kul["rol"] == "orkeflow" else "musteri", baglamlar.al(firma_id), kul)
 
 
@@ -233,16 +248,18 @@ def orkeflow_yetki(request: Request) -> dict:
     o = _oturum_kullanicisi(request)
     if not o:
         raise GirisGerekli()
-    kul, _ = o
+    kul, v = o
     if kul["sifre_degismeli"]:
         raise SifreDegismeli()
     if kul["rol"] != "orkeflow":
         raise HTTPException(403, "Bu sayfa yalnız Orkeflow yöneticisi içindir.")
+    if not v.get("m"):
+        raise IkiAsamaGerekli()
     return kul
 
 
 def _sayfa_mi(request: Request) -> bool:
-    return request.method == "GET" and request.url.path in ("/panel", "/yonetim")
+    return request.method == "GET" and request.url.path in ("/panel", "/yonetim", "/admin")
 
 
 @app.exception_handler(GirisGerekli)
@@ -264,6 +281,18 @@ async def firma_secilmeli(request: Request, exc: FirmaSecilmeli):
     if _sayfa_mi(request):
         return RedirectResponse("/yonetim", status_code=303)
     return JSONResponse({"hata": "Önce yönetim ekranından bir firma seçin."}, status_code=409)
+
+
+@app.exception_handler(IkiAsamaGerekli)
+async def iki_asama_gerekli(request: Request, exc: IkiAsamaGerekli):
+    if _sayfa_mi(request):
+        return RedirectResponse("/iki-asama", status_code=303)
+    return JSONResponse({"hata": "Doğrulama kodu gerekli.", "git": "/iki-asama"}, status_code=401)
+
+
+@app.exception_handler(AbonelikBitti)
+async def abonelik_bitti(request: Request, exc: AbonelikBitti):
+    return JSONResponse({"hata": "Deneme süreniz doldu. Değişiklik yapmak için Orkeflow ile iletişime geçin."}, status_code=403)
 
 
 def _istemci_adresi(request: Request) -> str:
@@ -324,16 +353,21 @@ def giris_formu(request: Request):
     if COK:
         o = _oturum_kullanicisi(request)
         if o:
-            return RedirectResponse(_giris_sonrasi(o[0]), status_code=303)
+            return RedirectResponse(_giris_sonrasi(*o), status_code=303)
         return _giris_sayfasi()
     if oturum.cerez_coz(request.cookies.get(CEREZ)):
         return RedirectResponse("/panel", status_code=303)
     return _giris_sayfasi()
 
 
-def _giris_sonrasi(kul: dict) -> str:
-    # yönetici de panele gider; çerezinde firma yoksa /panel onu firma listesine (/yonetim) yollar
-    return "/sifre" if kul["sifre_degismeli"] else "/panel"
+def _giris_sonrasi(kul: dict, cerez: dict | None = None) -> str:
+    # yönetici de panele gider; çerezinde firma yoksa /panel onu firma listesine (/yonetim) yollar.
+    # Orkeflow yöneticisi panele geçmeden önce doğrulama kodunu girer.
+    if kul["sifre_degismeli"]:
+        return "/sifre"
+    if kul["rol"] == "orkeflow" and not (cerez or {}).get("m"):
+        return "/iki-asama"
+    return "/panel"
 
 
 @app.post("/giris")
@@ -399,6 +433,8 @@ def sifre_formu(request: Request):
     o = _oturum_kullanicisi(request)
     if not o:
         return RedirectResponse("/giris", status_code=303)
+    if _iki_asama_bekliyor(*o):
+        return RedirectResponse("/iki-asama", status_code=303)
     return _sifre_sayfasi(o[0])
 
 
@@ -410,6 +446,8 @@ async def sifre_degistir(request: Request):
     if not o:
         return RedirectResponse("/giris", status_code=303)
     kul, v = o
+    if _iki_asama_bekliyor(kul, v):
+        return RedirectResponse("/iki-asama", status_code=303)
     adres = _istemci_adresi(request)
     if oturum.engelli_mi(adres) or oturum.engelli_mi("e:" + kul["eposta"]):
         return _sifre_sayfasi(kul, "Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
@@ -424,8 +462,117 @@ async def sifre_degistir(request: Request):
     kok_depo.kullanici_sifre_yaz(kul["id"], kimlik.sifre_ozeti(alanlar["yeni"]), sifre_degismeli=False)
     kok_depo.log("sifre_degisti", {"kullanici": kul["id"], "eposta": kul["eposta"]}, "kaydedildi")
     kul = kok_depo.kullanici_al(kul["id"])
-    deger = kullanici_cerezi.uret(kul["id"], v.get("f"), kul["oturum_surumu"])
-    return _cerez_yaz(RedirectResponse(_giris_sonrasi(kul), status_code=303), request, deger)
+    deger = kullanici_cerezi.uret(kul["id"], v.get("f"), kul["oturum_surumu"], iki_asama=bool(v.get("m")))
+    return _cerez_yaz(RedirectResponse(_giris_sonrasi(kul, {"m": v.get("m")}), status_code=303), request, deger)
+
+
+# ------------------------------------------- iki aşamalı doğrulama (Orkeflow yöneticisi)
+def _iki_asama_bekliyor(kul: dict, cerez: dict) -> bool:
+    """Yönetici şifresini kendi belirlemiş ama bu oturumda kodu girmemiş (şifre değişimi de kod ister)."""
+    return kul["rol"] == "orkeflow" and not kul["sifre_degismeli"] and not cerez.get("m")
+
+
+def _kod_alani() -> str:
+    return ('<div class="alan"><label for="kod">Doğrulama kodu</label><input id="kod" name="kod" inputmode="numeric" '
+            'autocomplete="one-time-code" required autofocus maxlength="20" style="padding-right:16px"></div>')
+
+
+def _iki_asama_sayfasi(kul: dict, gizli: str | None, hata: str = "", durum: int = 200) -> HTMLResponse:
+    """gizli verilirse kurulum (ilk kez), verilmezse giriş kodu ekranı."""
+    if gizli:
+        gruplu = " ".join(gizli[i:i + 4] for i in range(0, len(gizli), 4))
+        form = ('<form method="post" action="/iki-asama" autocomplete="off">'
+                '<div class="bilgi">Yönetim ekranı ikinci bir kod ister. Telefonunuzdaki doğrulama uygulamasına '
+                '(Google Authenticator, Microsoft Authenticator gibi) "anahtar gir" seçeneğiyle aşağıdaki anahtarı ekleyin, '
+                'uygulamanın gösterdiği 6 haneli kodu yazın.</div>'
+                '<div class="alan"><label>Anahtar</label><div class="anahtar" style="font:700 16px/1.5 monospace;'
+                f'letter-spacing:.04em;word-break:break-all;user-select:all">{html.escape(gruplu)}</div>'
+                f'<p style="margin:8px 0 0;font-size:13px"><a href="{html.escape(kimlik.totp_linki(gizli, kul["eposta"]))}">'
+                'Bu cihazdaki uygulamada aç</a></p></div>'
+                + _kod_alani() + '<button class="gir" type="submit">Doğrula ve aç</button></form>')
+        return _html_sayfa("Orkeflow", "İki aşamalı doğrulama kurulumu", form, kul["eposta"], hata, durum)
+    form = ('<form method="post" action="/iki-asama" autocomplete="off">'
+            '<div class="bilgi">Doğrulama uygulamanızdaki 6 haneli kodu yazın. Telefonunuz yanınızda değilse '
+            'kurtarma kodlarınızdan birini yazabilirsiniz.</div>'
+            + _kod_alani() + '<button class="gir" type="submit">Devam</button></form>')
+    return _html_sayfa("Orkeflow", "Doğrulama kodu", form, kul["eposta"], hata, durum)
+
+
+def _bekleyen_gizli(kul: dict) -> str:
+    """Kurulum bitmemişse aynı anahtarı gösterir (sayfa yenilense de değişmez); yoksa yenisini üretip şifreli saklar."""
+    gizli = kasa.coz(kul["iki_asama_gizli"]).get("g", "") if kul.get("iki_asama_gizli") else ""
+    if not gizli:
+        gizli = kimlik.totp_gizli_uret()
+        kok_depo.iki_asama_yaz(kul["id"], iki_asama_gizli=kasa.sifrele({"g": gizli}), iki_asama_acik=0)
+    return gizli
+
+
+def _iki_asama_oturumu(request: Request) -> tuple[dict, dict] | Response:
+    o = _oturum_kullanicisi(request) if COK else None
+    if not o:
+        return RedirectResponse("/giris", status_code=303)
+    kul, v = o
+    if kul["sifre_degismeli"] or kul["rol"] != "orkeflow" or v.get("m"):
+        return RedirectResponse(_giris_sonrasi(kul, v), status_code=303)
+    if not kasa.hazir:
+        return _html_sayfa("Orkeflow", "Doğrulama kodu", "", kul["eposta"],
+                           "Sunucuda şifreleme anahtarı (SIFRELEME_ANAHTARI) tanımlı olmadığı için iki aşamalı doğrulama kurulamıyor.", 503)
+    return kul, v
+
+
+@app.get("/iki-asama", response_class=HTMLResponse)
+def iki_asama_formu(request: Request):
+    o = _iki_asama_oturumu(request)
+    if isinstance(o, Response):
+        return o
+    kul, _ = o
+    return _iki_asama_sayfasi(kul, None if kul["iki_asama_acik"] else _bekleyen_gizli(kul))
+
+
+@app.post("/iki-asama")
+async def iki_asama_dogrula(request: Request):
+    o = _iki_asama_oturumu(request)
+    if isinstance(o, Response):
+        return o
+    kul, v = o
+    adres = _istemci_adresi(request)
+    kurulum = not kul["iki_asama_acik"]
+    gizli = _bekleyen_gizli(kul) if kurulum else kasa.coz(kul["iki_asama_gizli"] or "").get("g", "")
+    if oturum.engelli_mi(adres) or oturum.engelli_mi("e:" + kul["eposta"]):
+        kok_depo.log("iki_asama", {"adres": adres, "eposta": kul["eposta"]}, "engellendi", hata="çok fazla hatalı deneme")
+        return _iki_asama_sayfasi(kul, gizli if kurulum else None,
+                                  "Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
+    kod = (await _form(request)).get("kod", "")[:20]
+    adim = kimlik.totp_dogrula(gizli, kod, kul.get("iki_asama_son_adim")) if gizli else None
+    kurtarma = None
+    if adim is None and not kurulum:
+        kodlar = json.loads(kul.get("kurtarma_kodlari") or "[]")
+        if kimlik.kurtarma_ozeti(kod) in kodlar:
+            kurtarma = [k for k in kodlar if k != kimlik.kurtarma_ozeti(kod)]
+    if adim is None and kurtarma is None:
+        oturum.hata_ekle(adres); oturum.hata_ekle("e:" + kul["eposta"])
+        kok_depo.log("iki_asama", {"adres": adres, "eposta": kul["eposta"]}, "basarisiz")
+        return _iki_asama_sayfasi(kul, gizli if kurulum else None, "Kod tutmadı. Uygulamadaki güncel kodu yazın.", 401)
+    oturum.hatalari_sil(adres); oturum.hatalari_sil("e:" + kul["eposta"])
+    deger = kullanici_cerezi.uret(kul["id"], v.get("f"), kul["oturum_surumu"], iki_asama=True)
+    if kurulum:
+        kodlar = kimlik.kurtarma_kodlari()
+        kok_depo.iki_asama_yaz(kul["id"], iki_asama_acik=1, iki_asama_son_adim=adim,
+                               kurtarma_kodlari=json.dumps([kimlik.kurtarma_ozeti(k) for k in kodlar]))
+        kok_depo.log("iki_asama", {"adres": adres, "eposta": kul["eposta"]}, "kuruldu")
+        form = ('<div class="bilgi">İki aşamalı doğrulama açıldı. Telefonunuz kaybolursa giriş için bu kodları kullanırsınız. '
+                'Her kod bir kez geçer. Şimdi güvenli bir yere kaydedin; bu ekran kapanınca bir daha gösterilmez.</div>'
+                '<pre class="kurtarma" style="font:700 15px/1.8 monospace;user-select:all;margin:0 0 16px">'
+                + html.escape("\n".join(kodlar)) + '</pre>'
+                '<form method="get" action="/panel"><button class="gir" type="submit">Kaydettim, devam et</button></form>')
+        return _cerez_yaz(_html_sayfa("Orkeflow", "Kurtarma kodları", form, kul["eposta"]), request, deger)
+    if kurtarma is not None:
+        kok_depo.iki_asama_yaz(kul["id"], kurtarma_kodlari=json.dumps(kurtarma))
+        kok_depo.log("iki_asama", {"adres": adres, "eposta": kul["eposta"]}, {"kurtarma_kodu": "kullanıldı", "kalan": len(kurtarma)})
+    else:
+        kok_depo.iki_asama_yaz(kul["id"], iki_asama_son_adim=adim)
+        kok_depo.log("iki_asama", {"adres": adres, "eposta": kul["eposta"]}, "basarili")
+    return _cerez_yaz(RedirectResponse("/panel", status_code=303), request, deger)
 
 
 @app.get("/cikis")
@@ -476,6 +623,9 @@ def _gelen_baglam(m: dict) -> Baglam | None:
         return None
     if f["durum"] != "aktif":
         kok_depo.log("durdurulmus_firma", {"firma": f["id"], "mesaj_id": m.get("mesaj_id")}, "işlenmedi")
+        return None
+    if not _abonelik(f)["aktif"]:
+        kok_depo.log("abonelik_pasif", {"firma": f["id"], "mesaj_id": m.get("mesaj_id")}, "işlenmedi")
         return None
     return baglamlar.al(f["id"])
 
@@ -544,8 +694,18 @@ main{{max-width:440px;text-align:center}}h1{{font-size:22px}}</style></head>
 
 @app.get("/baglandi")
 def baglandi():
-    return _bilgi_sayfasi("WhatsApp numaranız bağlandı",
-                          "Teşekkürler. Sipariş hattınız hazırlanıyor, kurulum tamamlanınca size haber vereceğiz. Bu sayfayı kapatabilirsiniz.")
+    # Kapso'dan dönüş başka siteden gelir; sıkı çerez bu ilk istekte gitmez, sayfanın kendi isteğinde gider.
+    # Panel oturumu bu tarayıcıda açıksa numara firmaya kendiliğinden bağlanır; değilse ekibimiz bağlar.
+    yanit = _bilgi_sayfasi("WhatsApp numaranız bağlandı",
+                           '<span id="sonuc">Teşekkürler. Sipariş hattınız hazırlanıyor, kurulum tamamlanınca size haber vereceğiz. '
+                           'Bu sayfayı kapatabilirsiniz.</span>')
+    betik = """<script>
+fetch("/panel/whatsapp/kontrol", {method: "POST"}).then(r => r.ok ? r.json() : null).then(v => {
+  if (v && ["baglandi", "bagli"].includes(v.durum))
+    document.getElementById("sonuc").textContent = "Numaranız sipariş hattınıza bağlandı. Panelinize dönebilirsiniz.";
+}).catch(() => {});
+</script>"""
+    return HTMLResponse(yanit.body.decode().replace("</body>", betik + "</body>"))
 
 
 @app.get("/baglanamadi")
@@ -597,6 +757,8 @@ def panel_veri(er: Erisim = Depends(panel_yetki)):
         "whatsapp": er.postaci.gonderici is not None, "katalog": er.katalog.kaynak,
         # çok firmalı: Orkeflow yöneticisi bir firmanın panelindeyken üstte uyarı ve Firmalar bağlantısı görünür
         "cok_firma": COK, "yonetim": er.orkeflow, "kullanici": (er.kullanici or {}).get("eposta", ""),
+        "abonelik": _abonelik(_er_firmasi(er)) if COK else None,
+        "whatsapp_hat": _whatsapp_durumu(_er_firmasi(er)) if COK else None,
         "ozet": {"siparis": len(bugun), "tutar": round(sum(s["toplam"] for s in bugun if not s["durum"].startswith("iptal")), 2),
                  "bekleyen": len(bekleyen), "stok_yok": len(stok_yok)},
         "siparisler": bugun, "bekleyen": bekleyen, "stok_yok": stok_yok,
@@ -673,6 +835,55 @@ async def firma_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
     degisen = {k: v for k, v in temiz.items() if str(eski.get(k, "")) != v}
     er.depo.log("firma_bilgisi", {"rol": er.rol}, degisen)
     return _firma_bilgisi(er)
+
+
+# ------------------------------------------------- WhatsApp numarası bağlama (müşteri)
+_link_istekleri: dict[str, list[float]] = {}
+LINK_SINIRI = 3   # firma başına dakikada en çok bu kadar bağlantı linki
+
+
+def _cok_firma_gerekli() -> None:
+    if not COK:
+        raise HTTPException(404)
+
+
+@app.get("/panel/whatsapp")
+def whatsapp_durumu(er: Erisim = Depends(panel_yetki)):
+    _cok_firma_gerekli()
+    return _whatsapp_durumu(_er_firmasi(er))
+
+
+@app.post("/panel/whatsapp/baglanti-linki")
+def whatsapp_baglanti_linki(request: Request, er: Erisim = Depends(panel_yetki)):
+    """Firma her zaman oturumdan gelir. Numarası bağlı firmada (test firması dahil) link üretilmez."""
+    _cok_firma_gerekli()
+    f = _er_firmasi(er)
+    if f["id"] == TEST_FIRMASI or f.get("kapso_numara_id"):
+        return JSONResponse({"hata": "WhatsApp numaranız zaten bağlı."}, status_code=409)
+    if not ayar.KAPSO_API_KEY:
+        return JSONResponse({"hata": "WhatsApp bağlantısı şu an açılamıyor, lütfen Orkeflow ile iletişime geçin."}, status_code=503)
+    an = time.time()
+    son = [t for t in _link_istekleri.get(f["id"], []) if an - t < 60]
+    if len(son) >= LINK_SINIRI:
+        return JSONResponse({"hata": "Çok sık denendi. Bir dakika sonra tekrar deneyin."}, status_code=429)
+    _link_istekleri[f["id"]] = son + [an]
+    donus = ayar.PANEL_ADRESI or str(request.base_url).rstrip("/")
+    try:
+        d = kapso.baglanti_linki(ayar.KAPSO_API_KEY, f["ad"], f["id"], donus)
+    except Exception as e:
+        kok_depo.log("baglanti_linki", {"firma": f["id"], "kim": "musteri"}, None, hata=f"{type(e).__name__}: {e}")
+        return JSONResponse({"hata": "Bağlantı sayfası açılamadı, lütfen biraz sonra tekrar deneyin."}, status_code=502)
+    kok_depo.firma_guncelle(f["id"], kapso_musteri_id=d["musteri_id"])
+    kok_depo.log("baglanti_linki", {"firma": f["id"], "kim": (er.kullanici or {}).get("eposta", "")}, {"son": d["son"]})
+    return {"url": d["url"]}
+
+
+@app.post("/panel/whatsapp/kontrol")
+def whatsapp_kontrol(request: Request, er: Erisim = Depends(panel_yetki)):
+    _cok_firma_gerekli()
+    f = _er_firmasi(er)
+    sonuc = _numara_esle(f, str(request.base_url).rstrip("/"), (er.kullanici or {}).get("eposta", ""))
+    return {**sonuc, **_whatsapp_durumu(kok_depo.firma_al(f["id"]))}
 
 
 # ------------------------------------------------- muhasebe bağlantıları
@@ -1025,8 +1236,70 @@ def _tr_simdi() -> datetime:
     return datetime.now(ZoneInfo(ayar.SAAT_DILIMI)).replace(tzinfo=None)
 
 
+def _abonelik(f: dict) -> dict:
+    """Firmanın planı ve süresi. Süre okunurken hesaplanır; bitiş günü dahil kullanılır.
+    Plan yoksa (eski firma) ya da tarih okunamıyorsa firma kesilmez."""
+    plan = f.get("plan") or "suresiz"
+    if f.get("id") == TEST_FIRMASI:
+        plan = "suresiz"
+    bitis = f.get("deneme_bitis") if plan == "deneme" else f.get("abonelik_bitis") if plan == "aktif" else None
+    kalan = None
+    if bitis:
+        try:
+            kalan = (date.fromisoformat(str(bitis)[:10]) - _tr_simdi().date()).days
+        except ValueError:
+            kalan = None
+    return {"plan": plan, "bitis": str(bitis)[:10] if bitis else None, "kalan_gun": kalan, "aktif": kalan is None or kalan >= 0}
+
+
+def _whatsapp_durumu(f: dict) -> dict:
+    return {"bagli": bool(f.get("kapso_numara_id")), "numara": f.get("whatsapp_numara") or None,
+            "test_firmasi": f.get("id") == TEST_FIRMASI, "link_uretildi": bool(f.get("kapso_musteri_id")),
+            "kapso_hazir": bool(ayar.KAPSO_API_KEY)}
+
+
+def _er_firmasi(er: Erisim) -> dict:
+    return kok_depo.firma_al(er.depo.firma_id) or {"id": er.depo.firma_id}
+
+
+def _numara_esle(f: dict, taban_adres: str, kim: str) -> dict:
+    """Müşterinin Kapso kaydına bağlı numarayı firmaya bağlar. Tam bir numara varsa ve başka firmaya ait değilse:
+    önce numaraya mesaj webhook'u kurulur, sonra numara firmaya yazılır. Belirsizse hiçbir şey yazılmaz."""
+    if f.get("kapso_numara_id"):
+        return {"durum": "bagli", "numara": f.get("whatsapp_numara")}
+    if not f.get("kapso_musteri_id"):
+        return {"durum": "link_yok"}
+    try:
+        uygun = kapso.musteri_numaralari(ayar.KAPSO_API_KEY, f["kapso_musteri_id"])
+    except Exception as e:
+        kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim}, None, hata=f"{type(e).__name__}: {e}")
+        return {"durum": "kapso_hatasi"}
+    if not uygun:
+        return {"durum": "bekliyor"}
+    if len(uygun) > 1:
+        kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim}, None, hata=f"müşteri kaydında {len(uygun)} numara var, yönetici seçmeli")
+        return {"durum": "coklu"}
+    n = uygun[0]
+    pid, numara = str(n.get("phone_number_id") or ""), n.get("display_phone_number") or n.get("phone_number") or ""
+    sahibi = kok_depo.firma_numaradan(pid) if pid else None
+    if not pid or (sahibi and sahibi["id"] != f["id"]):
+        kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim, "numara_id": pid}, None, hata="numara başka bir firmaya bağlı")
+        return {"durum": "baska_firmada"}
+    try:
+        w = kapso.webhook_kur(ayar.KAPSO_API_KEY, pid, f"{ayar.PANEL_ADRESI or taban_adres}/webhook/kapso", ayar.KAPSO_WEBHOOK_SECRET)
+    except Exception as e:
+        kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim, "numara_id": pid}, None, hata=f"webhook kurulamadı: {type(e).__name__}: {e}")
+        return {"durum": "webhook_hatasi"}
+    kok_depo.firma_guncelle(f["id"], kapso_numara_id=pid, whatsapp_numara=numara or None)
+    baglamlar.unut(f["id"])
+    kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim}, {"numara_id": pid, "webhook": w})
+    return {"durum": "baglandi", "numara": numara}
+
+
 def _firma_ozeti(f: dict) -> dict:
     v = {a: f[a] for a in ("id", "ad", "durum", "kapso_numara_id", "olusturuldu")}
+    v["abonelik"] = _abonelik(f)
+    v["whatsapp"] = _whatsapp_durumu(f)
     try:
         d = kok_depo.firma(f["id"])
         bugun = _tr_simdi().strftime("%Y-%m-%d")
@@ -1087,6 +1360,7 @@ def _firma_bul(firma_id: str) -> dict:
 
 
 @app.get("/yonetim", response_class=HTMLResponse)
+@app.get("/admin", response_class=HTMLResponse)
 def yonetim_sayfasi(kul: dict = Depends(orkeflow_yetki)):
     return HTMLResponse(YONETIM_HTML, headers={"Cache-Control": "no-store"})
 
@@ -1116,13 +1390,15 @@ async def yonetim_firma_ac(request: Request, kul: dict = Depends(orkeflow_yetki)
         eposta, yetkili = _yeni_kullanici_dogrula(g)
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    kok_depo.firma_ekle(fid, ad)
+    kok_depo.firma_ekle(fid, ad, plan="deneme", deneme_bitis=(_tr_simdi() + timedelta(days=DENEME_GUN)).strftime("%Y-%m-%d"))
     d = kok_depo.firma(fid)
     ornek_veri_yukle(d, sadece_ayar_ve_mesaj=True)
     d.ayar_kaydet({"firma_adi": ad, "yetkili_adi": yetkili})
     kok_depo.log("firma_acildi", {"firma": fid, "yonetici": kul["eposta"]}, ad)
     sonuc = _gecici_sifre_ver(None, kok_depo.firma_al(fid), eposta, yetkili, yeni_hesap=True)
-    return {"firma": _firma_ozeti(kok_depo.firma_al(fid)), **sonuc}
+    f = kok_depo.firma_al(fid)
+    return {"firma": _firma_ozeti(f), **sonuc, "panel_adresi": f"{ayar.PANEL_ADRESI}/panel" if ayar.PANEL_ADRESI else "/panel",
+            "kalan_gun": _abonelik(f)["kalan_gun"]}
 
 
 @app.post("/yonetim/firmalar/{firma_id}/kullanici")
@@ -1181,6 +1457,47 @@ async def yonetim_firma_numara(firma_id: str, request: Request, kul: dict = Depe
     return _firma_ozeti(kok_depo.firma_al(f["id"]))
 
 
+@app.post("/yonetim/firmalar/{firma_id}/abonelik")
+async def yonetim_abonelik(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """islem: uzat (+14 gün deneme), baslat (bitis tarihine kadar abonelik), suresiz. Veri hiçbir durumda silinmez."""
+    f = _firma_bul(firma_id)
+    if f["id"] == TEST_FIRMASI:
+        return JSONResponse({"hata": "Test firması her zaman süresizdir."}, status_code=409)
+    try:
+        g = await _govde(request)
+    except DogrulamaHatasi as e:
+        return _dogrulama_cevabi(e)
+    islem, bugun = str(g.get("islem") or ""), _tr_simdi().date()
+    if islem == "uzat":
+        try:
+            eski = date.fromisoformat(str(f.get("deneme_bitis") or "")[:10]) if f.get("plan") == "deneme" else bugun
+        except ValueError:
+            eski = bugun
+        alanlar = {"plan": "deneme", "deneme_bitis": (max(eski, bugun) + timedelta(days=DENEME_GUN)).isoformat()}
+    elif islem == "baslat":
+        try:
+            bitis = date.fromisoformat(str(g.get("bitis") or "")[:10])
+        except ValueError:
+            return _dogrulama_cevabi(DogrulamaHatasi({"bitis": "Bitiş tarihini seçin."}))
+        if bitis < bugun:
+            return _dogrulama_cevabi(DogrulamaHatasi({"bitis": "Bitiş tarihi bugünden önce olamaz."}))
+        alanlar = {"plan": "aktif", "abonelik_bitis": bitis.isoformat()}
+    elif islem == "suresiz":
+        alanlar = {"plan": "suresiz"}
+    else:
+        return _dogrulama_cevabi(DogrulamaHatasi({"islem": "Geçersiz işlem."}))
+    kok_depo.firma_guncelle(f["id"], **alanlar)
+    kok_depo.log("abonelik", {"firma": f["id"], "yonetici": kul["eposta"]}, alanlar)
+    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+
+
+@app.post("/yonetim/firmalar/{firma_id}/numara-esle")
+def yonetim_numara_esle(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    f = _firma_bul(firma_id)
+    sonuc = _numara_esle(f, str(request.base_url).rstrip("/"), kul["eposta"])
+    return {**sonuc, "firma": _firma_ozeti(kok_depo.firma_al(f["id"]))}
+
+
 @app.post("/yonetim/firmalar/{firma_id}/baglanti-linki")
 def yonetim_baglanti_linki(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
     f = _firma_bul(firma_id)
@@ -1215,7 +1532,7 @@ def yonetim_firmaya_gec(firma_id: str, request: Request, kul: dict = Depends(ork
     """Yöneticinin oturumuna firmayı yazar ve paneli açar. Firma seçimi yalnız imzalı çerezde durur."""
     f = _firma_bul(firma_id)
     kok_depo.log("firmaya_gecis", {"firma": f["id"], "yonetici": kul["eposta"]}, None)
-    deger = kullanici_cerezi.uret(kul["id"], f["id"], kul["oturum_surumu"])
+    deger = kullanici_cerezi.uret(kul["id"], f["id"], kul["oturum_surumu"], iki_asama=True)
     return _cerez_yaz(JSONResponse({"git": "/panel"}), request, deger)
 
 

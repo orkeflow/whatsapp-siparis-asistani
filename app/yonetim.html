@@ -137,6 +137,16 @@
   </form>
 </dialog>
 
+<dialog id="abonelik-penceresi" aria-labelledby="ap-baslik">
+  <form id="abonelik-formu" method="dialog" novalidate>
+    <h2 id="ap-baslik">Aboneliği başlat</h2>
+    <p id="ap-aciklama">Abonelik bitiş gününün sonuna kadar sürer. Süre dolunca asistan cevap vermez, panel yalnız okunur. Veri silinmez.</p>
+    <div class="alan" data-alan="bitis"><label for="ap-bitis">Bitiş tarihi</label><input id="ap-bitis" type="date" required><div class="hata-yazi"></div></div>
+    <div class="genel-hata" role="alert"></div>
+    <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Başlat</button></div>
+  </form>
+</dialog>
+
 <dialog id="sonuc-penceresi" aria-labelledby="sp-baslik">
   <form method="dialog">
     <h2 id="sp-baslik"></h2>
@@ -167,6 +177,8 @@ async function yukle() {
   const aktif = FIRMALAR.filter(f => f.durum === "aktif");
   document.getElementById("kpi").innerHTML = [
     ["Firma", FIRMALAR.length], ["Aktif", aktif.length], ["Numarası bağlı", FIRMALAR.filter(f => f.kapso_numara_id).length],
+    ["Denemede", FIRMALAR.filter(f => f.abonelik && f.abonelik.plan === "deneme" && f.abonelik.aktif).length],
+    ["Süresi biten", FIRMALAR.filter(f => f.abonelik && !f.abonelik.aktif).length],
     ["Bugünkü sipariş", FIRMALAR.reduce((t, f) => t + (f.bugun_siparis || 0), 0)]
   ].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("");
   document.getElementById("liste").innerHTML = FIRMALAR.length ? FIRMALAR.map(firmaKarti).join("") :
@@ -175,9 +187,20 @@ async function yukle() {
     `<div><span class="kucuk">${esc(tarih(h.tarih))} · ${esc(h.adim)}</span><br>${esc(h.hata)}</div>`).join("") : '<div class="bos">Hata yok.</div>';
 }
 
+function abonelikRozeti(a) {
+  if (!a || a.plan === "suresiz") return '<span class="rozet soluk">Süresiz</span>';
+  const ad = a.plan === "deneme" ? "Deneme" : "Abonelik";
+  if (!a.aktif) return `<span class="rozet kirmizi">${ad} bitti</span>`;
+  if (a.kalan_gun == null) return `<span class="rozet">${ad}</span>`;
+  return `<span class="rozet ${a.kalan_gun <= 3 ? "uyari" : ""}">${ad} · ${a.kalan_gun === 0 ? "bugün bitiyor" : a.kalan_gun + " gün kaldı"}</span>`;
+}
+
 function firmaKarti(f) {
   const durum = f.durum === "aktif" ? '<span class="rozet">Aktif</span>' : '<span class="rozet kirmizi">Durduruldu</span>';
-  const numara = f.kapso_numara_id ? `<span class="rozet">WhatsApp bağlı</span>` : '<span class="rozet uyari">WhatsApp bağlı değil</span>';
+  const w = f.whatsapp || {};
+  const numara = f.kapso_numara_id ? `<span class="rozet">WhatsApp bağlı${w.numara ? " · " + esc(w.numara) : ""}</span>`
+    : `<span class="rozet uyari">WhatsApp bağlı değil${w.link_uretildi ? " · link açıldı" : ""}</span>`;
+  const test = w.test_firmasi;
   const kullanicilar = f.kullanicilar.map(k => `
     <div class="kullanici${k.aktif ? "" : " pasif"}">
       <span>${esc(k.ad || "")} <span class="kucuk">${esc(k.eposta)}</span>
@@ -190,12 +213,16 @@ function firmaKarti(f) {
     </div>`).join("");
   return `<div class="firma" data-firma="${esc(f.id)}">
     <div class="bas"><span><b>${esc(f.ad)}</b> <code>${esc(f.id)}</code></span>
-      <span class="bilgiler">${durum}${numara}<span class="rozet soluk">Bugün ${f.bugun_siparis ?? "?"} sipariş</span>
+      <span class="bilgiler">${durum}${abonelikRozeti(f.abonelik)}${numara}<span class="rozet soluk">Bugün ${f.bugun_siparis ?? "?"} sipariş</span>
         <span class="rozet soluk">${f.bayi_sayisi ?? "?"} bayi · ${f.urun_sayisi ?? "?"} ürün</span></span></div>
     <div class="eylemler">
       <button type="button" class="ana" data-eylem="gec">Panelini aç</button>
       <button type="button" data-eylem="link">WhatsApp bağlantı linki</button>
-      <button type="button" data-eylem="numara">Numarayı bağla</button>
+      ${f.kapso_numara_id ? "" : '<button type="button" data-eylem="esle">Numarayı otomatik eşle</button>'}
+      <button type="button" data-eylem="numara">Numarayı elle bağla</button>
+      ${test ? "" : `<button type="button" data-eylem="uzat">+14 gün deneme</button>
+      <button type="button" data-eylem="abonelik">Aboneliği başlat</button>
+      ${f.abonelik && f.abonelik.plan === "suresiz" ? "" : '<button type="button" data-eylem="suresiz">Süresiz yap</button>'}`}
       <button type="button" data-eylem="kullanici">Kullanıcı ekle</button>
       <button type="button" data-eylem="durum" class="${f.durum === "aktif" ? "tehlike" : ""}">${f.durum === "aktif" ? "Firmayı durdur" : "Firmayı aç"}</button>
     </div>
@@ -287,6 +314,26 @@ document.getElementById("np-liste").addEventListener("click", e => {
   if (b) document.getElementById("np-numara").value = b.dataset.numara;
 });
 
+// abonelik
+const ap = document.getElementById("abonelik-penceresi"), af = document.getElementById("abonelik-formu");
+af.addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/abonelik`, {islem: "baslat", bitis: document.getElementById("ap-bitis").value});
+    ap.close(); await yukle();
+  } catch (h) { formHatalari(af, h); }
+});
+const ESLESME = {
+  baglandi: n => `Numara bağlandı${n ? ": " + n : ""}. Gelen mesajlar artık bu firmaya düşer.`,
+  bagli: () => "Bu firmanın numarası zaten bağlı.",
+  link_yok: () => "Bu firma için henüz bağlantı linki açılmadı.",
+  bekliyor: () => "Müşteri bağlantıyı henüz tamamlamamış. Kapso'da bu firmaya ait numara yok.",
+  coklu: () => "Kapso'da bu firmaya ait birden çok numara var. \"Numarayı elle bağla\" ile doğru olanı seçin.",
+  baska_firmada: () => "Bu numara başka bir firmaya bağlı. Hiçbir şey değiştirilmedi.",
+  webhook_hatasi: () => "Numaraya mesaj adresi kurulamadı, numara bağlanmadı. Biraz sonra tekrar deneyin.",
+  kapso_hatasi: () => "Kapso'ya ulaşılamadı. Biraz sonra tekrar deneyin.",
+};
+
 // firma kartındaki düğmeler
 document.getElementById("liste").addEventListener("click", async e => {
   const b = e.target.closest("button[data-eylem]");
@@ -303,7 +350,23 @@ document.getElementById("liste").addEventListener("click", async e => {
       const v = await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/baglanti-linki`, {});
       sonucGoster("WhatsApp bağlantı linki", `<p>Bu linki <b>${esc(f.ad)}</b> yetkilisine gönderin. Facebook ile girip kendi WhatsApp numarasını bağlar.
         Mevcut WhatsApp Business numarasını bırakmadan da bağlayabilir. Son geçerlilik: ${esc(tarih(v.son))}</p><div class="link-kutu">${esc(v.url)}</div>
-        <p>Bağladıktan sonra "Numarayı bağla" ile numarayı seçin.</p>`);
+        <p>Müşteri bağlantıyı bitirince numara çoğu zaman kendiliğinden bağlanır. Bağlanmazsa "Numarayı otomatik eşle" düğmesine basın.</p>`);
+    } else if (eylem === "esle") {
+      b.disabled = true;
+      const v = await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/numara-esle`, {});
+      await yukle();
+      sonucGoster("WhatsApp numarası", `<p>${esc((ESLESME[v.durum] || (() => v.durum))(v.numara))}</p>`);
+    } else if (eylem === "uzat") {
+      await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/abonelik`, {islem: "uzat"}); await yukle();
+    } else if (eylem === "suresiz") {
+      if (!confirm(f.ad + " süresiz yapılsın mı? Deneme ya da abonelik süresi bir daha sorulmaz.")) return;
+      await istek(`/yonetim/firmalar/${encodeURIComponent(SECILI)}/abonelik`, {islem: "suresiz"}); await yukle();
+    } else if (eylem === "abonelik") {
+      af.reset(); formHatalari(af);
+      const t = new Date(); t.setFullYear(t.getFullYear() + 1);
+      document.getElementById("ap-bitis").value = t.toISOString().slice(0, 10);
+      document.getElementById("ap-bitis").min = new Date().toISOString().slice(0, 10);
+      document.getElementById("ap-baslik").textContent = f.ad + " · Aboneliği başlat"; ap.showModal();
     } else if (eylem === "numara") {
       nf.reset(); formHatalari(nf); document.getElementById("np-liste").innerHTML = "";
       document.getElementById("np-numara").value = f.kapso_numara_id || ""; np.showModal();

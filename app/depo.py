@@ -23,7 +23,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 2
+SEMA_SURUMU = 3
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -33,7 +33,11 @@ CREATE TABLE IF NOT EXISTS firmalar (
     durum TEXT NOT NULL DEFAULT 'aktif',
     kapso_numara_id TEXT UNIQUE,
     kapso_musteri_id TEXT,
-    olusturuldu TEXT NOT NULL
+    olusturuldu TEXT NOT NULL,
+    plan TEXT,
+    deneme_bitis TEXT,
+    abonelik_bitis TEXT,
+    whatsapp_numara TEXT
 );
 CREATE TABLE IF NOT EXISTS kullanicilar (
     id {ID},
@@ -47,7 +51,11 @@ CREATE TABLE IF NOT EXISTS kullanicilar (
     oturum_surumu INTEGER NOT NULL DEFAULT 1,
     aktif INTEGER NOT NULL DEFAULT 1,
     olusturuldu TEXT NOT NULL,
-    son_giris TEXT
+    son_giris TEXT,
+    iki_asama_gizli TEXT,
+    iki_asama_acik INTEGER NOT NULL DEFAULT 0,
+    iki_asama_son_adim INTEGER,
+    kurtarma_kodlari TEXT
 );
 CREATE TABLE IF NOT EXISTS sema_surumu (
     surum INTEGER PRIMARY KEY,
@@ -342,6 +350,25 @@ def _goc_1_2(con, pg: bool) -> None:
     _toplu(con, pg, k)
 
 
+# sürüm 3: abonelik/deneme ve müşteri numarası (firmalar), iki aşamalı doğrulama (kullanicilar). Yalnız sütun eklenir.
+_EK_SUTUNLAR = {
+    "firmalar": (("plan", "TEXT"), ("deneme_bitis", "TEXT"), ("abonelik_bitis", "TEXT"), ("whatsapp_numara", "TEXT")),
+    "kullanicilar": (("iki_asama_gizli", "TEXT"), ("iki_asama_acik", "INTEGER NOT NULL DEFAULT 0"),
+                     ("iki_asama_son_adim", "INTEGER"), ("kurtarma_kodlari", "TEXT")),
+}
+
+
+def _goc_2_3(con, pg: bool) -> None:
+    """Sürüm 2 → 3. Eksik sütunlar eklenir; o güne kadar açılmış bütün firmalar süresiz sayılır (kimsenin hattı kesilmez).
+    Hiçbir satır silinmez, hiçbir sütun değişmez."""
+    k = []
+    for t, sutunlar in _EK_SUTUNLAR.items():
+        var = _sutunlar(con, pg, t)
+        k += [f"ALTER TABLE {t} ADD COLUMN {ad} {tur}" for ad, tur in sutunlar if ad not in var]
+    k.append("UPDATE firmalar SET plan = 'suresiz' WHERE plan IS NULL")
+    _toplu(con, pg, k)
+
+
 def _rls_kur(con, uygulama_rolu: str | None, uygulama_sifresi: str | None) -> None:
     """Çok firmalı Postgres: uygulama rolü, yetkiler ve her veri tablosunda firma izolasyonu politikası."""
     k = []
@@ -380,6 +407,8 @@ def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None,
     con.commit()
     if not surum and any((s := _sutunlar(con, pg, t)) and "firma_id" not in s for t in VERI_TABLOLARI):
         _goc_1_2(con, pg)
+    if (surum or 0) < 3:
+        _goc_2_3(con, pg)
     _toplu(con, pg, _komutlar(_SEMA, pg))
     if (surum or 0) < SEMA_SURUMU:
         _toplu(con, pg, [f"INSERT INTO sema_surumu (surum, uygulandi) VALUES ({SEMA_SURUMU}, '{_simdi()}') ON CONFLICT (surum) DO NOTHING"])
@@ -433,10 +462,10 @@ class Depo:
         return self._b.calistir(sql, params, getir, self.firma_id)
 
     # --- firmalar ve kullanıcılar (RLS dışı; yalnız sunucu kodu erişir) ---
-    def firma_ekle(self, firma_id: str, ad: str) -> bool:
-        """Firmayı ekler; bu kimlikle firma zaten varsa dokunmaz ve False döner."""
-        r = self._calistir("INSERT INTO firmalar (id, ad, durum, olusturuldu) VALUES (?, ?, 'aktif', ?) "
-                           "ON CONFLICT (id) DO NOTHING RETURNING id", (firma_id, ad, _simdi()), getir="bir")
+    def firma_ekle(self, firma_id: str, ad: str, plan: str = "suresiz", deneme_bitis: str | None = None) -> bool:
+        """Firmayı ekler; bu kimlikle firma zaten varsa dokunmaz ve False döner. Müşteri firması plan='deneme' ile açılır."""
+        r = self._calistir("INSERT INTO firmalar (id, ad, durum, olusturuldu, plan, deneme_bitis) VALUES (?, ?, 'aktif', ?, ?, ?) "
+                           "ON CONFLICT (id) DO NOTHING RETURNING id", (firma_id, ad, _simdi(), plan, deneme_bitis), getir="bir")
         return r is not None
 
     def rls_dogrula(self) -> None:
@@ -470,7 +499,7 @@ class Depo:
         return self._calistir("SELECT * FROM firmalar WHERE kapso_numara_id = ?", (numara_id,), getir="bir")
 
     def firma_guncelle(self, firma_id: str, **alanlar) -> None:
-        izinli = {"ad", "durum", "kapso_numara_id", "kapso_musteri_id"}
+        izinli = {"ad", "durum", "kapso_numara_id", "kapso_musteri_id", "plan", "deneme_bitis", "abonelik_bitis", "whatsapp_numara"}
         if not alanlar or set(alanlar) - izinli:
             raise ValueError("geçersiz firma alanı")
         atama = ", ".join(f"{a} = ?" for a in alanlar)
@@ -479,7 +508,7 @@ class Depo:
     @staticmethod
     def _kullanici(r: dict | None) -> dict | None:
         if r:
-            for a in ("sifre_degismeli", "aktif"):
+            for a in ("sifre_degismeli", "aktif", "iki_asama_acik"):
                 r[a] = bool(r[a])
         return r
 
@@ -514,6 +543,14 @@ class Depo:
     def kullanici_aktif_yap(self, kullanici_id: int, aktif: bool) -> None:
         self._calistir("UPDATE kullanicilar SET aktif = ?, oturum_surumu = oturum_surumu + 1 WHERE id = ?",
                        (1 if aktif else 0, kullanici_id))
+
+    def iki_asama_yaz(self, kullanici_id: int, **alanlar) -> None:
+        """İki aşamalı doğrulama alanları: iki_asama_gizli (şifreli), iki_asama_acik, iki_asama_son_adim, kurtarma_kodlari."""
+        izinli = {"iki_asama_gizli", "iki_asama_acik", "iki_asama_son_adim", "kurtarma_kodlari"}
+        if not alanlar or set(alanlar) - izinli:
+            raise ValueError("geçersiz iki aşama alanı")
+        atama = ", ".join(f"{a} = ?" for a in alanlar)
+        self._calistir(f"UPDATE kullanicilar SET {atama} WHERE id = ?", tuple(alanlar.values()) + (kullanici_id,))
 
     def kullanici_giris_yazildi(self, kullanici_id: int) -> None:
         self._calistir("UPDATE kullanicilar SET son_giris = ? WHERE id = ?", (_simdi(), kullanici_id))

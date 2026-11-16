@@ -7,6 +7,8 @@ import hashlib
 import hmac
 import importlib
 import json
+import re
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -32,7 +34,7 @@ def sistem(monkeypatch):
                       "MUSTERI_SIFRE": "", "TEST_UCU_ACIK": "evet", "GONDERIM_YOLU": "kapso", "KAPSO_API_KEY": "kapso-anahtar",
                       "KAPSO_PHONE_NUMBER_ID": "", "KAPSO_WEBHOOK_SECRET": SIR, "YONETICI_TELEFON": "",
                       "GMAIL_ISTEMCI_ID": "", "GMAIL_ISTEMCI_SIRRI": "", "GMAIL_YENILEME_JETONU": "", "GMAIL_GONDEREN": "",
-                      "PANEL_ADRESI": "https://test"}.items():
+                      "PANEL_ADRESI": "https://test", "SIFRELEME_ANAHTARI": "s" * 40}.items():
         monkeypatch.setenv(ad, deger)
     import app.main as main
     main = importlib.reload(main)
@@ -40,7 +42,9 @@ def sistem(monkeypatch):
     from app.mesajlasma import KapsoGonderici
     monkeypatch.setattr(KapsoGonderici, "_gonder", lambda self, govde: kayit.giden.append((self.numara_id, govde)) or "wamid.giden")
     yon = TestClient(main.app, base_url="https://test")
-    assert yon.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/panel"
+    assert yon.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/iki-asama"
+    assert yon.get("/yonetim", follow_redirects=False).headers["location"] == "/iki-asama"  # kodsuz yönetim yok
+    gizli, kurtarma = iki_asama_kur(yon)
     assert yon.get("/panel", follow_redirects=False).headers["location"] == "/yonetim"  # henüz firma yok: liste açılır
     sifreler = {}
     for fid, ad, eposta, numara in (("a-gida", "A Gıda", "patron@a.test", A_NUMARA), ("b-gida", "B Gıda", "patron@b.test", B_NUMARA)):
@@ -51,8 +55,26 @@ def sistem(monkeypatch):
         sifreler[fid] = (eposta, v["gecici_sifre"])
         assert yon.post(f"/yonetim/firmalar/{fid}/numara", json={"kapso_numara_id": numara}).status_code == 200
     s = type("Sistem", (), {})()
-    s.main, s.yon, s.kayit, s.sifreler = main, yon, kayit, sifreler
+    s.main, s.yon, s.kayit, s.sifreler, s.gizli, s.kurtarma = main, yon, kayit, sifreler, gizli, kurtarma
     return s
+
+
+def totp(gizli, kayma=0):
+    from app.kimlik import _totp
+    return _totp(gizli, int(time.time() // 30) + kayma)
+
+
+def iki_asama_kur(c):
+    """Yöneticinin ilk girişi: anahtarı sayfadan okur, kodu girer. (gizli, kurtarma_kodlari) döner."""
+    sayfa = c.get("/iki-asama")
+    assert sayfa.status_code == 200 and "kurulumu" in sayfa.text
+    gizli = re.search(r"secret=([A-Z2-7]+)", sayfa.text).group(1)
+    assert gizli in c.get("/iki-asama").text.replace(" ", "")  # yenilenince anahtar değişmez
+    r = c.post("/iki-asama", data={"kod": totp(gizli)})
+    assert r.status_code == 200 and "Kurtarma kodları" in r.text, r.text
+    kodlar = re.search(r'<pre class="kurtarma"[^>]*>(.*?)</pre>', r.text, re.S).group(1).split()
+    assert len(kodlar) == 10
+    return gizli, kodlar
 
 
 def _giris(s, fid, yeni_sifre="kendi-sifrem-123"):
@@ -294,9 +316,12 @@ def test_tek_firma_modunda_yonetim_yok(monkeypatch):
 
 
 def test_yonetici_giriste_dogrudan_panele_duser(sistem):
+    kodlar = iter(sistem.kurtarma)  # aynı 30 saniyede tekrar giriş: doğrulama kodu ikinci kez geçmez, kurtarma kodu kullanılır
+
     def gir():
         c = TestClient(sistem.main.app, base_url="https://test")
-        assert c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/panel"
+        assert c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/iki-asama"
+        assert c.post("/iki-asama", data={"kod": next(kodlar)}, follow_redirects=False).headers["location"] == "/panel"
         assert c.get("/panel", follow_redirects=False).status_code == 200
         return c, c.get("/panel/veri").json()["firma"]
     c, firma = gir()
