@@ -24,6 +24,12 @@ Eşleme kuralları: firmanın Kapso müşteri kaydında tam bir numara olmalı v
 
 Test firması `orkeflow-test`: her zaman süresiz sayılır (plan alanı ne olursa olsun), abonelik işlemi 409, müşteri linki 409, eşlemede numarası değişmez. Numarası `597907523413541` bu değişikliklerin hiçbirinde yazılmaz.
 
+## 2026-11-16 sonrası: doğrulama kodu kapalı
+
+Kullanıcı telefona doğrulama uygulaması kurmak istemedi. Kod `IKI_ASAMA` ayarına bağlandı, varsayılan kapalı:
+yönetici yalnız e-posta + şifreyle girer (hatalı denemede 15 dakikalık kilit sürer). Railway'de `IKI_ASAMA=evet`
+yapılırsa yukarıdaki doğrulama hiçbir kod değişikliği olmadan yeniden açılır.
+
 ## Şema farkı (sürüm 2 → 3, yalnız ekleme)
 
 ```sql

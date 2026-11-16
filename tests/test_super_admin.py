@@ -313,3 +313,23 @@ def test_kapso_webhook_ayni_adreste_ikinci_kez_acilmaz(monkeypatch):
     assert len(istekler) == 3  # ikinci çağrıda yalnız okundu
     with pytest.raises(kapso.KapsoHatasi):
         kapso.webhook_kur("k", "333", "https://test/webhook/kapso", "")
+
+
+def test_dogrulama_kapaliyken_yonetici_yalniz_sifreyle_girer(sistem, monkeypatch):
+    """IKI_ASAMA kapalı (canlının varsayılanı): kod sorulmaz, /admin ve paneller şifreyle açılır; müşteri yine giremez."""
+    monkeypatch.setattr(sistem.main.ayar, "IKI_ASAMA", False)
+    c = TestClient(sistem.main.app, base_url="https://test")
+    assert c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/panel"
+    assert c.get("/admin").status_code == 200 and c.get("/yonetim/firmalar").status_code == 200
+    assert c.get("/panel/veri").status_code == 200
+    assert c.get("/iki-asama", follow_redirects=False).headers["location"] == "/panel"
+    assert c.get("/sifre").status_code == 200
+    assert _giris(sistem, "a-gida").get("/admin", follow_redirects=False).status_code == 403
+    anonim = TestClient(sistem.main.app, base_url="https://test")
+    assert anonim.get("/admin", follow_redirects=False).headers["location"] == "/giris"
+
+
+def test_dogrulama_varsayilan_kapali(monkeypatch):
+    monkeypatch.delenv("IKI_ASAMA", raising=False)
+    from app.ayarlar import Ayar
+    assert Ayar().IKI_ASAMA is False

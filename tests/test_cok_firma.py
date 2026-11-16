@@ -34,7 +34,7 @@ def sistem(monkeypatch):
                       "MUSTERI_SIFRE": "", "TEST_UCU_ACIK": "evet", "GONDERIM_YOLU": "kapso", "KAPSO_API_KEY": "kapso-anahtar",
                       "KAPSO_PHONE_NUMBER_ID": "", "KAPSO_WEBHOOK_SECRET": SIR, "YONETICI_TELEFON": "",
                       "GMAIL_ISTEMCI_ID": "", "GMAIL_ISTEMCI_SIRRI": "", "GMAIL_YENILEME_JETONU": "", "GMAIL_GONDEREN": "",
-                      "PANEL_ADRESI": "https://test", "SIFRELEME_ANAHTARI": "s" * 40}.items():
+                      "PANEL_ADRESI": "https://test", "SIFRELEME_ANAHTARI": "s" * 40, "IKI_ASAMA": "evet"}.items():
         monkeypatch.setenv(ad, deger)
     import app.main as main
     main = importlib.reload(main)

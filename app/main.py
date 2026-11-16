@@ -224,7 +224,7 @@ def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guven
     kul, v = o
     if kul["sifre_degismeli"]:
         raise SifreDegismeli()
-    if kul["rol"] == "orkeflow" and not v.get("m"):
+    if _iki_asama_bekliyor(kul, v):
         raise IkiAsamaGerekli()
     firma_id = v.get("f") if kul["rol"] == "orkeflow" else kul["firma_id"]
     f = kok_depo.firma_al(firma_id) if firma_id else None
@@ -253,7 +253,7 @@ def orkeflow_yetki(request: Request) -> dict:
         raise SifreDegismeli()
     if kul["rol"] != "orkeflow":
         raise HTTPException(403, "Bu sayfa yalnız Orkeflow yöneticisi içindir.")
-    if not v.get("m"):
+    if _iki_asama_bekliyor(kul, v):
         raise IkiAsamaGerekli()
     return kul
 
@@ -365,7 +365,7 @@ def _giris_sonrasi(kul: dict, cerez: dict | None = None) -> str:
     # Orkeflow yöneticisi panele geçmeden önce doğrulama kodunu girer.
     if kul["sifre_degismeli"]:
         return "/sifre"
-    if kul["rol"] == "orkeflow" and not (cerez or {}).get("m"):
+    if _iki_asama_bekliyor(kul, cerez or {}):
         return "/iki-asama"
     return "/panel"
 
@@ -468,8 +468,9 @@ async def sifre_degistir(request: Request):
 
 # ------------------------------------------- iki aşamalı doğrulama (Orkeflow yöneticisi)
 def _iki_asama_bekliyor(kul: dict, cerez: dict) -> bool:
-    """Yönetici şifresini kendi belirlemiş ama bu oturumda kodu girmemiş (şifre değişimi de kod ister)."""
-    return kul["rol"] == "orkeflow" and not kul["sifre_degismeli"] and not cerez.get("m")
+    """Doğrulama açıkken (IKI_ASAMA) yönetici şifresini kendi belirlemiş ama bu oturumda kodu girmemiş
+    (şifre değişimi de kod ister). Kapalıyken yönetici yalnız e-posta ve şifreyle girer."""
+    return ayar.IKI_ASAMA and kul["rol"] == "orkeflow" and not kul["sifre_degismeli"] and not cerez.get("m")
 
 
 def _kod_alani() -> str:
@@ -512,7 +513,7 @@ def _iki_asama_oturumu(request: Request) -> tuple[dict, dict] | Response:
     if not o:
         return RedirectResponse("/giris", status_code=303)
     kul, v = o
-    if kul["sifre_degismeli"] or kul["rol"] != "orkeflow" or v.get("m"):
+    if not _iki_asama_bekliyor(kul, v):
         return RedirectResponse(_giris_sonrasi(kul, v), status_code=303)
     if not kasa.hazir:
         return _html_sayfa("Orkeflow", "Doğrulama kodu", "", kul["eposta"],

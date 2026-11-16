@@ -55,6 +55,8 @@ class Ayar:
     # Herkese açık demo (ayrı Railway projesinde, WhatsApp anahtarı olmadan çalışır)
     DEMO_MODU: bool = field(default_factory=lambda: _e("DEMO_MODU", "hayir").lower() in ("evet", "1", "true"))
     TEST_UCU_ACIK: bool = field(default_factory=lambda: _e("TEST_UCU_ACIK", "hayir").lower() in ("evet", "1", "true"))
+    # Orkeflow yöneticisine şifreden sonra doğrulama uygulaması kodu sorulsun mu (kapalı: yalnız e-posta + şifre)
+    IKI_ASAMA: bool = field(default_factory=lambda: _e("IKI_ASAMA", "hayir").lower() in ("evet", "1", "true"))
 
     # Yapay zeka (OpenAI): bayi mesajını anlar. Anahtar yoksa ya da YAPAY_ZEKA=kapali ise yalnız kural yolu çalışır.
     # Herkese açık demoda varsayılan kapalı (YAPAY_ZEKA=acik yazılırsa açılır).
