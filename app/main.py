@@ -682,6 +682,62 @@ async def kapso_webhook(request: Request, arka: BackgroundTasks):
     return {"ok": True}
 
 
+@app.post("/webhook/kapso/proje")
+async def kapso_proje_webhook(request: Request, arka: BackgroundTasks):
+    """Kapso proje olayları: numara bağlandı / yeniden bağlandı / koptu. Mesaj taşımaz."""
+    govde = await request.body()
+    if not kapso_imza_dogru(ayar.KAPSO_WEBHOOK_SECRET, govde, request.headers.get("x-webhook-signature")):
+        kok_depo.log("kapso_imza", {"olay": request.headers.get("x-webhook-event")}, None, hata="imza doğrulanamadı")
+        raise HTTPException(401, "imza geçersiz")
+    try:
+        veri = json.loads(govde or b"{}")
+    except ValueError:
+        return {"ok": True}
+    if not isinstance(veri, dict):
+        return {"ok": True}
+    olay = str(request.headers.get("x-webhook-event") or veri.get("event") or veri.get("type") or "")
+    ic = veri.get("data")
+    olaylar = ic if isinstance(ic, list) else [ic] if isinstance(ic, dict) and ic.get("phone_number_id") else [veri]
+    taban = str(request.base_url).rstrip("/")
+    for o in olaylar:
+        if isinstance(o, dict):
+            arka.add_task(_numara_olayi, olay, o, taban)
+    return {"ok": True}
+
+
+def _numara_olayi(olay: str, o: dict, taban: str) -> None:
+    """Firma, olaydaki External ID ile bulunur ve Kapso müşteri kimliği firmadakiyle birebir tutmalıdır;
+    tutmazsa hiçbir şey yazılmaz. Aynı olay iki kez gelirse sonuç değişmez."""
+    pid = str(o.get("phone_number_id") or "")
+    mus = o.get("customer") or {}
+    girdi = {"olay": olay, "numara_id": pid, "musteri": mus.get("id"), "external_id": mus.get("external_id")}
+    try:
+        if olay in ("whatsapp.phone_number.created", "whatsapp.phone_number.reconnected"):
+            ext = str(mus.get("external_id") or mus.get("external_customer_id") or "")
+            f = kok_depo.firma_al(ext) if ext else None
+            if not f or not mus.get("id") or f.get("kapso_musteri_id") != mus.get("id"):
+                kok_depo.log("numara_olayi", girdi, None, hata="olay hiçbir firmayla eşleşmedi")
+                return
+            if f.get("kapso_numara_id") == pid:
+                if f.get("baglanti_durumu") != "bagli":
+                    kok_depo.firma_guncelle(f["id"], baglanti_durumu="bagli")
+                kok_depo.log("numara_olayi", girdi, {"firma": f["id"], "durum": "bagli"})
+                return
+            sonuc = _numara_esle(f, taban, "kapso", ipucu=pid)
+            kok_depo.log("numara_olayi", girdi, {"firma": f["id"], **sonuc})
+        elif olay in ("whatsapp.phone_number.disconnected", "whatsapp.phone_number.deleted", "whatsapp.phone_number.offboarded"):
+            f = kok_depo.firma_numaradan(pid)
+            if not f:
+                kok_depo.log("numara_olayi", girdi, {"durum": "firmasiz_numara"})
+                return
+            kok_depo.firma_guncelle(f["id"], baglanti_durumu="koptu")
+            kok_depo.log("numara_olayi", girdi, {"firma": f["id"], "durum": "koptu"})
+        else:
+            kok_depo.log("numara_olayi", girdi, {"durum": "yok_sayildi"})
+    except Exception as e:  # olay işlenemese de sunucu ayakta kalır; müşteri "Bağlantıyı kontrol et" ile yeniden dener
+        kok_depo.log("numara_olayi", girdi, None, hata=f"{type(e).__name__}: {e}")
+
+
 # ------------------------------------------- müşteri bağlantı linki dönüşü
 def _bilgi_sayfasi(baslik: str, metin: str) -> HTMLResponse:
     return HTMLResponse(f"""<!doctype html><html lang="tr"><head><meta charset="utf-8">
@@ -701,7 +757,9 @@ def baglandi():
                            '<span id="sonuc">Teşekkürler. Sipariş hattınız hazırlanıyor, kurulum tamamlanınca size haber vereceğiz. '
                            'Bu sayfayı kapatabilirsiniz.</span>')
     betik = """<script>
-fetch("/panel/whatsapp/kontrol", {method: "POST"}).then(r => r.ok ? r.json() : null).then(v => {
+const pid = new URLSearchParams(location.search).get("phone_number_id") || "";
+fetch("/panel/whatsapp/kontrol", {method: "POST", headers: {"content-type": "application/json"},
+  body: JSON.stringify({phone_number_id: pid})}).then(r => r.ok ? r.json() : null).then(v => {
   if (v && ["baglandi", "bagli"].includes(v.durum))
     document.getElementById("sonuc").textContent = "Numaranız sipariş hattınıza bağlandı. Panelinize dönebilirsiniz.";
 }).catch(() => {});
@@ -709,10 +767,21 @@ fetch("/panel/whatsapp/kontrol", {method: "POST"}).then(r => r.ok ? r.json() : n
     return HTMLResponse(yanit.body.decode().replace("</body>", betik + "</body>"))
 
 
+BAGLANTI_HATALARI = {
+    "facebook_auth_failed": "Facebook girişi tamamlanamadı.",
+    "phone_verification_failed": "Telefonunuza gelen doğrulama kodu onaylanamadı.",
+}
+
+
 @app.get("/baglanamadi")
-def baglanamadi():
+def baglanamadi(error_code: str = ""):
+    kod = re.sub(r"[^a-z0-9_]", "", error_code.lower())[:60]
+    if kod:
+        kok_depo.log("baglanamadi", {"hata_kodu": kod}, None)
+    neden = BAGLANTI_HATALARI.get(kod, "")
     return _bilgi_sayfasi("Bağlantı tamamlanamadı",
-                          "WhatsApp numaranız bağlanamadı. Lütfen size gönderilen linki yeniden açın ya da bizimle iletişime geçin.")
+                          (neden + " " if neden else "") + "WhatsApp numaranız bağlanamadı. Panelinizde \"WhatsApp numaramı bağla\" "
+                          "düğmesine yeniden basarak tekrar deneyebilirsiniz. Sorun sürerse bizimle iletişime geçin.")
 
 
 # ---------------------------------------------------------------- test ucu
@@ -859,7 +928,8 @@ def whatsapp_baglanti_linki(request: Request, er: Erisim = Depends(panel_yetki))
     """Firma her zaman oturumdan gelir. Numarası bağlı firmada (test firması dahil) link üretilmez."""
     _cok_firma_gerekli()
     f = _er_firmasi(er)
-    if f["id"] == TEST_FIRMASI or f.get("kapso_numara_id"):
+    koptu = bool(f.get("kapso_numara_id")) and f.get("baglanti_durumu") == "koptu"
+    if f["id"] == TEST_FIRMASI or (f.get("kapso_numara_id") and not koptu):
         return JSONResponse({"hata": "WhatsApp numaranız zaten bağlı."}, status_code=409)
     if not ayar.KAPSO_API_KEY:
         return JSONResponse({"hata": "WhatsApp bağlantısı şu an açılamıyor, lütfen Orkeflow ile iletişime geçin."}, status_code=503)
@@ -870,7 +940,11 @@ def whatsapp_baglanti_linki(request: Request, er: Erisim = Depends(panel_yetki))
     _link_istekleri[f["id"]] = son + [an]
     donus = ayar.PANEL_ADRESI or str(request.base_url).rstrip("/")
     try:
-        d = kapso.baglanti_linki(ayar.KAPSO_API_KEY, f["ad"], f["id"], donus)
+        d = kapso.baglanti_linki(ayar.KAPSO_API_KEY, f["ad"], f["id"], donus, musteri_id=f.get("kapso_musteri_id"),
+                                 yeniden_numara=_e164(f.get("whatsapp_numara")) if koptu else None)
+    except kapso.CiftMusteri as e:
+        kok_depo.log("baglanti_linki", {"firma": f["id"], "kim": "musteri"}, None, hata=str(e))
+        return JSONResponse({"hata": "Hesabınızda bir kayıt sorunu var. Kurulumu ekibimiz tamamlayacak."}, status_code=409)
     except Exception as e:
         kok_depo.log("baglanti_linki", {"firma": f["id"], "kim": "musteri"}, None, hata=f"{type(e).__name__}: {e}")
         return JSONResponse({"hata": "Bağlantı sayfası açılamadı, lütfen biraz sonra tekrar deneyin."}, status_code=502)
@@ -880,10 +954,15 @@ def whatsapp_baglanti_linki(request: Request, er: Erisim = Depends(panel_yetki))
 
 
 @app.post("/panel/whatsapp/kontrol")
-def whatsapp_kontrol(request: Request, er: Erisim = Depends(panel_yetki)):
+async def whatsapp_kontrol(request: Request, er: Erisim = Depends(panel_yetki)):
     _cok_firma_gerekli()
     f = _er_firmasi(er)
-    sonuc = _numara_esle(f, str(request.base_url).rstrip("/"), (er.kullanici or {}).get("eposta", ""))
+    try:
+        ipucu = str((await request.json() or {}).get("phone_number_id") or "")
+    except (ValueError, AttributeError):
+        ipucu = ""
+    sonuc = _numara_esle(f, str(request.base_url).rstrip("/"), (er.kullanici or {}).get("eposta", ""),
+                         ipucu=ipucu if re.fullmatch(r"\d{6,25}", ipucu) else None)
     return {**sonuc, **_whatsapp_durumu(kok_depo.firma_al(f["id"]))}
 
 
@@ -1254,20 +1333,63 @@ def _abonelik(f: dict) -> dict:
 
 
 def _whatsapp_durumu(f: dict) -> dict:
-    return {"bagli": bool(f.get("kapso_numara_id")), "numara": f.get("whatsapp_numara") or None,
+    bagli = bool(f.get("kapso_numara_id"))
+    return {"bagli": bagli, "numara": f.get("whatsapp_numara") or None,
+            "baglanti": ("koptu" if f.get("baglanti_durumu") == "koptu" else "bagli") if bagli else None,
+            "tur": f.get("baglanti_turu") if bagli else None, "waba": f.get("kapso_waba_id") if bagli else None,
+            "tarih": (str(f.get("baglanti_tarihi") or "")[:10] or None) if bagli else None,
             "test_firmasi": f.get("id") == TEST_FIRMASI, "link_uretildi": bool(f.get("kapso_musteri_id")),
             "kapso_hazir": bool(ayar.KAPSO_API_KEY)}
+
+
+def _e164(numara: str | None) -> str | None:
+    rakam = re.sub(r"\D", "", numara or "")
+    return f"+{rakam}" if len(rakam) >= 8 else None
+
+
+def _baglanti_alanlari(n: dict) -> dict:
+    o = kapso.numara_ozeti(n)
+    return {"kapso_waba_id": o["waba"], "baglanti_turu": o["tur"], "baglanti_durumu": "bagli",
+            "baglanti_tarihi": _tr_simdi().isoformat(timespec="seconds")}
+
+
+def _bilgi_tamamla(f: dict, ipucu: str | None) -> None:
+    """Bağlı firmada eksik WABA kimliği/türü Kapso'dan tamamlanır. Kopmuş bağlantı, dönüş adresindeki numara firmanınkiyle
+    aynıysa ve Kapso'da o firmanın müşterisine (ya da hiçbir müşteriye) aitse yeniden 'bagli' sayılır. Hata yutulur."""
+    eksik = not f.get("kapso_waba_id") or not f.get("baglanti_turu")
+    yeniden = f.get("baglanti_durumu") == "koptu" and ipucu == f["kapso_numara_id"]
+    if not (eksik or yeniden) or not ayar.KAPSO_API_KEY:
+        return
+    try:
+        n = kapso.numara_bul(ayar.KAPSO_API_KEY, f["kapso_numara_id"])
+    except Exception as e:
+        kok_depo.log("numara_bilgisi", {"firma": f["id"]}, None, hata=f"{type(e).__name__}: {e}")
+        return
+    sahip = kapso.numara_musterisi(n) if n else None
+    if not n or (sahip and sahip != f.get("kapso_musteri_id")):
+        return
+    o, alanlar = kapso.numara_ozeti(n), {}
+    if eksik:
+        alanlar.update(kapso_waba_id=f.get("kapso_waba_id") or o["waba"], baglanti_turu=f.get("baglanti_turu") or o["tur"])
+    if yeniden:
+        alanlar["baglanti_durumu"] = "bagli"
+    if alanlar:
+        kok_depo.firma_guncelle(f["id"], **alanlar)
 
 
 def _er_firmasi(er: Erisim) -> dict:
     return kok_depo.firma_al(er.depo.firma_id) or {"id": er.depo.firma_id}
 
 
-def _numara_esle(f: dict, taban_adres: str, kim: str) -> dict:
+def _numara_esle(f: dict, taban_adres: str, kim: str, ipucu: str | None = None) -> dict:
     """Müşterinin Kapso kaydına bağlı numarayı firmaya bağlar. Tam bir numara varsa ve başka firmaya ait değilse:
-    önce numaraya mesaj webhook'u kurulur, sonra numara firmaya yazılır. Belirsizse hiçbir şey yazılmaz."""
+    önce numaraya mesaj webhook'u kurulur, sonra numara, WABA kimliği ve bağlantı türü firmaya yazılır. Belirsizse
+    hiçbir şey yazılmaz. ipucu (dönüş adresi ya da Kapso olayındaki numara) yalnız müşterinin kendi numaraları
+    arasından seçim yapar; tek başına hiçbir şey yazdırmaz. Tekrar çağırmak güvenlidir."""
     if f.get("kapso_numara_id"):
-        return {"durum": "bagli", "numara": f.get("whatsapp_numara")}
+        _bilgi_tamamla(f, ipucu)
+        g = kok_depo.firma_al(f["id"]) or f
+        return {"durum": "bagli", "numara": g.get("whatsapp_numara")}
     if not f.get("kapso_musteri_id"):
         return {"durum": "link_yok"}
     try:
@@ -1277,6 +1399,8 @@ def _numara_esle(f: dict, taban_adres: str, kim: str) -> dict:
         return {"durum": "kapso_hatasi"}
     if not uygun:
         return {"durum": "bekliyor"}
+    if len(uygun) > 1 and ipucu:
+        uygun = [n for n in uygun if str(n.get("phone_number_id") or "") == ipucu] or uygun
     if len(uygun) > 1:
         kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim}, None, hata=f"müşteri kaydında {len(uygun)} numara var, yönetici seçmeli")
         return {"durum": "coklu"}
@@ -1291,9 +1415,11 @@ def _numara_esle(f: dict, taban_adres: str, kim: str) -> dict:
     except Exception as e:
         kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim, "numara_id": pid}, None, hata=f"webhook kurulamadı: {type(e).__name__}: {e}")
         return {"durum": "webhook_hatasi"}
-    kok_depo.firma_guncelle(f["id"], kapso_numara_id=pid, whatsapp_numara=numara or None)
+    alanlar = _baglanti_alanlari(n)
+    kok_depo.firma_guncelle(f["id"], kapso_numara_id=pid, whatsapp_numara=numara or None, **alanlar)
     baglamlar.unut(f["id"])
-    kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim}, {"numara_id": pid, "webhook": w})
+    kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim},
+                 {"numara_id": pid, "waba": alanlar["kapso_waba_id"], "tur": alanlar["baglanti_turu"], "webhook": w})
     return {"durum": "baglandi", "numara": numara}
 
 
@@ -1452,7 +1578,32 @@ async def yonetim_firma_numara(firma_id: str, request: Request, kul: dict = Depe
     sahibi = kok_depo.firma_numaradan(numara) if numara else None
     if sahibi and sahibi["id"] != f["id"]:
         return _dogrulama_cevabi(DogrulamaHatasi({"kapso_numara_id": f"Bu numara {sahibi['ad']} firmasına bağlı."}))
-    kok_depo.firma_guncelle(f["id"], kapso_numara_id=numara or None)
+    if f["id"] == TEST_FIRMASI and f.get("kapso_numara_id") and numara != f["kapso_numara_id"]:
+        return JSONResponse({"hata": "Test firmasının numarası değiştirilemez."}, status_code=409)
+    alanlar = {"kapso_waba_id": None, "baglanti_turu": None, "baglanti_durumu": None, "baglanti_tarihi": None, "whatsapp_numara": None}
+    if numara and numara == f.get("kapso_numara_id"):
+        alanlar = {}  # aynı numara: değişiklik yok
+    elif numara and ayar.KAPSO_API_KEY:
+        # numara Kapso projesinde olmalı, başka bir firmanın Kapso müşterisine ait olmamalı; mesaj webhook'u kurulmadan yazılmaz
+        try:
+            n = kapso.numara_bul(ayar.KAPSO_API_KEY, numara)
+        except Exception as e:
+            return JSONResponse({"hata": f"Kapso'ya ulaşılamadı: {type(e).__name__}. Numara bağlanmadı."}, status_code=502)
+        if not n:
+            return _dogrulama_cevabi(DogrulamaHatasi({"kapso_numara_id": "Bu numara Kapso projesinde bulunamadı."}))
+        sahip_musteri = kapso.numara_musterisi(n)
+        if sahip_musteri and sahip_musteri != f.get("kapso_musteri_id"):
+            return _dogrulama_cevabi(DogrulamaHatasi({"kapso_numara_id": "Bu numara Kapso'da başka bir müşteri kaydına bağlı."}))
+        try:
+            kapso.webhook_kur(ayar.KAPSO_API_KEY, numara, f"{ayar.PANEL_ADRESI or str(request.base_url).rstrip('/')}/webhook/kapso",
+                              ayar.KAPSO_WEBHOOK_SECRET)
+        except Exception as e:
+            kok_depo.log("firma_numara", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"webhook kurulamadı: {e}")
+            return JSONResponse({"hata": "Numaraya mesaj adresi kurulamadı, numara bağlanmadı. Biraz sonra tekrar deneyin."}, status_code=502)
+        alanlar = {**_baglanti_alanlari(n), "whatsapp_numara": kapso.numara_ozeti(n)["numara"] or None}
+    elif numara:
+        alanlar = {"baglanti_durumu": "bagli", "baglanti_tarihi": _tr_simdi().isoformat(timespec="seconds")}
+    kok_depo.firma_guncelle(f["id"], kapso_numara_id=numara or None, **alanlar)
     baglamlar.unut(f["id"])
     kok_depo.log("firma_numara", {"firma": f["id"], "yonetici": kul["eposta"]}, numara or "kaldirildi")
     return _firma_ozeti(kok_depo.firma_al(f["id"]))
@@ -1504,7 +1655,10 @@ def yonetim_baglanti_linki(firma_id: str, request: Request, kul: dict = Depends(
     f = _firma_bul(firma_id)
     donus = ayar.PANEL_ADRESI or str(request.base_url).rstrip("/")
     try:
-        d = kapso.baglanti_linki(ayar.KAPSO_API_KEY, f["ad"], f["id"], donus)
+        d = kapso.baglanti_linki(ayar.KAPSO_API_KEY, f["ad"], f["id"], donus, musteri_id=f.get("kapso_musteri_id"))
+    except kapso.CiftMusteri as e:
+        kok_depo.log("baglanti_linki", {"firma": f["id"]}, None, hata=str(e))
+        return JSONResponse({"hata": f"{e} Fazla kaydı Kapso panelinden silin, sonra tekrar deneyin."}, status_code=409)
     except Exception as e:
         kok_depo.log("baglanti_linki", {"firma": f["id"]}, None, hata=f"{type(e).__name__}: {e}")
         return JSONResponse({"hata": "Bağlantı linki üretilemedi. Kapso anahtarını kontrol edin."}, status_code=502)
@@ -1526,6 +1680,20 @@ def yonetim_kapso_numaralari(firma_id: str, kul: dict = Depends(orkeflow_yetki))
     uygun = [n for n in liste if f["kapso_musteri_id"] and _musteri(n) == f["kapso_musteri_id"]]
     return {"numaralar": [{"phone_number_id": n.get("phone_number_id"), "numara": n.get("display_phone_number") or n.get("phone_number"),
                            "tur": n.get("kind")} for n in uygun]}
+
+
+@app.post("/yonetim/kapso/olay-bildirimi")
+def yonetim_kapso_olay_bildirimi(request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """Kapso'da proje düzeyinde webhook: numara bağlanınca/kopunca /webhook/kapso/proje'ye haber gelir. Bir kez kurulur;
+    tekrar basmak yeni kayıt açmaz."""
+    adres = f"{ayar.PANEL_ADRESI or str(request.base_url).rstrip('/')}/webhook/kapso/proje"
+    try:
+        d = kapso.proje_webhook_kur(ayar.KAPSO_API_KEY, adres, ayar.KAPSO_WEBHOOK_SECRET)
+    except Exception as e:
+        kok_depo.log("kapso_olay_bildirimi", {"yonetici": kul["eposta"]}, None, hata=f"{type(e).__name__}: {e}")
+        return JSONResponse({"hata": f"Kapso'da kurulamadı: {e}"}, status_code=502)
+    kok_depo.log("kapso_olay_bildirimi", {"yonetici": kul["eposta"]}, {**d, "adres": adres})
+    return {**d, "adres": adres}
 
 
 @app.post("/yonetim/firmalar/{firma_id}/gec")

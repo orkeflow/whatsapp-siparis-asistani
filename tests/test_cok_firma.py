@@ -41,6 +41,10 @@ def sistem(monkeypatch):
     kayit = Kayit()
     from app.mesajlasma import KapsoGonderici
     monkeypatch.setattr(KapsoGonderici, "_gonder", lambda self, govde: kayit.giden.append((self.numara_id, govde)) or "wamid.giden")
+    # yöneticinin elle bağladığı numara Kapso'da denetlenir: testlerde Kapso'ya gidilmez, numara projede müşterisiz görünür
+    from app import kapso
+    monkeypatch.setattr(kapso, "numara_bul", lambda anahtar, pid: {"phone_number_id": pid, "kind": "production"})
+    monkeypatch.setattr(kapso, "webhook_kur", lambda anahtar, pid, adres, gizli: {"id": "wh-" + pid, "yeni": True})
     yon = TestClient(main.app, base_url="https://test")
     assert yon.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/iki-asama"
     assert yon.get("/yonetim", follow_redirects=False).headers["location"] == "/iki-asama"  # kodsuz yönetim yok

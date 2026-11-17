@@ -441,6 +441,7 @@ const WA_DURUM = {
   kapso_hatasi: "WhatsApp tarafına şu an ulaşılamıyor. Birkaç dakika sonra yeniden deneyin.",
   link_yok: "Önce \"WhatsApp numaramı bağla\" düğmesine basın.",
 };
+const WA_TUR = {coexistence: "WhatsApp Business uygulamanızla birlikte", dedicated: "yalnız sisteme ayrılmış numara", sandbox: "deneme hattı"};
 let WA_NOT = "";
 
 function whatsappGoster(w) {
@@ -448,13 +449,19 @@ function whatsappGoster(w) {
   if (!w) { kutu.hidden = true; return; }
   kutu.hidden = false;
   const yazi = document.getElementById("wa-yazi"), dugmeler = document.getElementById("wa-dugmeler");
+  if (w.bagli && w.baglanti === "koptu" && !w.test_firmasi) {
+    yazi.textContent = WA_NOT || `${w.numara ? w.numara + " numaranızın" : "Numaranızın"} bağlantısı koptu. Asistan şu an mesajlara cevap veremiyor. "Yeniden bağla" düğmesine basıp aynı numarayla bağlantıyı yenileyin.`;
+    dugmeler.innerHTML = '<span class="rozet uyari">Bağlantı koptu</span><button class="ana" id="wa-bagla">Yeniden bağla</button>';
+    return;
+  }
   if (w.bagli) {
-    yazi.textContent = w.numara ? `Bağlı numara: ${w.numara}. Bayileriniz bu numaraya yazınca asistan cevap verir.`
-      : "WhatsApp numaranız bağlı. Bayileriniz bu numaraya yazınca asistan cevap verir.";
+    const ek = [WA_TUR[w.tur], w.tarih ? `${w.tarih.split("-").reverse().join(".")} tarihinden beri` : ""].filter(Boolean).join(", ");
+    yazi.textContent = (w.numara ? `Bağlı numara: ${w.numara}` : "WhatsApp numaranız bağlı") + (ek ? ` (${ek})` : "") +
+      ". Bayileriniz bu numaraya yazınca asistan cevap verir.";
     dugmeler.innerHTML = '<span class="rozet">Bağlı</span>';
     return;
   }
-  yazi.textContent = WA_NOT || "Bayilerinizin sipariş vereceği WhatsApp numaranızı bağlayın. Düğmeye basınca WhatsApp'ın resmi bağlantı sayfası açılır, Facebook hesabınızla girip numaranızı seçersiniz. Mevcut WhatsApp Business uygulamanızı bırakmanız gerekmez.";
+  yazi.textContent = WA_NOT || "Bayilerinizin sipariş vereceği WhatsApp numaranızı bağlayın. Düğmeye basınca WhatsApp'ın resmi bağlantı sayfası (İngilizce) açılır, Facebook hesabınızla girip iki yoldan birini seçersiniz: mevcut WhatsApp Business uygulamanızı bırakmadan aynı numarayı kullanmak ya da yalnız bu sisteme ayıracağınız bir numara bağlamak.";
   dugmeler.innerHTML = '<button class="ana" id="wa-bagla">WhatsApp numaramı bağla</button>' +
     (w.link_uretildi ? '<button id="wa-kontrol">Bağlantıyı kontrol et</button>' : "");
 }

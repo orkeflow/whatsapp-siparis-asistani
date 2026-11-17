@@ -232,9 +232,11 @@ YEDEK = os.getenv("TEST_YEDEK", "")
 
 
 @pytest.mark.skipif(not YEDEK, reason="TEST_YEDEK yok")
-def test_canli_yedegi_surum_3_e_kayipsiz_tasinir():
+def test_canli_yedegi_son_surume_kayipsiz_tasinir():
     """Canlının yedeği geçici bir veritabanına yüklenir, uygulama canlıdaki gibi (RLS rolü + yönetici adresi) açılır:
-    satır sayıları aynı kalır, yalnız sütun eklenir, bütün firmalar süresiz olur, numaralar değişmez."""
+    satır sayıları aynı kalır, yalnız sütun eklenir, planı olmayan firmalar süresiz olur, numaralar ve Kapso müşteri
+    kayıtları değişmez, numarası olan firmalar 'bagli' sayılır."""
+    from app.depo import SEMA_SURUMU
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "araclar"))
     from yedek_al import yukle
@@ -243,23 +245,27 @@ def test_canli_yedegi_surum_3_e_kayipsiz_tasinir():
     try:
         yukle(YEDEK, _url(ADMIN, vt))
         yedek = json.loads(Path(YEDEK).read_text(encoding="utf-8"))["tablolar"]
-        firmalar_once = {r[0]: r for r in yedek["firmalar"]["satirlar"]}
+        sut = [c["ad"] for c in yedek["firmalar"]["sutunlar"]]
+        firmalar_once = {r[0]: dict(zip(sut, r)) for r in yedek["firmalar"]["satirlar"]}
         for _ in range(2):  # iki kez açmak güvenli
             kok = Depo(_url(ADMIN, vt, rol, sifre), firma_id=None, yonetici_url=_url(ADMIN, vt), rls=True)
             kok.rls_dogrula()
             for f in kok.firmalar():
-                assert f["plan"] == "suresiz" and f["kapso_numara_id"] == firmalar_once[f["id"]][3]
+                once = firmalar_once[f["id"]]
+                assert f["plan"] == (once.get("plan") or "suresiz")
+                assert f["kapso_numara_id"] == once["kapso_numara_id"] and f["kapso_musteri_id"] == once["kapso_musteri_id"]
+                assert f["baglanti_durumu"] == (once.get("baglanti_durumu") or ("bagli" if once["kapso_numara_id"] else None))
             assert all(k["iki_asama_acik"] is False for k in kok.kullanicilar())
             kok._b.con.close()
         con = _ham(_url(ADMIN, vt))
         cur = con.cursor()
         for t, v in yedek.items():
             cur.execute(f"SELECT COUNT(*) FROM {t}")
-            beklenen = len(v["satirlar"]) + (1 if t == "sema_surumu" else 0)
+            beklenen = len(v["satirlar"]) + (1 if t == "sema_surumu" else 0)  # yalnız yeni sürüm satırı eklenir
             if t != "islem_log":  # açılışta yeni log satırı yazılabilir
                 assert cur.fetchone()[0] == beklenen, t
         cur.execute("SELECT MAX(surum) FROM sema_surumu")
-        assert cur.fetchone()[0] == 3
+        assert cur.fetchone()[0] == SEMA_SURUMU
         con.close()
     finally:
         _yonetici_komut(f"DROP DATABASE IF EXISTS {vt} WITH (FORCE)", f"DROP ROLE IF EXISTS {rol}")

@@ -95,6 +95,12 @@
     <div id="liste"><div class="bos">Yükleniyor...</div></div>
   </section>
   <section>
+    <h2>Kapso bağlantı haberleri</h2>
+    <p class="kucuk">Müşteri numarasını bağlayınca, numara kopunca ya da yeniden bağlanınca Kapso sisteme haber verir; numara firmaya kendiliğinden bağlanır.
+      Bir kez açılır, yeniden basmak yeni kayıt açmaz.</p>
+    <button type="button" id="kapso-olay">Kapso bağlantı haberlerini aç</button>
+  </section>
+  <section>
     <h2>Son sistem hataları</h2>
     <div class="hatalar" id="hatalar"></div>
   </section>
@@ -198,8 +204,11 @@ function abonelikRozeti(a) {
 function firmaKarti(f) {
   const durum = f.durum === "aktif" ? '<span class="rozet">Aktif</span>' : '<span class="rozet kirmizi">Durduruldu</span>';
   const w = f.whatsapp || {};
-  const numara = f.kapso_numara_id ? `<span class="rozet">WhatsApp bağlı${w.numara ? " · " + esc(w.numara) : ""}</span>`
-    : `<span class="rozet uyari">WhatsApp bağlı değil${w.link_uretildi ? " · link açıldı" : ""}</span>`;
+  const tur = {coexistence: "uygulamayla birlikte", dedicated: "ayrı numara", sandbox: "deneme hattı"}[w.tur] || "";
+  const numara = !f.kapso_numara_id ? `<span class="rozet uyari">WhatsApp bağlı değil${w.link_uretildi ? " · link açıldı" : ""}</span>`
+    : w.baglanti === "koptu" ? `<span class="rozet uyari">WhatsApp bağlantısı koptu${w.numara ? " · " + esc(w.numara) : ""}</span>`
+    : `<span class="rozet">WhatsApp bağlı${w.numara ? " · " + esc(w.numara) : ""}${tur ? " · " + tur : ""}</span>`;
+  const waba = w.waba ? `<span class="rozet soluk" title="WhatsApp işletme hesabı kimliği">WABA ${esc(w.waba)}</span>` : "";
   const test = w.test_firmasi;
   const kullanicilar = f.kullanicilar.map(k => `
     <div class="kullanici${k.aktif ? "" : " pasif"}">
@@ -213,7 +222,7 @@ function firmaKarti(f) {
     </div>`).join("");
   return `<div class="firma" data-firma="${esc(f.id)}">
     <div class="bas"><span><b>${esc(f.ad)}</b> <code>${esc(f.id)}</code></span>
-      <span class="bilgiler">${durum}${abonelikRozeti(f.abonelik)}${numara}<span class="rozet soluk">Bugün ${f.bugun_siparis ?? "?"} sipariş</span>
+      <span class="bilgiler">${durum}${abonelikRozeti(f.abonelik)}${numara}${waba}<span class="rozet soluk">Bugün ${f.bugun_siparis ?? "?"} sipariş</span>
         <span class="rozet soluk">${f.bayi_sayisi ?? "?"} bayi · ${f.urun_sayisi ?? "?"} ürün</span></span></div>
     <div class="eylemler">
       <button type="button" class="ana" data-eylem="gec">Panelini aç</button>
@@ -333,6 +342,15 @@ const ESLESME = {
   webhook_hatasi: () => "Numaraya mesaj adresi kurulamadı, numara bağlanmadı. Biraz sonra tekrar deneyin.",
   kapso_hatasi: () => "Kapso'ya ulaşılamadı. Biraz sonra tekrar deneyin.",
 };
+
+document.getElementById("kapso-olay").addEventListener("click", async e => {
+  e.target.disabled = true;
+  try {
+    const v = await istek("/yonetim/kapso/olay-bildirimi", {});
+    sonucGoster("Kapso bağlantı haberleri", `<p>${v.yeni ? "Açıldı." : "Zaten açık."} Haberler şu adrese gelir:</p><p><code>${esc(v.adres)}</code></p>`);
+  } catch (h) { sonucGoster("Kapso bağlantı haberleri", `<p>${esc(h.message)}</p>`); }
+  finally { e.target.disabled = false; }
+});
 
 // firma kartındaki düğmeler
 document.getElementById("liste").addEventListener("click", async e => {

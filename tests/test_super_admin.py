@@ -36,10 +36,14 @@ class KapsoTaklit:
         monkeypatch.setattr(kapso, "baglanti_linki", self._link)
         monkeypatch.setattr(kapso, "musteri_numaralari", lambda anahtar, musteri: [n for n in self.numaralar if n["customer_id"] == musteri])
         monkeypatch.setattr(kapso, "webhook_kur", self._webhook)
+        monkeypatch.setattr(kapso, "numara_bul", lambda anahtar, pid: next(
+            (n for n in self.numaralar if n["phone_number_id"] == pid), None))
+        self.yeniden = []
 
-    def _link(self, anahtar, ad, kisa_ad, donus):
+    def _link(self, anahtar, ad, kisa_ad, donus, musteri_id=None, yeniden_numara=None):
         self.linkler.append((kisa_ad, donus))
-        return {"musteri_id": "mus-" + kisa_ad, "url": f"https://kapso.test/kur/{kisa_ad}", "son": "2026-12-16T00:00:00Z"}
+        self.yeniden.append(yeniden_numara)
+        return {"musteri_id": musteri_id or "mus-" + kisa_ad, "url": f"https://kapso.test/kur/{kisa_ad}", "son": "2026-12-16T00:00:00Z"}
 
     def _webhook(self, anahtar, numara_id, adres, gizli):
         if self.webhook_hatasi:
@@ -163,6 +167,15 @@ def test_abonelik_islemleri(sistem):
 def test_test_firmasi_suresiz_ve_numarasi_degismez(sistem, monkeypatch):
     taklit = KapsoTaklit(monkeypatch)
     _firma_ac(sistem, "orkeflow-test", "test@orkeflow.test")
+    # Kapso'daki deneme hattı: hiçbir müşteriye bağlı değil
+    taklit.numaralar = [{"customer_id": None, "phone_number_id": "597907523413541", "kind": "sandbox", "business_account_id": "2102230076919824"}]
+    assert sistem.yon.post("/yonetim/firmalar/orkeflow-test/numara", json={"kapso_numara_id": "597907523413541"}).status_code == 200
+    w = sistem.main.kok_depo.firma_al("orkeflow-test")
+    assert (w["kapso_waba_id"], w["baglanti_turu"], w["baglanti_durumu"]) == ("2102230076919824", "sandbox", "bagli")
+    taklit.webhooklar.clear()
+    # test firmasının numarası elle de değiştirilemez ya da kaldırılamaz
+    assert sistem.yon.post("/yonetim/firmalar/orkeflow-test/numara", json={"kapso_numara_id": "1234567"}).status_code == 409
+    assert sistem.yon.post("/yonetim/firmalar/orkeflow-test/numara", json={"kapso_numara_id": ""}).status_code == 409
     assert sistem.yon.post("/yonetim/firmalar/orkeflow-test/numara", json={"kapso_numara_id": "597907523413541"}).status_code == 200
     # planı yanlışlıkla deneme olsa ve süresi geçse bile test firması süresizdir
     sistem.main.kok_depo.firma_guncelle("orkeflow-test", plan="deneme", deneme_bitis="2020-01-01")
@@ -279,7 +292,8 @@ def test_surum_2_den_3_e_goc_yalniz_ekler(tmp_path):
     k = d.kullanici_eposta("test@orkeflow.test")
     assert k["sifre_ozeti"] == "ozet" and k["iki_asama_acik"] is False and k["firma_id"] == "orkeflow-test"
     con = sqlite3.connect(yol)
-    assert [r[0] for r in con.execute("SELECT surum FROM sema_surumu ORDER BY surum")] == [2, 3]
+    assert [r[0] for r in con.execute("SELECT surum FROM sema_surumu ORDER BY surum")] == [2, 4]
+    assert test["baglanti_durumu"] == "bagli" and d.firma_al("baska")["baglanti_durumu"] is None
     con.close()
 
 

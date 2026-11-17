@@ -23,7 +23,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 3
+SEMA_SURUMU = 4
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -37,7 +37,11 @@ CREATE TABLE IF NOT EXISTS firmalar (
     plan TEXT,
     deneme_bitis TEXT,
     abonelik_bitis TEXT,
-    whatsapp_numara TEXT
+    whatsapp_numara TEXT,
+    kapso_waba_id TEXT,
+    baglanti_turu TEXT,
+    baglanti_durumu TEXT,
+    baglanti_tarihi TEXT
 );
 CREATE TABLE IF NOT EXISTS kullanicilar (
     id {ID},
@@ -369,6 +373,23 @@ def _goc_2_3(con, pg: bool) -> None:
     _toplu(con, pg, k)
 
 
+# sürüm 4: WhatsApp bağlantısının ayrıntısı. kapso_waba_id: işletme hesabı (WABA) kimliği;
+# baglanti_turu: coexistence (WhatsApp Business uygulamasıyla birlikte) | dedicated (yalnız sisteme ayrılmış) | sandbox;
+# baglanti_durumu: bagli | koptu (Kapso'dan gelen olaya göre). Yalnız sütun eklenir.
+_EK_SUTUNLAR_4 = {"firmalar": (("kapso_waba_id", "TEXT"), ("baglanti_turu", "TEXT"), ("baglanti_durumu", "TEXT"),
+                               ("baglanti_tarihi", "TEXT"))}
+
+
+def _goc_3_4(con, pg: bool) -> None:
+    """Sürüm 3 → 4. Numarası bağlı firmalar 'bagli' sayılır; numara kimliği ve diğer alanlar değişmez."""
+    k = []
+    for t, sutunlar in _EK_SUTUNLAR_4.items():
+        var = _sutunlar(con, pg, t)
+        k += [f"ALTER TABLE {t} ADD COLUMN {ad} {tur}" for ad, tur in sutunlar if ad not in var]
+    k.append("UPDATE firmalar SET baglanti_durumu = 'bagli' WHERE kapso_numara_id IS NOT NULL AND baglanti_durumu IS NULL")
+    _toplu(con, pg, k)
+
+
 def _rls_kur(con, uygulama_rolu: str | None, uygulama_sifresi: str | None) -> None:
     """Çok firmalı Postgres: uygulama rolü, yetkiler ve her veri tablosunda firma izolasyonu politikası."""
     k = []
@@ -409,6 +430,8 @@ def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None,
         _goc_1_2(con, pg)
     if (surum or 0) < 3:
         _goc_2_3(con, pg)
+    if (surum or 0) < 4:
+        _goc_3_4(con, pg)
     _toplu(con, pg, _komutlar(_SEMA, pg))
     if (surum or 0) < SEMA_SURUMU:
         _toplu(con, pg, [f"INSERT INTO sema_surumu (surum, uygulandi) VALUES ({SEMA_SURUMU}, '{_simdi()}') ON CONFLICT (surum) DO NOTHING"])
@@ -499,7 +522,8 @@ class Depo:
         return self._calistir("SELECT * FROM firmalar WHERE kapso_numara_id = ?", (numara_id,), getir="bir")
 
     def firma_guncelle(self, firma_id: str, **alanlar) -> None:
-        izinli = {"ad", "durum", "kapso_numara_id", "kapso_musteri_id", "plan", "deneme_bitis", "abonelik_bitis", "whatsapp_numara"}
+        izinli = {"ad", "durum", "kapso_numara_id", "kapso_musteri_id", "plan", "deneme_bitis", "abonelik_bitis", "whatsapp_numara",
+                  "kapso_waba_id", "baglanti_turu", "baglanti_durumu", "baglanti_tarihi"}
         if not alanlar or set(alanlar) - izinli:
             raise ValueError("geçersiz firma alanı")
         atama = ", ".join(f"{a} = ?" for a in alanlar)
