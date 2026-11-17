@@ -68,7 +68,7 @@ GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8")
 YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8")
 oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE)  # çok firmada yalnız deneme sınırı için kullanılır
 TEST_FIRMASI = "orkeflow-test"   # telefon testlerinin firması: süresiz, numarası yeni akışlarla değişmez
-DENEME_GUN = 14
+DENEME_SAAT = 336   # 14 gün; firma başına bir kez, yalnız Orkeflow yöneticisi başlatır
 
 
 def _yonetici_hesabi_kur() -> None:
@@ -230,7 +230,7 @@ def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guven
     f = kok_depo.firma_al(firma_id) if firma_id else None
     if not f:
         raise FirmaSecilmeli()
-    if kul["rol"] != "orkeflow" and request.method not in ("GET", "HEAD") and not _abonelik(f)["aktif"]:
+    if kul["rol"] != "orkeflow" and request.method not in ("GET", "HEAD") and not _abonelik(f)["yazilir"]:
         raise AbonelikBitti()
     return Erisim("yonetici" if kul["rol"] == "orkeflow" else "musteri", baglamlar.al(firma_id), kul)
 
@@ -1316,20 +1316,35 @@ def _tr_simdi() -> datetime:
     return datetime.now(ZoneInfo(ayar.SAAT_DILIMI)).replace(tzinfo=None)
 
 
+def _bitis_ani(bitis) -> datetime | None:
+    """Bitiş anı. Saatli değer olduğu gibi; yalnız tarih ise o günün sonu (eski kayıtlar ve ücretli üyelik)."""
+    b = str(bitis or "")
+    try:
+        return datetime.fromisoformat(b) if len(b) > 10 else datetime.combine(date.fromisoformat(b) + timedelta(days=1), datetime.min.time())
+    except ValueError:
+        return None
+
+
 def _abonelik(f: dict) -> dict:
-    """Firmanın planı ve süresi. Süre okunurken hesaplanır; bitiş günü dahil kullanılır.
+    """Firmanın planı ve süresi. Süre her okumada kayıttaki bitiş anından hesaplanır; sayfa yenilemesi ya da sunucunun
+    yeniden başlaması etkilemez. Planlar: baslamadi (deneme başlatılmadı: panel açık, asistan cevap vermez), deneme,
+    aktif (ücretli, bitiş tarihli), suresiz. aktif: asistan çalışır; yazilir: müşteri panelde değişiklik yapabilir.
     Plan yoksa (eski firma) ya da tarih okunamıyorsa firma kesilmez."""
     plan = f.get("plan") or "suresiz"
     if f.get("id") == TEST_FIRMASI:
         plan = "suresiz"
     bitis = f.get("deneme_bitis") if plan == "deneme" else f.get("abonelik_bitis") if plan == "aktif" else None
-    kalan = None
-    if bitis:
-        try:
-            kalan = (date.fromisoformat(str(bitis)[:10]) - _tr_simdi().date()).days
-        except ValueError:
-            kalan = None
-    return {"plan": plan, "bitis": str(bitis)[:10] if bitis else None, "kalan_gun": kalan, "aktif": kalan is None or kalan >= 0}
+    kalan_gun = kalan_saat = None
+    an = _bitis_ani(bitis) if bitis else None
+    if an:
+        sn = (an - _tr_simdi()).total_seconds()
+        kalan_gun = int(sn // 86400)
+        kalan_saat = int(sn % 86400 // 3600) if sn > 0 else 0
+    aktif = plan != "baslamadi" and (kalan_gun is None or kalan_gun >= 0)
+    return {"plan": plan, "baslangic": f.get("deneme_baslangic") if plan == "deneme" else None,
+            "bitis": str(bitis) if bitis else None, "kalan_gun": kalan_gun, "kalan_saat": kalan_saat,
+            "aktif": aktif, "yazilir": aktif or plan == "baslamadi",
+            "deneme_kullanildi": bool(f.get("deneme_baslangic")) or plan == "deneme"}
 
 
 def _whatsapp_durumu(f: dict) -> dict:
@@ -1510,6 +1525,9 @@ async def yonetim_firma_ac(request: Request, kul: dict = Depends(orkeflow_yetki)
             hatalar["id"] = "Kısa ad 2-40 karakter; küçük harf, rakam ve tire olmalı (örnek: akdeniz-gida)."
         elif kok_depo.firma_al(fid):
             hatalar["id"] = "Bu kısa adla bir firma zaten var."
+        elif kok_depo.silinmis_mi(fid):
+            # Kapso'daki eski müşteri kaydının External ID'si bu kısa ad; yeni firma o kaydı ve numarasını devralmasın
+            hatalar["id"] = "Bu kısa ad silinmiş bir firmaya aitti, yeniden kullanılamaz. Başka bir kısa ad seçin."
         if not 2 <= len(ad) <= 80:
             hatalar["ad"] = "Firma adı 2 ile 80 karakter arasında olmalı."
         if hatalar:
@@ -1517,15 +1535,14 @@ async def yonetim_firma_ac(request: Request, kul: dict = Depends(orkeflow_yetki)
         eposta, yetkili = _yeni_kullanici_dogrula(g)
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    kok_depo.firma_ekle(fid, ad, plan="deneme", deneme_bitis=(_tr_simdi() + timedelta(days=DENEME_GUN)).strftime("%Y-%m-%d"))
+    kok_depo.firma_ekle(fid, ad, plan="baslamadi")  # deneme kendiliğinden başlamaz; yönetici başlatır
     d = kok_depo.firma(fid)
     ornek_veri_yukle(d, sadece_ayar_ve_mesaj=True)
     d.ayar_kaydet({"firma_adi": ad, "yetkili_adi": yetkili})
     kok_depo.log("firma_acildi", {"firma": fid, "yonetici": kul["eposta"]}, ad)
     sonuc = _gecici_sifre_ver(None, kok_depo.firma_al(fid), eposta, yetkili, yeni_hesap=True)
     f = kok_depo.firma_al(fid)
-    return {"firma": _firma_ozeti(f), **sonuc, "panel_adresi": f"{ayar.PANEL_ADRESI}/panel" if ayar.PANEL_ADRESI else "/panel",
-            "kalan_gun": _abonelik(f)["kalan_gun"]}
+    return {"firma": _firma_ozeti(f), **sonuc, "panel_adresi": f"{ayar.PANEL_ADRESI}/panel" if ayar.PANEL_ADRESI else "/panel"}
 
 
 @app.post("/yonetim/firmalar/{firma_id}/kullanici")
@@ -1611,7 +1628,8 @@ async def yonetim_firma_numara(firma_id: str, request: Request, kul: dict = Depe
 
 @app.post("/yonetim/firmalar/{firma_id}/abonelik")
 async def yonetim_abonelik(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
-    """islem: uzat (+14 gün deneme), baslat (bitis tarihine kadar abonelik), suresiz. Veri hiçbir durumda silinmez."""
+    """islem: baslat (bitis tarihine kadar ücretli üyelik), suresiz. Deneme burada uzatılamaz (bkz. deneme-baslat).
+    Veri hiçbir durumda silinmez."""
     f = _firma_bul(firma_id)
     if f["id"] == TEST_FIRMASI:
         return JSONResponse({"hata": "Test firması her zaman süresizdir."}, status_code=409)
@@ -1621,12 +1639,8 @@ async def yonetim_abonelik(firma_id: str, request: Request, kul: dict = Depends(
         return _dogrulama_cevabi(e)
     islem, bugun = str(g.get("islem") or ""), _tr_simdi().date()
     if islem == "uzat":
-        try:
-            eski = date.fromisoformat(str(f.get("deneme_bitis") or "")[:10]) if f.get("plan") == "deneme" else bugun
-        except ValueError:
-            eski = bugun
-        alanlar = {"plan": "deneme", "deneme_bitis": (max(eski, bugun) + timedelta(days=DENEME_GUN)).isoformat()}
-    elif islem == "baslat":
+        return JSONResponse({"hata": "Deneme süresi uzatılamaz. Her firmanın tek bir 14 günlük deneme hakkı vardır."}, status_code=409)
+    if islem == "baslat":
         try:
             bitis = date.fromisoformat(str(g.get("bitis") or "")[:10])
         except ValueError:
@@ -1643,6 +1657,143 @@ async def yonetim_abonelik(firma_id: str, request: Request, kul: dict = Depends(
     return _firma_ozeti(kok_depo.firma_al(f["id"]))
 
 
+@app.post("/yonetim/firmalar/{firma_id}/deneme-baslat")
+def yonetim_deneme_baslat(firma_id: str, kul: dict = Depends(orkeflow_yetki)):
+    """14 günlük (336 saat) denemeyi başlatır. Firma başına bir kez: koşullu tek sorgu + veritabanı tetikleyicisi;
+    aynı anda gelen iki istekten yalnız biri yazar. Süre uzatılamaz, yeniden açılamaz."""
+    f = _firma_bul(firma_id)
+    if f["id"] == TEST_FIRMASI:
+        return JSONResponse({"hata": "Test firması her zaman süresizdir."}, status_code=409)
+    if (f.get("plan") or "suresiz") in ("suresiz", "aktif"):
+        return JSONResponse({"hata": "Bu firma ücretli ya da süresiz planda; deneme başlatılamaz."}, status_code=409)
+    baslangic = _tr_simdi().replace(microsecond=0)
+    bitis = baslangic + timedelta(hours=DENEME_SAAT)
+    try:
+        yazildi = kok_depo.deneme_baslat(f["id"], baslangic.isoformat(), bitis.isoformat())
+    except Exception as e:  # tetikleyici reddetti
+        kok_depo.log("deneme_baslat", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"{type(e).__name__}: {e}")
+        yazildi = False
+    if not yazildi:
+        return JSONResponse({"hata": "Bu firmanın deneme hakkı kullanılmış. İkinci deneme başlatılamaz."}, status_code=409)
+    baglamlar.unut(f["id"])
+    kok_depo.log("deneme_baslat", {"firma": f["id"], "yonetici": kul["eposta"]},
+                 {"baslangic": baslangic.isoformat(), "bitis": bitis.isoformat()})
+    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+
+
+BAGLANTI_OLAYLARI = ("baglanti_linki", "numara_esle", "numara_olayi", "firma_numara")
+
+
+@app.get("/yonetim/firmalar/{firma_id}/whatsapp")
+def yonetim_whatsapp(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """WhatsApp bağlantısının tam görünümü: veritabanındaki eşleşme, Kapso'daki kayıt (salt okuma) ve son bağlantı olayları.
+    Kapso'da hiçbir şey değiştirmez; anahtar ve webhook sırrı dönmez."""
+    f = _firma_bul(firma_id)
+    w = _whatsapp_durumu(f)
+    taban = ayar.PANEL_ADRESI or str(request.base_url).rstrip("/")
+    v = {"firma_id": f["id"], "ad": f["ad"], "kapso_musteri_id": f.get("kapso_musteri_id"), "kapso_numara_id": f.get("kapso_numara_id"),
+         "numara": w["numara"], "waba": f.get("kapso_waba_id"), "tur": f.get("baglanti_turu"), "baglanti": w["baglanti"],
+         "tarih": f.get("baglanti_tarihi"), "test_firmasi": w["test_firmasi"], "kapso_hazir": w["kapso_hazir"]}
+    sorunlar, kb = [], {}
+    if ayar.KAPSO_API_KEY:
+        try:
+            kb = kapso.musteri_denetle(ayar.KAPSO_API_KEY, f["id"], f.get("kapso_musteri_id"))
+            if f.get("kapso_musteri_id") and not kb["kayit_var"]:
+                sorunlar.append("Firmadaki Kapso müşteri kaydı Kapso'da bulunamadı.")
+            if kb["external_tutuyor"] is False:
+                sorunlar.append(f"Kapso kaydının External ID'si firma kimliğiyle tutmuyor ({kb['external_id']}).")
+            if kb["ayni_external"] > 1:
+                sorunlar.append(f"Kapso'da bu firma kimliğiyle {kb['ayni_external']} müşteri kaydı var. Fazlası Kapso panelinden silinmeli.")
+            numaralar = kapso.musteri_numaralari(ayar.KAPSO_API_KEY, f["kapso_musteri_id"]) if kb["kayit_var"] else []
+            kb["numaralar"] = [{"phone_number_id": str(n.get("phone_number_id") or ""), **kapso.numara_ozeti(n)} for n in numaralar]
+            if f.get("kapso_numara_id"):
+                kb["webhook_var"] = kapso.numara_webhook_var(ayar.KAPSO_API_KEY, f["kapso_numara_id"], f"{taban}/webhook/kapso")
+                if not kb["webhook_var"]:
+                    sorunlar.append("Numarada mesaj adresi kurulu değil; bayi mesajları bu sisteme düşmez.")
+                if not w["test_firmasi"] and f["kapso_numara_id"] not in {n["phone_number_id"] for n in kb["numaralar"]}:
+                    sorunlar.append("Bağlı numara Kapso'da bu firmanın müşteri kaydında görünmüyor.")
+            elif len(numaralar) > 1:
+                sorunlar.append("Kapso'da bu firmaya ait birden çok numara var; hangisinin bağlanacağına karar verilmeli.")
+        except Exception as e:
+            kb["hata"] = f"Kapso'ya ulaşılamadı ({type(e).__name__}). Bilgiler yalnız kayıtlarımızdan."
+    v["kapso"] = kb
+    v["sorunlar"] = sorunlar
+    v["durum"] = ("koptu" if w["baglanti"] == "koptu" else "bagli") if w["bagli"] else "bekliyor" if f.get("kapso_musteri_id") else "baslanmadi"
+    v["olaylar"] = [{"tarih": r["tarih"], "adim": r["adim"], "hata": r["hata"], "cikti": (r["cikti"] or "")[:200] if not r["hata"] else ""}
+                    for r in kok_depo.sistem_olaylari(BAGLANTI_OLAYLARI, f["id"])]
+    return v
+
+
+DISA_AKTARMA_DK = 30   # silmeden önce verilerin en geç bu kadar dakika önce indirilmiş olması gerekir
+
+
+def _silme_engelleri(f: dict) -> list[str]:
+    e = []
+    if f["id"] == TEST_FIRMASI:
+        e.append("Test firması silinemez.")
+    if f["durum"] != "durduruldu":
+        e.append("Önce firmayı durdurun.")
+    return e
+
+
+def _disa_aktarildi(firma_id: str) -> bool:
+    sinir = (_tr_simdi() - timedelta(minutes=DISA_AKTARMA_DK)).isoformat(timespec="seconds")
+    return any(str(r["tarih"]) >= sinir for r in kok_depo.sistem_olaylari(("firma_disa_aktarildi",), firma_id, limit=5))
+
+
+def _kapso_kalanlar(f: dict) -> dict:
+    return {"musteri_id": f.get("kapso_musteri_id"), "numara_id": f.get("kapso_numara_id"), "numara": f.get("whatsapp_numara")}
+
+
+@app.get("/yonetim/firmalar/{firma_id}/silme-onizleme")
+def yonetim_silme_onizleme(firma_id: str, kul: dict = Depends(orkeflow_yetki)):
+    f = _firma_bul(firma_id)
+    return {"id": f["id"], "ad": f["ad"], "sayimlar": kok_depo.firma_sayimlari(f["id"]), "engeller": _silme_engelleri(f),
+            "disa_aktarildi": _disa_aktarildi(f["id"]), "kapso": _kapso_kalanlar(f)}
+
+
+@app.get("/yonetim/firmalar/{firma_id}/disa-aktar")
+def yonetim_disa_aktar(firma_id: str, kul: dict = Depends(orkeflow_yetki)):
+    """Firmanın bütün verisi tek dosyada (müşteriye teslim ve silmeden önceki güvence). Şifreler ve sırlar dosyada yok."""
+    f = _firma_bul(firma_id)
+    govde = json.dumps(kok_depo.firma_disa_aktar(f["id"]), ensure_ascii=False, default=str, indent=1)
+    kok_depo.log("firma_disa_aktarildi", {"firma": f["id"], "yonetici": kul["eposta"]}, {"bayt": len(govde)})
+    ad = f"{f['id']}_veriler_{_tr_simdi().strftime('%Y-%m-%d')}.json"
+    return Response(govde, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{ad}"',
+                                                                   "Cache-Control": "no-store"})
+
+
+@app.post("/yonetim/firmalar/{firma_id}/sil")
+async def yonetim_firma_sil(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """Firmayı ve bütün verisini kalıcı siler. Engeller sunucuda: test firması değil, durdurulmuş, son 30 dakikada
+    verileri indirilmiş, adı birebir yazılmış, KALICI onayı verilmiş. Silme tek işlemdir; yarıda kalırsa hiçbir şey silinmez.
+    Kapso'daki müşteri kaydına ve numaraya dokunulmaz."""
+    f = _firma_bul(firma_id)
+    try:
+        g = await _govde(request)
+    except DogrulamaHatasi as e:
+        return _dogrulama_cevabi(e)
+    engeller = _silme_engelleri(f)
+    if engeller:
+        return JSONResponse({"hata": " ".join(engeller)}, status_code=409)
+    if not _disa_aktarildi(f["id"]):
+        return JSONResponse({"hata": f"Önce firmanın verilerini indirin (son {DISA_AKTARMA_DK} dakika içinde)."}, status_code=409)
+    if str(g.get("onay_adi") or "").strip() != f["ad"]:
+        return _dogrulama_cevabi(DogrulamaHatasi({"onay_adi": "Firma adını birebir yazın."}))
+    if g.get("onay") != "KALICI":
+        return _dogrulama_cevabi(DogrulamaHatasi({"onay": "Kalıcı silme onaylanmadı."}))
+    try:
+        sayim = kok_depo.firma_sil(f["id"], kul["eposta"])
+    except Exception as e:
+        kok_depo.log("firma_sil", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"{type(e).__name__}: {e}")
+        return JSONResponse({"hata": "Silme tamamlanamadı. Hiçbir veri silinmedi."}, status_code=500)
+    baglamlar.unut(f["id"])
+    _link_istekleri.pop(f["id"], None)
+    if kok_depo.firma_al(f["id"]):
+        return JSONResponse({"hata": "Silme doğrulanamadı: firma kaydı hala duruyor."}, status_code=500)
+    return {"silindi": True, "id": f["id"], "ad": f["ad"], "sayimlar": sayim, "kapso": _kapso_kalanlar(f)}
+
+
 @app.post("/yonetim/firmalar/{firma_id}/numara-esle")
 def yonetim_numara_esle(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
     f = _firma_bul(firma_id)
@@ -1653,9 +1804,13 @@ def yonetim_numara_esle(firma_id: str, request: Request, kul: dict = Depends(ork
 @app.post("/yonetim/firmalar/{firma_id}/baglanti-linki")
 def yonetim_baglanti_linki(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
     f = _firma_bul(firma_id)
+    koptu = bool(f.get("kapso_numara_id")) and f.get("baglanti_durumu") == "koptu"
+    if f["id"] == TEST_FIRMASI or (f.get("kapso_numara_id") and not koptu):
+        return JSONResponse({"hata": "Bu firmanın numarası bağlı. Yeni kurulum linki yalnız bağlantı koparsa açılır."}, status_code=409)
     donus = ayar.PANEL_ADRESI or str(request.base_url).rstrip("/")
     try:
-        d = kapso.baglanti_linki(ayar.KAPSO_API_KEY, f["ad"], f["id"], donus, musteri_id=f.get("kapso_musteri_id"))
+        d = kapso.baglanti_linki(ayar.KAPSO_API_KEY, f["ad"], f["id"], donus, musteri_id=f.get("kapso_musteri_id"),
+                                 yeniden_numara=_e164(f.get("whatsapp_numara")) if koptu else None)
     except kapso.CiftMusteri as e:
         kok_depo.log("baglanti_linki", {"firma": f["id"]}, None, hata=str(e))
         return JSONResponse({"hata": f"{e} Fazla kaydı Kapso panelinden silin, sonra tekrar deneyin."}, status_code=409)

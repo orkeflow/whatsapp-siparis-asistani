@@ -23,7 +23,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 4
+SEMA_SURUMU = 5
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -41,7 +41,15 @@ CREATE TABLE IF NOT EXISTS firmalar (
     kapso_waba_id TEXT,
     baglanti_turu TEXT,
     baglanti_durumu TEXT,
-    baglanti_tarihi TEXT
+    baglanti_tarihi TEXT,
+    deneme_baslangic TEXT
+);
+CREATE TABLE IF NOT EXISTS silinen_firmalar (
+    id TEXT PRIMARY KEY,
+    ad TEXT NOT NULL,
+    silindi TEXT NOT NULL,
+    yonetici TEXT,
+    sayimlar TEXT
 );
 CREATE TABLE IF NOT EXISTS kullanicilar (
     id {ID},
@@ -280,6 +288,45 @@ class _Baglanti:
                     raise
 
 
+    def firma_sil(self, firma_id: str, sistem_satirlari: list[tuple[str, tuple]]) -> dict[str, int]:
+        """Firmanın bütün satırlarını TEK işlemde siler. RLS açıkken işlem boyunca app.firma_id silinen firmadır, veritabanı
+        başka firmanın satırını göstermez. Sonunda sayımlar yeniden okunur; bir satır bile kalırsa ya da herhangi bir adım
+        hata verirse işlem geri alınır ve hiçbir şey silinmemiş olur. sistem_satirlari (mezar kaydı, denetim logu) aynı
+        işlemde, firma seçimi boşaltıldıktan sonra yazılır. Tablo başına silinen satır sayısını döner."""
+        with self.kilit:
+            con = self.baglan()
+            cur = con.cursor()
+            try:
+                if not self.pg:
+                    cur.execute("BEGIN")
+                if self.rls:
+                    cur.execute("SELECT set_config('app.firma_id', ?, true)", (firma_id,))
+                cur.execute("SELECT durum FROM firmalar WHERE id = ?" + (" FOR UPDATE" if self.pg else ""), (firma_id,))
+                r = cur.fetchone()
+                if not r:
+                    raise LookupError("firma bulunamadı")
+                sayim = {}
+                for t in list(VERI_TABLOLARI) + ["kullanicilar"]:
+                    cur.execute(f"DELETE FROM {t} WHERE firma_id = ?", (firma_id,))
+                    sayim[t] = max(cur.rowcount, 0)
+                cur.execute("DELETE FROM firmalar WHERE id = ?", (firma_id,))
+                if cur.rowcount != 1:
+                    raise RuntimeError("firma kaydı silinemedi")
+                for t in list(VERI_TABLOLARI) + ["kullanicilar", "firmalar"]:
+                    cur.execute(f"SELECT COUNT(*) FROM {t} WHERE {'id' if t == 'firmalar' else 'firma_id'} = ?", (firma_id,))
+                    if cur.fetchone()[0]:
+                        raise RuntimeError(f"{t} tablosunda satır kaldı")
+                if self.rls:
+                    cur.execute("SELECT set_config('app.firma_id', '', true)")
+                for sql, p in sistem_satirlari:
+                    cur.execute(sql, p)
+                con.commit()
+                return sayim
+            except Exception:
+                con.rollback()
+                raise
+
+
 def _toplu(con, pg: bool, komutlar: list[str]) -> None:
     """Komutları tek işlemde çalıştırır (biri hata verirse hiçbiri kalmaz)."""
     cur = con.cursor()
@@ -390,6 +437,48 @@ def _goc_3_4(con, pg: bool) -> None:
     _toplu(con, pg, k)
 
 
+# sürüm 5: firma bazlı tek seferlik deneme ve firma silme. deneme_baslangic bir kez yazılır, bir daha değişmez;
+# o güne kadar denemede olan firmaların hakkı kullanılmış sayılır (bitiş tarihi aynen kalır).
+def _goc_4_5(con, pg: bool) -> None:
+    k = []
+    if "deneme_baslangic" not in _sutunlar(con, pg, "firmalar"):
+        k.append("ALTER TABLE firmalar ADD COLUMN deneme_baslangic TEXT")
+    k.append("UPDATE firmalar SET deneme_baslangic = olusturuldu WHERE plan = 'deneme' AND deneme_baslangic IS NULL")
+    _toplu(con, pg, k)
+
+
+KORUNAN_FIRMA = "orkeflow-test"   # telefon testlerinin firması; veritabanı da silinmesine izin vermez
+
+
+def _tetikleyiciler(con, pg: bool) -> None:
+    """Veritabanı düzeyinde iki kilit: (1) deneme başlangıcı bir kez yazılınca değişmez ya da silinmez;
+    (2) firma kaydı yalnız durdurulmuşsa ve korunan firma değilse silinir. Tekrar kurmak güvenlidir."""
+    if pg:
+        k = [f"""CREATE OR REPLACE FUNCTION firma_kilidi() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.deneme_baslangic IS NOT NULL AND NEW.deneme_baslangic IS DISTINCT FROM OLD.deneme_baslangic THEN
+      RAISE EXCEPTION 'deneme hakki kullanilmis: %', OLD.id;
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.id = '{KORUNAN_FIRMA}' OR OLD.durum <> 'durduruldu' THEN
+    RAISE EXCEPTION 'firma silinemez: %', OLD.id;
+  END IF;
+  RETURN OLD;
+END $$""",
+             "DROP TRIGGER IF EXISTS firma_kilidi ON firmalar",
+             "CREATE TRIGGER firma_kilidi BEFORE UPDATE OR DELETE ON firmalar FOR EACH ROW EXECUTE FUNCTION firma_kilidi()"]
+    else:
+        k = ["""CREATE TRIGGER IF NOT EXISTS firma_deneme_kilidi BEFORE UPDATE OF deneme_baslangic ON firmalar
+WHEN OLD.deneme_baslangic IS NOT NULL AND NEW.deneme_baslangic IS NOT OLD.deneme_baslangic
+BEGIN SELECT RAISE(ABORT, 'deneme hakki kullanilmis'); END""",
+             f"""CREATE TRIGGER IF NOT EXISTS firma_silme_kilidi BEFORE DELETE ON firmalar
+WHEN OLD.id = '{KORUNAN_FIRMA}' OR OLD.durum <> 'durduruldu'
+BEGIN SELECT RAISE(ABORT, 'firma silinemez'); END"""]
+    _toplu(con, pg, k)
+
+
 def _rls_kur(con, uygulama_rolu: str | None, uygulama_sifresi: str | None) -> None:
     """Çok firmalı Postgres: uygulama rolü, yetkiler ve her veri tablosunda firma izolasyonu politikası."""
     k = []
@@ -402,7 +491,8 @@ def _rls_kur(con, uygulama_rolu: str | None, uygulama_sifresi: str | None) -> No
               f"ALTER ROLE {uygulama_rolu} LOGIN PASSWORD '{sifre}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE",
               "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
               f"GRANT USAGE ON SCHEMA public TO {uygulama_rolu}",
-              f"GRANT SELECT, INSERT, UPDATE ON firmalar, kullanicilar TO {uygulama_rolu}",
+              f"GRANT SELECT, INSERT, UPDATE, DELETE ON firmalar, kullanicilar TO {uygulama_rolu}",
+              f"GRANT SELECT, INSERT ON silinen_firmalar TO {uygulama_rolu}",
               f"GRANT SELECT ON sema_surumu TO {uygulama_rolu}",
               f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {uygulama_rolu}"]
     for t in VERI_TABLOLARI:
@@ -432,9 +522,12 @@ def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None,
         _goc_2_3(con, pg)
     if (surum or 0) < 4:
         _goc_3_4(con, pg)
+    if (surum or 0) < 5:
+        _goc_4_5(con, pg)
     _toplu(con, pg, _komutlar(_SEMA, pg))
     if (surum or 0) < SEMA_SURUMU:
         _toplu(con, pg, [f"INSERT INTO sema_surumu (surum, uygulandi) VALUES ({SEMA_SURUMU}, '{_simdi()}') ON CONFLICT (surum) DO NOTHING"])
+    _tetikleyiciler(con, pg)
     if rls and pg:
         _rls_kur(con, uygulama_rolu, uygulama_sifresi)
 
@@ -528,6 +621,56 @@ class Depo:
             raise ValueError("geçersiz firma alanı")
         atama = ", ".join(f"{a} = ?" for a in alanlar)
         self._calistir(f"UPDATE firmalar SET {atama} WHERE id = ?", tuple(alanlar.values()) + (firma_id,))
+
+    def deneme_baslat(self, firma_id: str, baslangic: str, bitis: str) -> bool:
+        """Denemeyi başlatır. Tek koşullu sorgu: plan 'baslamadi' ve başlangıç boşsa yazar. Hak kullanılmışsa ya da aynı anda
+        gelen ikinci istekse hiçbir satır değişmez ve False döner (veritabanı tetikleyicisi de başlangıcın değişmesini engeller)."""
+        r = self._calistir("UPDATE firmalar SET plan = 'deneme', deneme_baslangic = ?, deneme_bitis = ? "
+                           "WHERE id = ? AND plan = 'baslamadi' AND deneme_baslangic IS NULL RETURNING id",
+                           (baslangic, bitis, firma_id), getir="bir")
+        return r is not None
+
+    def silinmis_mi(self, firma_id: str) -> bool:
+        return self._calistir("SELECT 1 AS v FROM silinen_firmalar WHERE id = ?", (firma_id,), getir="bir") is not None
+
+    def firma_sayimlari(self, firma_id: str) -> dict[str, int]:
+        """Firmanın tablo başına satır sayısı (silme önizlemesi). Sayım firma görünümüyle yapılır (RLS)."""
+        d = self.firma(firma_id)
+        sayim = {t: int(d._calistir(f"SELECT COUNT(*) AS n FROM {t} WHERE firma_id = ?", (firma_id,), getir="bir")["n"])
+                 for t in VERI_TABLOLARI}
+        sayim["kullanicilar"] = len(self.kullanicilar(firma_id=firma_id))
+        return sayim
+
+    def firma_disa_aktar(self, firma_id: str) -> dict:
+        """Firmanın bütün satırları (silmeden önce müşteriye teslim için). Şifre özeti ve doğrulama sırları çıkarılır."""
+        d = self.firma(firma_id)
+        gizli = {"sifre_ozeti", "iki_asama_gizli", "iki_asama_son_adim", "kurtarma_kodlari"}
+        return {"alindi": _simdi(), "firma": self.firma_al(firma_id),
+                "kullanicilar": [{a: v for a, v in k.items() if a not in gizli} for k in self.kullanicilar(firma_id=firma_id)],
+                "tablolar": {t: d._calistir(f"SELECT * FROM {t} WHERE firma_id = ?", (firma_id,), getir="hepsi") for t in VERI_TABLOLARI}}
+
+    def firma_sil(self, firma_id: str, yonetici: str) -> dict[str, int]:
+        """Firmayı ve bütün verisini kalıcı siler (bkz. _Baglanti.firma_sil). Kısa ad mezar kaydına yazılır, bir daha açılamaz.
+        Denetim kaydı sistem loguna düşer; kişisel veri (bayi, sipariş) yazılmaz."""
+        f = self.firma_al(firma_id)
+        if not f:
+            raise LookupError("firma bulunamadı")
+        on = self.firma_sayimlari(firma_id)
+        an = _simdi()
+        yazi = json.dumps(on, ensure_ascii=False)
+        sayim = self._b.firma_sil(firma_id, [
+            ("INSERT INTO silinen_firmalar (id, ad, silindi, yonetici, sayimlar) VALUES (?, ?, ?, ?, ?)", (firma_id, f["ad"], an, yonetici, yazi)),
+            ("INSERT INTO islem_log (firma_id, tarih, adim, girdi, cikti) VALUES (NULL, ?, 'firma_silindi', ?, ?)",
+             (an, json.dumps({"firma": firma_id, "ad": f["ad"], "yonetici": yonetici}, ensure_ascii=False), yazi))])
+        return sayim
+
+    def sistem_olaylari(self, adimlar: tuple[str, ...], anahtar: str, limit: int = 10) -> list[dict]:
+        """Sistem logunda bir firmayı anan son kayıtlar (girdisinde ya da çıktısında "anahtar" geçen)."""
+        yer = ", ".join("?" * len(adimlar))
+        desen = f'%"{anahtar}"%'
+        return self._calistir(
+            f"SELECT tarih, adim, girdi, cikti, hata FROM islem_log WHERE firma_id IS NULL AND adim IN ({yer}) "
+            "AND (girdi LIKE ? OR cikti LIKE ?) ORDER BY id DESC LIMIT ?", tuple(adimlar) + (desen, desen, limit), getir="hepsi")
 
     @staticmethod
     def _kullanici(r: dict | None) -> dict | None:

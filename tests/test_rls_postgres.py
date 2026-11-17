@@ -88,7 +88,7 @@ def test_her_veri_tablosunda_rls_acik_ve_zorunlu(rls):
         assert durum[t] == (True, True), t
         assert t in politikali, t
     # firma verisi tutan ama listede unutulmuş tablo olmamalı
-    kimlik = {"firmalar", "kullanicilar", "sema_surumu"}
+    kimlik = {"firmalar", "kullanicilar", "sema_surumu", "silinen_firmalar"}
     assert set(durum) - kimlik == set(VERI_TABLOLARI)
 
 
@@ -100,7 +100,8 @@ def test_uygulama_rolu_rls_atlayamaz_ve_sema_degistiremez(rls):
     assert cur.fetchone() == [False, False, False, False]
     con.commit()
     for komut in ("CREATE TABLE sizinti (x int)", "ALTER TABLE urunler DISABLE ROW LEVEL SECURITY",
-                  "DROP POLICY firma_izolasyonu ON urunler", "DELETE FROM firmalar"):
+                  "DROP POLICY firma_izolasyonu ON urunler", "DROP TABLE firmalar",
+                  "DROP TRIGGER firma_kilidi ON firmalar", "DELETE FROM sema_surumu"):
         with pytest.raises(pg8000.dbapi.DatabaseError):
             cur.execute(komut)
         con.rollback()
@@ -228,6 +229,33 @@ def test_postgres_eski_veritabani_kayipsiz_tasinir(goc_vt):
     d._b.con.close()
 
 
+def test_firma_silme_rls_ile_yalniz_o_firmayi_siler(rls):
+    """Uygulama rolüyle silme: aktif firma ve test firması veritabanında reddedilir; durdurulan firmanın bütün satırları
+    tek işlemde gider, diğer firmanın hiçbir satırı değişmez. Deneme başlangıcı bir kez yazılınca değişmez."""
+    kok, _, _ = rls
+    _doldur(kok)
+    kok.firma_ekle("orkeflow-test", "Test")
+    b_once = kok.firma_sayimlari("b")
+    for fid in ("a", "orkeflow-test"):
+        with pytest.raises(Exception):
+            kok.firma_sil(fid, "test")  # aktif firma / korunan firma
+    assert kok.firma_al("a") is not None and kok.firma_sayimlari("a")["urunler"] == 1
+    kok.firma_guncelle("a", durum="durduruldu")
+    kok.firma_guncelle("orkeflow-test", durum="durduruldu")
+    with pytest.raises(Exception):
+        kok.firma_sil("orkeflow-test", "test")
+    sayim = kok.firma_sil("a", "test")
+    assert sayim["urunler"] == 1 and sayim["siparisler"] == 1
+    assert kok.firma_al("a") is None and all(n == 0 for n in kok.firma_sayimlari("a").values())
+    assert kok.firma_sayimlari("b") == b_once and kok.silinmis_mi("a")
+    kok.firma_ekle("c", "C", plan="baslamadi")
+    assert kok.deneme_baslat("c", "2026-11-17T10:00:00", "2026-12-01T10:00:00") is True
+    assert kok.deneme_baslat("c", "2026-11-18T10:00:00", "2026-12-02T10:00:00") is False
+    with pytest.raises(Exception):
+        kok._calistir("UPDATE firmalar SET deneme_baslangic = NULL WHERE id = 'c'")
+    assert kok.firma_al("c")["deneme_baslangic"] == "2026-11-17T10:00:00"
+
+
 YEDEK = os.getenv("TEST_YEDEK", "")
 
 
@@ -255,6 +283,8 @@ def test_canli_yedegi_son_surume_kayipsiz_tasinir():
                 assert f["plan"] == (once.get("plan") or "suresiz")
                 assert f["kapso_numara_id"] == once["kapso_numara_id"] and f["kapso_musteri_id"] == once["kapso_musteri_id"]
                 assert f["baglanti_durumu"] == (once.get("baglanti_durumu") or ("bagli" if once["kapso_numara_id"] else None))
+                assert f["deneme_bitis"] == once.get("deneme_bitis")
+                assert f["deneme_baslangic"] == (once.get("deneme_baslangic") or (once["olusturuldu"] if f["plan"] == "deneme" else None))
             assert all(k["iki_asama_acik"] is False for k in kok.kullanicilar())
             kok._b.con.close()
         con = _ham(_url(ADMIN, vt))

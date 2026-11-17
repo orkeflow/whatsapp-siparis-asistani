@@ -23,10 +23,12 @@ def _cevaplar(s, fid):
     return len(s.kayit.giden) + len(s.main.baglamlar.al(fid).depo.taslaklar("bekliyor"))
 
 
-def _firma_ac(s, fid, eposta):
+def _firma_ac(s, fid, eposta, deneme=True):
     r = s.yon.post("/yonetim/firmalar", json={"id": fid, "ad": fid.upper(), "eposta": eposta, "yetkili_adi": "Patron"})
     assert r.status_code == 200, r.text
     s.sifreler[fid] = (eposta, r.json()["gecici_sifre"])
+    if deneme and fid != "orkeflow-test":
+        assert s.yon.post(f"/yonetim/firmalar/{fid}/deneme-baslat").status_code == 200
     return r.json()
 
 
@@ -115,20 +117,81 @@ def test_firmaya_gecis_ve_sifre_degisimi_dogrulamayi_korur(sistem):
 
 
 # ------------------------------------------------------------------ deneme ve abonelik
-def test_yeni_firma_14_gun_deneme_ile_acilir(sistem):
-    v = _firma_ac(sistem, "c-gida", "patron@c.test")
-    assert v["kalan_gun"] == 14 and v["panel_adresi"] == "https://test/panel"
-    assert v["firma"]["abonelik"]["plan"] == "deneme" and v["firma"]["abonelik"]["aktif"] is True
+def test_yeni_firmada_deneme_kendiliginden_baslamaz(sistem, monkeypatch):
+    taklit = KapsoTaklit(monkeypatch)
+    v = _firma_ac(sistem, "c-gida", "patron@c.test", deneme=False)
+    assert v["panel_adresi"] == "https://test/panel"
+    a = v["firma"]["abonelik"]
+    assert a["plan"] == "baslamadi" and a["aktif"] is False and a["yazilir"] is True and a["deneme_kullanildi"] is False
     k = sistem.main.kok_depo.kullanici_eposta("patron@c.test")
     assert k["firma_id"] == "c-gida" and k["rol"] == "firma"  # yetkili hesabı firmaya bağlı açıldı
-    assert _giris(sistem, "c-gida").get("/panel/veri").json()["abonelik"]["kalan_gun"] == 14
+    # müşteri girer, ürün/bayi girer, numarasını bağlar: deneme yine başlamaz, asistan cevap vermez
+    c = _giris(sistem, "c-gida")
+    _veri_ekle(c, "C")
+    c.post("/panel/whatsapp/baglanti-linki")
+    taklit.numaralar = [{"customer_id": "mus-c-gida", "phone_number_id": "3330003", "display_phone_number": "+90 530 000 00 03"}]
+    assert c.post("/panel/whatsapp/kontrol").json()["durum"] == "baglandi"
+    f = sistem.main.kok_depo.firma_al("c-gida")
+    assert f["plan"] == "baslamadi" and f["deneme_baslangic"] is None and f["deneme_bitis"] is None
+    sistem.kayit.giden.clear()
+    _kapso(sistem, "3330003", "merhaba", "wamid.bas1")
+    assert _cevaplar(sistem, "c-gida") == 0
+    assert c.get("/panel/veri").json()["abonelik"]["plan"] == "baslamadi"
+
+
+def test_deneme_bir_kez_336_saat_baslar(sistem):
+    _firma_ac(sistem, "c-gida", "patron@c.test", deneme=False)
+    c = _giris(sistem, "c-gida")
+    _veri_ekle(c, "C")
+    assert sistem.yon.post("/yonetim/firmalar/c-gida/numara", json={"kapso_numara_id": "3330003"}).status_code == 200
+    assert c.post("/yonetim/firmalar/c-gida/deneme-baslat").status_code == 403  # müşteri başlatamaz
+    a = sistem.yon.post("/yonetim/firmalar/c-gida/deneme-baslat").json()["abonelik"]
+    f = sistem.main.kok_depo.firma_al("c-gida")
+    from datetime import datetime
+    assert datetime.fromisoformat(f["deneme_bitis"]) - datetime.fromisoformat(f["deneme_baslangic"]) == timedelta(hours=336)
+    assert a["plan"] == "deneme" and a["aktif"] is True and a["deneme_kullanildi"] is True
+    assert (a["kalan_gun"], a["kalan_saat"]) in ((13, 23), (14, 0)) and a["baslangic"] == f["deneme_baslangic"]
+    # ikinci kez, uzatma, aynı anda iki istek: hiçbiri süreyi değiştirmez
+    r = sistem.yon.post("/yonetim/firmalar/c-gida/deneme-baslat")
+    assert r.status_code == 409 and "kullanılmış" in r.json()["hata"]
+    assert sistem.yon.post("/yonetim/firmalar/c-gida/abonelik", json={"islem": "uzat"}).status_code == 409
+    assert sistem.main.kok_depo.deneme_baslat("c-gida", "2030-01-01T00:00:00", "2030-01-15T00:00:00") is False
+    assert sistem.main.kok_depo.firma_al("c-gida")["deneme_bitis"] == f["deneme_bitis"]
+    # veritabanı da başlangıcın değişmesine izin vermez (tetikleyici)
+    with pytest.raises(Exception):
+        sistem.main.kok_depo._calistir("UPDATE firmalar SET deneme_baslangic = NULL WHERE id = 'c-gida'")
+    assert sistem.main.kok_depo.firma_al("c-gida")["deneme_baslangic"] == f["deneme_baslangic"]
+    assert any("c-gida" in r["girdi"] for r in _loglar(sistem, "deneme_baslat"))
+    sistem.kayit.giden.clear()
+    _kapso(sistem, "3330003", "merhaba", "wamid.den1")
+    assert _cevaplar(sistem, "c-gida") == 1  # deneme başlayınca asistan çalışır
+    # süre dolduktan sonra da ikinci hak yok
+    sistem.main.kok_depo.firma_guncelle("c-gida", deneme_bitis="2020-01-01T00:00:00")
+    assert sistem.yon.post("/yonetim/firmalar/c-gida/deneme-baslat").status_code == 409
+
+
+def test_eszamanli_iki_istekten_yalniz_biri_deneme_baslatir(sistem):
+    from concurrent.futures import ThreadPoolExecutor
+    _firma_ac(sistem, "c-gida", "patron@c.test", deneme=False)
+    with ThreadPoolExecutor(8) as h:
+        kodlar = list(h.map(lambda _: sistem.yon.post("/yonetim/firmalar/c-gida/deneme-baslat").status_code, range(8)))
+    assert sorted(kodlar) == [200] + [409] * 7
+    assert sum(1 for r in _loglar(sistem, "deneme_baslat") if "c-gida" in r["girdi"] and not r["hata"]) == 1
+
+
+def test_ucretli_ve_suresiz_firmada_deneme_baslamaz(sistem):
+    _firma_ac(sistem, "c-gida", "patron@c.test", deneme=False)
+    sistem.yon.post("/yonetim/firmalar/c-gida/abonelik", json={"islem": "suresiz"})
+    assert sistem.yon.post("/yonetim/firmalar/c-gida/deneme-baslat").status_code == 409
+    assert sistem.yon.post("/yonetim/firmalar/orkeflow-yok/deneme-baslat").status_code == 404
 
 
 def test_suresi_dolan_firma_cevap_vermez_panel_salt_okunur(sistem):
     c = _giris(sistem, "a-gida")
     _veri_ekle(c, "A")
-    dun = (sistem.main._tr_simdi() - timedelta(days=1)).strftime("%Y-%m-%d")
-    sistem.main.kok_depo.firma_guncelle("a-gida", plan="deneme", deneme_bitis=dun)
+    once = sistem.main.kok_depo.firma_al("a-gida")
+    bitti = (sistem.main._tr_simdi() - timedelta(minutes=5)).isoformat(timespec="seconds")
+    sistem.main.kok_depo.firma_guncelle("a-gida", deneme_bitis=bitti)
     sistem.kayit.giden.clear()
     r = _kapso(sistem, A_NUMARA, "merhaba", "wamid.sure1")
     assert r.status_code == 200 and _cevaplar(sistem, "a-gida") == 0
@@ -139,9 +202,17 @@ def test_suresi_dolan_firma_cevap_vermez_panel_salt_okunur(sistem):
     r = c.post("/panel/urunler", json={"kod": "UN-25", "ad": "Un 25 kg", "birim": "çuval", "fiyat": "1", "stok": "1"})
     assert r.status_code == 403 and "Deneme süreniz doldu" in r.json()["hata"]
     assert len(c.get("/panel/urunler").json()["urunler"]) == 1  # veri yerinde
-    # yönetici paneli düzenleyebilir; süre uzayınca her şey geri gelir
-    ozet = sistem.yon.post("/yonetim/firmalar/a-gida/abonelik", json={"islem": "uzat"}).json()
-    assert ozet["abonelik"]["kalan_gun"] == 14 and ozet["abonelik"]["aktif"] is True
+    # süre otomatik uzamaz, ikinci deneme yok; WhatsApp bağlantısı ve kullanıcılar aynı kalır
+    assert sistem.yon.post("/yonetim/firmalar/a-gida/deneme-baslat").status_code == 409
+    assert sistem.yon.post("/yonetim/firmalar/a-gida/abonelik", json={"islem": "uzat"}).status_code == 409
+    sonra = sistem.main.kok_depo.firma_al("a-gida")
+    for alan in ("kapso_numara_id", "baglanti_durumu", "durum", "deneme_baslangic"):
+        assert sonra[alan] == once[alan], alan
+    assert v["abonelik"]["deneme_kullanildi"] is True
+    # ücretli üyelik başlayınca her şey geri gelir
+    bitis = (sistem.main._tr_simdi().date() + timedelta(days=30)).isoformat()
+    ozet = sistem.yon.post("/yonetim/firmalar/a-gida/abonelik", json={"islem": "baslat", "bitis": bitis}).json()
+    assert ozet["abonelik"]["plan"] == "aktif" and ozet["abonelik"]["aktif"] is True
     assert c.post("/panel/urunler", json={"kod": "UN-25", "ad": "Un 25 kg", "birim": "çuval", "fiyat": "1", "stok": "1"}).status_code == 200
     _kapso(sistem, A_NUMARA, "merhaba", "wamid.sure2")
     assert _cevaplar(sistem, "a-gida") == 1
@@ -155,12 +226,9 @@ def test_abonelik_islemleri(sistem):
     assert yon.post("/yonetim/firmalar/b-gida/abonelik", json={"islem": "sil"}).status_code == 422
     bitis = (bugun + timedelta(days=30)).isoformat()
     a = yon.post("/yonetim/firmalar/b-gida/abonelik", json={"islem": "baslat", "bitis": bitis}).json()["abonelik"]
-    assert a == {"plan": "aktif", "bitis": bitis, "kalan_gun": 30, "aktif": True}
+    assert (a["plan"], a["bitis"], a["kalan_gun"], a["aktif"]) == ("aktif", bitis, 30, True)
     a = yon.post("/yonetim/firmalar/b-gida/abonelik", json={"islem": "suresiz"}).json()["abonelik"]
     assert a["plan"] == "suresiz" and a["aktif"] is True and a["kalan_gun"] is None
-    # deneme uzatma bitişin üstüne eklenir
-    sistem.main.kok_depo.firma_guncelle("b-gida", plan="deneme", deneme_bitis=(bugun + timedelta(days=3)).isoformat())
-    assert yon.post("/yonetim/firmalar/b-gida/abonelik", json={"islem": "uzat"}).json()["abonelik"]["kalan_gun"] == 17
     assert any(r["girdi"] and "b-gida" in r["girdi"] for r in _loglar(sistem, "abonelik"))
 
 
@@ -292,9 +360,39 @@ def test_surum_2_den_3_e_goc_yalniz_ekler(tmp_path):
     k = d.kullanici_eposta("test@orkeflow.test")
     assert k["sifre_ozeti"] == "ozet" and k["iki_asama_acik"] is False and k["firma_id"] == "orkeflow-test"
     con = sqlite3.connect(yol)
-    assert [r[0] for r in con.execute("SELECT surum FROM sema_surumu ORDER BY surum")] == [2, 4]
+    assert [r[0] for r in con.execute("SELECT surum FROM sema_surumu ORDER BY surum")] == [2, 5]
+    assert test["deneme_baslangic"] is None  # süresiz firmanın deneme hakkı açık kalır ama süresizken başlatılamaz
     assert test["baglanti_durumu"] == "bagli" and d.firma_al("baska")["baglanti_durumu"] is None
     con.close()
+
+
+_SEMA_4 = """
+CREATE TABLE firmalar (id TEXT PRIMARY KEY, ad TEXT NOT NULL, durum TEXT NOT NULL DEFAULT 'aktif',
+    kapso_numara_id TEXT UNIQUE, kapso_musteri_id TEXT, olusturuldu TEXT NOT NULL, plan TEXT, deneme_bitis TEXT,
+    abonelik_bitis TEXT, whatsapp_numara TEXT, kapso_waba_id TEXT, baglanti_turu TEXT, baglanti_durumu TEXT, baglanti_tarihi TEXT);
+CREATE TABLE sema_surumu (surum INTEGER PRIMARY KEY, uygulandi TEXT NOT NULL);
+INSERT INTO sema_surumu VALUES (4, '2026-11-17T12:00:00');
+INSERT INTO firmalar (id, ad, olusturuldu, plan, deneme_bitis, kapso_musteri_id)
+    VALUES ('aygun-gida', 'Aygün Gıda', '2026-11-17T04:54:53', 'deneme', '2026-12-29', 'mus-aygun');
+INSERT INTO firmalar (id, ad, olusturuldu, plan, kapso_numara_id, baglanti_durumu)
+    VALUES ('orkeflow-test', 'Orkeflow Test', '2026-11-15T16:17:05', 'suresiz', '597907523413541', 'bagli');
+"""
+
+
+def test_surum_4_ten_5_e_goc_deneme_hakkini_kullanilmis_sayar(tmp_path):
+    """Denemedeki firmanın bitişi aynen kalır, hakkı kullanılmış sayılır; süresiz firma ve numaralar değişmez."""
+    yol = tmp_path / "s4.db"
+    con = sqlite3.connect(yol)
+    con.executescript(_SEMA_4)
+    con.close()
+    d = Depo(f"sqlite:///{yol}", firma_id=None)
+    Depo(f"sqlite:///{yol}", firma_id=None)
+    a = d.firma_al("aygun-gida")
+    assert (a["plan"], a["deneme_bitis"], a["deneme_baslangic"], a["kapso_musteri_id"]) == ("deneme", "2026-12-29", "2026-11-17T04:54:53", "mus-aygun")
+    t = d.firma_al("orkeflow-test")
+    assert (t["plan"], t["deneme_baslangic"], t["kapso_numara_id"], t["baglanti_durumu"]) == ("suresiz", None, "597907523413541", "bagli")
+    assert d.deneme_baslat("aygun-gida", "2026-11-18T00:00:00", "2026-12-02T00:00:00") is False
+    assert len(d.firmalar()) == 2
 
 
 def test_kapso_musteri_numaralari_suzer(monkeypatch):

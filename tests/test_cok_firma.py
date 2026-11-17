@@ -58,6 +58,7 @@ def sistem(monkeypatch):
         assert v["eposta_gonderildi"] is False and v["gecici_sifre"]  # e-posta kurulu değil: şifre bir kez ekranda
         sifreler[fid] = (eposta, v["gecici_sifre"])
         assert yon.post(f"/yonetim/firmalar/{fid}/numara", json={"kapso_numara_id": numara}).status_code == 200
+        assert yon.post(f"/yonetim/firmalar/{fid}/deneme-baslat").status_code == 200  # deneme kendiliğinden başlamaz
     s = type("Sistem", (), {})()
     s.main, s.yon, s.kayit, s.sifreler, s.gizli, s.kurtarma = main, yon, kayit, sifreler, gizli, kurtarma
     return s

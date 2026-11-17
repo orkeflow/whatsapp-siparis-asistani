@@ -55,6 +55,30 @@ def musteri_bul(api_anahtari: str, kisa_ad: str, musteri_id: str | None = None) 
     return mevcut[0]["id"] if mevcut else None
 
 
+def musteri_denetle(api_anahtari: str, kisa_ad: str, musteri_id: str | None) -> dict:
+    """Yönetim penceresi için salt okuma: firmadaki Kapso müşteri kaydı var mı, External ID firmayla tutuyor mu,
+    aynı External ID ile kaç kayıt var. Kapso'da hiçbir şey açmaz ya da değiştirmez."""
+    sonuc = {"kayit_var": False, "external_id": None, "external_tutuyor": None, "ayni_external": 0}
+    if musteri_id:
+        try:
+            m = _istek("GET", f"/customers/{musteri_id}", api_anahtari).get("data") or {}
+        except KapsoHatasi as e:
+            if e.durum != 404:
+                raise
+            m = {}
+        if m:
+            sonuc.update(kayit_var=True, external_id=m.get("external_customer_id"),
+                         external_tutuyor=m.get("external_customer_id") == kisa_ad)
+    sonuc["ayni_external"] = len([m for m in _istek("GET", "/customers", api_anahtari, params={
+        "external_customer_id": kisa_ad, "per_page": 100}).get("data", []) if m.get("external_customer_id") == kisa_ad])
+    return sonuc
+
+
+def numara_webhook_var(api_anahtari: str, numara_id: str, adres: str) -> bool:
+    """Numarada gelen mesajları bize getiren webhook kurulu mu (salt okuma)."""
+    return any(w.get("url") == adres for w in _istek("GET", f"/whatsapp/phone_numbers/{numara_id}/webhooks", api_anahtari).get("data", []))
+
+
 def baglanti_linki(api_anahtari: str, firma_adi: str, kisa_ad: str, donus_adresi: str,
                    musteri_id: str | None = None, yeniden_numara: str | None = None) -> dict:
     """Müşteri kaydını bulur ya da açar, 30 gün geçerli bağlantı linki üretir. {musteri_id, url, son} döner.

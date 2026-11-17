@@ -421,14 +421,21 @@ async function yukle() {
 function abonelikGoster(a) {
   const bant = document.getElementById("abonelik-bandi");
   bant.hidden = true;
+  if (a && a.plan === "baslamadi") {
+    bant.className = "bant uyari";
+    bant.textContent = "Deneme süreniz henüz başlamadı. Ürünlerinizi ve bayilerinizi şimdiden girebilirsiniz. Asistan deneme başlayınca bayilerinize cevap vermeye başlar.";
+    bant.hidden = false;
+    return;
+  }
   if (!a || a.plan === "suresiz" || a.kalan_gun == null) return;
   const ad = a.plan === "deneme" ? "Deneme süreniz" : "Aboneliğiniz";
   if (!a.aktif) {
     bant.className = "bant";
     bant.textContent = `${ad} doldu. Asistan bayilerinize cevap vermiyor ve panelde değişiklik yapılamıyor. Verileriniz duruyor. Devam etmek için Orkeflow ile iletişime geçin.`;
   } else if (a.plan === "deneme" || a.kalan_gun <= 7) {
+    const kalan = a.kalan_gun > 0 ? `${a.kalan_gun} gün ${a.kalan_saat || 0} saat` : `${a.kalan_saat || 0} saat`;
     bant.className = "bant uyari";
-    bant.textContent = a.kalan_gun === 0 ? `${ad} bugün bitiyor.` : `${ad} ${a.kalan_gun} gün sonra bitiyor.`;
+    bant.textContent = `${ad} ${kalan} sonra bitiyor.`;
   } else return;
   bant.hidden = false;
 }
