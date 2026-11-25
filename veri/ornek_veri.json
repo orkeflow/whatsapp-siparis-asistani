@@ -72,6 +72,7 @@
     {"anahtar": "siparis_durumu_yok", "metin": "Kayıtlı bir siparişiniz görünmüyor. Sipariş vermek için ürünleri miktarıyla yazabilirsiniz."},
     {"anahtar": "yeni_siparis_fiyat_notu", "metin": "Not: Bayi geçen siparişteki fiyatın uygulanmasını istedi."},
     {"anahtar": "miktar_teyit_sorusu", "metin": "{urun} için {miktar} {birim} yazdınız, daha önce en fazla {onceki} {birim} alındı. Doğru mu? Rakamla cevaplayın ya da doğru miktarı yazın:\n{secenekler}\n0) Bu kalemi çıkar"},
+    {"anahtar": "miktar_teyit_sorusu_genel", "metin": "{urun} için {miktar} {birim} yazdınız, bu ürün için alışılmışın çok üstünde. Doğru mu? Rakamla cevaplayın ya da doğru miktarı yazın:\n{secenekler}\n0) Bu kalemi çıkar"},
     {"anahtar": "kontrol_notu", "metin": "Siparişiniz ekibimizin kontrolünden sonra hazırlanacak. Onaylanınca size haber vereceğiz."},
     {"anahtar": "yeni_siparis_olagan_disi", "metin": "Olağan dışı miktar (bayi teyit etti):\n{kalemler}"},
     {"anahtar": "yeni_siparis_kontrol_notu", "metin": "Bu sipariş panelde kontrolünüzü bekliyor. Onaylamadan hazırlığa geçmez."},

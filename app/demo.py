@@ -24,19 +24,28 @@ DEMO_AYARLARI = {"firma_adi": "Akdeniz Gıda (Demo)", "kurulum_tamam": "evet", "
 MESAJ_SINIRI = 500
 
 
+# Adres başlığı ziyaretçi tarafından değiştirilebilir; bu yüzden adres sınırının yanında herkes için ortak üst sınır var.
+GENEL_OTURUM_SINIRI = 300   # 10 dakikada açılabilecek toplam demo oturumu
+GENEL_MESAJ_SINIRI = 3000   # 10 dakikada toplam demo mesajı
+
+
 class HizSiniri:
-    """IP başına kayan pencere sayacı (tek süreç için yeterli)."""
+    """Anahtar (IP) başına kayan pencere sayacı (tek süreç için yeterli). Kayıt sayısı sınırlı tutulur."""
+    EN_COK_ANAHTAR = 10000
 
     def __init__(self, adet: int, pencere_sn: int):
         self.adet, self.pencere = adet, pencere_sn
         self._kayit: dict[str, list[float]] = {}
         self._kilit = threading.Lock()
 
-    def izin(self, anahtar: str) -> bool:
+    def izin(self, anahtar: str, adet: int | None = None) -> bool:
+        adet = self.adet if adet is None else adet
         with self._kilit:
             simdi = time.time()
+            if len(self._kayit) >= self.EN_COK_ANAHTAR:  # süresi geçmiş anahtarları at
+                self._kayit = {a: l for a, l in self._kayit.items() if l and simdi - l[-1] < self.pencere}
             liste = [t for t in self._kayit.get(anahtar, []) if simdi - t < self.pencere]
-            if len(liste) >= self.adet:
+            if len(liste) >= adet:
                 self._kayit[anahtar] = liste
                 return False
             liste.append(simdi)
@@ -59,6 +68,7 @@ def demo_kur(app: FastAPI, ayar, depo, katalog, asistan, istemci_adresi) -> None
     html = (klasor / "demo.html").read_text(encoding="utf-8").replace("{{AMBLEM}}", amblem)
     anahtar = sunucu_sirri(ayar.OTURUM_ANAHTARI, "demo")
     mesaj_siniri, oturum_siniri, sifirlama_siniri = HizSiniri(60, 600), HizSiniri(15, 600), HizSiniri(1, 60)
+    genel_siniri = HizSiniri(0, 600)  # adet her çağrıda verilir (GENEL_*_SINIRI; testte değiştirilebilir)
 
     # ilk açılışta firma formu çıkmasın, demo adı görünsün
     if katalog.ayar_degeri("kurulum_tamam") != "evet":
@@ -80,7 +90,7 @@ def demo_kur(app: FastAPI, ayar, depo, katalog, asistan, istemci_adresi) -> None
 
     @app.post("/demo/oturum")
     def demo_oturum(request: Request):
-        if not oturum_siniri.izin(istemci_adresi(request)):
+        if not oturum_siniri.izin(istemci_adresi(request)) or not genel_siniri.izin("oturum", GENEL_OTURUM_SINIRI):
             return JSONResponse({"hata": "Çok fazla deneme açıldı, lütfen birkaç dakika sonra tekrar deneyin."}, status_code=429)
         tel = "90555" + "".join(secrets.choice("0123456789") for _ in range(7))
         ad = "Demo Bayi " + tel[-4:]
@@ -91,7 +101,7 @@ def demo_kur(app: FastAPI, ayar, depo, katalog, asistan, istemci_adresi) -> None
 
     @app.post("/demo/mesaj")
     async def demo_mesaj(request: Request):
-        if not mesaj_siniri.izin(istemci_adresi(request)):
+        if not mesaj_siniri.izin(istemci_adresi(request)) or not genel_siniri.izin("mesaj", GENEL_MESAJ_SINIRI):
             return JSONResponse({"hata": "Çok hızlı mesaj gönderildi, lütfen biraz bekleyin."}, status_code=429)
         try:
             g = await request.json()

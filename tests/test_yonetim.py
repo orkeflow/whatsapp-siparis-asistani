@@ -76,6 +76,9 @@ def test_stok_eksiye_inmez(ist):
     ist.post("/panel/urunler/PYN-BYZ/hizli", json={"alan": "stok", "deger": "5"})
     _yaz(ist, "5 teneke peynir")
     ist.post("/panel/urunler/PYN-BYZ/hizli", json={"alan": "stok", "deger": "2"})  # onaydan önce stok azaldı
+    _yaz(ist, "onay")  # sipariş açılmaz, stok yeniden sorulur
+    assert _urun(ist, "PYN-BYZ")["stok"] == 2
+    _yaz(ist, "1")  # stoktaki 2 teneke kadarını ekle
     _yaz(ist, "onay")
     assert _urun(ist, "PYN-BYZ")["stok"] == 0
 

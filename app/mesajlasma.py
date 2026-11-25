@@ -101,7 +101,7 @@ def gonderici_olustur(ayar, numara_id: str | None = None):
 
 def imza_dogru(app_secret: str, govde: bytes, imza_basligi: str | None) -> bool:
     if not app_secret:
-        return True  # sır tanımlı değilse doğrulama yapılamaz (yalnız kurulum aşamasında)
+        return False  # sır tanımlı değilse kimden geldiği bilinemez: kabul edilmez (WHATSAPP_APP_SECRET verilmeli)
     if not imza_basligi or not imza_basligi.startswith("sha256="):
         return False
     beklenen = hmac.new(app_secret.encode(), govde, hashlib.sha256).hexdigest()

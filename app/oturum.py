@@ -45,12 +45,14 @@ class Oturum:
         return bulunan
 
     # --- deneme sınırı ---
-    def engelli_mi(self, adres: str) -> bool:
+    def engelli_mi(self, adres: str, sinir: int = DENEME_SINIRI) -> bool:
         with self._kilit:
             simdi = time.time()
+            if len(self._hatalar) > 10000:  # değiştirilmiş adreslerle büyümesin
+                self._hatalar = {a: l for a, l in self._hatalar.items() if l and simdi - l[-1] < DENEME_PENCERESI}
             liste = [t for t in self._hatalar.get(adres, []) if simdi - t < DENEME_PENCERESI]
             self._hatalar[adres] = liste
-            return len(liste) >= DENEME_SINIRI
+            return len(liste) >= sinir
 
     def hata_ekle(self, adres: str) -> None:
         with self._kilit:

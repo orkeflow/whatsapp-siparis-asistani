@@ -147,3 +147,129 @@ def test_yabanci_numara_bayi_yerine_gecemez():
     cevaplar = asistan.mesaj_isle("5301110001", "5 koli spagetti", "wamid.yabanci")
     assert [c["metin"] for c in cevaplar if c["tur"] == "bayi_cevap"] == [katalog.mesaj("kayitsiz")]
     assert depo.konusma_al("905301110001")[0] == "BOS"
+
+
+# --- 5. Onay anında sepet güncel fiyat, stok ve aktiflikle yeniden denetlenir --------------------------------
+
+BAYI_A, BAYI_B = "905301110001", "905301110002"
+
+
+@pytest.fixture
+def akis():
+    depo = Depo("sqlite:///:memory:")
+    ornek_veri_yukle(depo)
+    katalog = Katalog(depo)
+    depo.ayar_kaydet({"personel_kontrolu": "kapali"})
+    katalog.yenile()
+    return Asistan(katalog, depo), depo, katalog
+
+
+def _yaz(asistan, tel, metin):
+    return [c["metin"] for c in asistan.mesaj_isle(tel, metin) if c["tur"] == "bayi_cevap"]
+
+
+def _urunu_degistir(depo, katalog, kod, **alanlar):
+    u = dict(katalog.urun(kod))
+    u.update(alanlar)
+    depo.urun_kaydet(u)
+    katalog.yenile()
+
+
+def test_fiyat_degisince_onay_yeni_ozet_ister(akis):
+    asistan, depo, katalog = akis
+    _yaz(asistan, BAYI_A, "5 koli spagetti")
+    eski = katalog.urun("MAK-SPG")["fiyat"]
+    _urunu_degistir(depo, katalog, "MAK-SPG", fiyat=eski + 60)
+    cevap = _yaz(asistan, BAYI_A, "onay")
+    assert depo.siparisler() == []
+    assert "fiyatı" in cevap[0] and depo.konusma_al(BAYI_A)[0] == "ONAY"
+    _yaz(asistan, BAYI_A, "onay")
+    assert depo.siparisler()[0]["kalemler"][0]["fiyat"] == eski + 60
+
+
+def test_satistan_kalkan_urun_onayda_cikarilir(akis):
+    asistan, depo, katalog = akis
+    _yaz(asistan, BAYI_A, "5 koli spagetti")
+    _urunu_degistir(depo, katalog, "MAK-SPG", aktif=False)
+    cevap = _yaz(asistan, BAYI_A, "onay")
+    assert depo.siparisler() == [] and "satışta değil" in cevap[0]
+
+
+def test_stok_azalinca_onayda_yeniden_sorulur(akis):
+    asistan, depo, katalog = akis
+    _yaz(asistan, BAYI_A, "5 koli spagetti")
+    _urunu_degistir(depo, katalog, "MAK-SPG", stok=2)
+    _yaz(asistan, BAYI_A, "onay")
+    assert depo.siparisler() == [] and depo.konusma_al(BAYI_A)[0] == "SORU"
+
+
+def test_degisiklik_yoksa_onay_hemen_kaydeder(akis):
+    asistan, depo, _ = akis
+    _yaz(asistan, BAYI_A, "5 koli spagetti")
+    _yaz(asistan, BAYI_A, "onay")
+    assert len(depo.siparisler()) == 1
+
+
+# --- 6. Miktar teyit sorusu başka bayilerin miktarını göstermez ---------------------------------------------
+
+def test_baska_bayinin_miktari_gosterilmez(akis):
+    asistan, depo, _ = akis
+    _yaz(asistan, BAYI_B, "40 koli spagetti")
+    _yaz(asistan, BAYI_B, "onay")
+    cevap = " ".join(_yaz(asistan, BAYI_A, "150 koli spagetti"))
+    assert "40" not in cevap and "alışılmışın" in cevap
+
+
+def test_kendi_gecmisi_varsa_onceki_miktar_gosterilir(akis):
+    asistan, depo, _ = akis
+    _yaz(asistan, BAYI_A, "5 koli spagetti")
+    _yaz(asistan, BAYI_A, "onay")
+    cevap = " ".join(_yaz(asistan, BAYI_A, "100 koli spagetti"))
+    assert "en fazla 5" in cevap
+
+
+# --- 7. Meta webhook imzası: sır yoksa kabul edilmez -----------------------------------------------------------
+
+def test_sir_yoksa_imza_reddedilir():
+    from app.mesajlasma import imza_dogru
+    assert not imza_dogru("", b"{}", None)
+    assert not imza_dogru("", b"{}", "sha256=abc")
+
+
+def test_tek_firmada_imzasiz_webhook_reddedilir(istemci):
+    assert istemci.post("/webhook", content=b'{"entry":[]}').status_code == 401
+
+
+# --- 8. Demo ve tek firma girişinde ortak sınırlar; sınırlayıcı belleği büyümez -------------------------------
+
+def test_hiz_siniri_eski_kayitlari_temizler(monkeypatch):
+    from app import demo
+    h = demo.HizSiniri(5, 60)
+    h._kayit = {f"k{i}": [0.0] for i in range(demo.HizSiniri.EN_COK_ANAHTAR + 10)}
+    assert h.izin("yeni")
+    assert len(h._kayit) <= 2
+
+
+def test_demo_ortak_oturum_siniri_adres_degisince_de_isler(monkeypatch):
+    from app import demo
+    monkeypatch.setattr(demo, "GENEL_OTURUM_SINIRI", 3)
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
+    monkeypatch.setenv("ORNEK_VERI", "evet")
+    monkeypatch.setenv("PANEL_SIFRE", "yonetici-sifre")
+    monkeypatch.setenv("MUSTERI_SIFRE", "demo-sifre")
+    monkeypatch.setenv("GONDERIM_YOLU", "meta")
+    monkeypatch.setenv("WHATSAPP_TOKEN", "")
+    monkeypatch.setenv("DEMO_MODU", "evet")
+    import app.main as main
+    main = importlib.reload(main)
+    c = TestClient(main.app, base_url="https://test")
+    kodlar = [c.post("/demo/oturum", headers={"x-forwarded-for": f"10.0.0.{i}"}).status_code for i in range(4)]
+    assert kodlar == [200, 200, 200, 429]
+
+
+def test_tek_firma_girisinde_ortak_sinir(istemci):
+    istemci.main.GIRIS_GENEL_SINIRI = 5
+    for i in range(5):
+        istemci.post("/giris", data={"sifre": "yanlis"}, headers={"x-forwarded-for": f"10.0.0.{i}"})
+    r = istemci.post("/giris", data={"sifre": "yanlis"}, headers={"x-forwarded-for": "10.9.9.9"})
+    assert r.status_code == 429

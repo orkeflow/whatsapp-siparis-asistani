@@ -208,6 +208,7 @@ def _oturum_kullanicisi(request: Request) -> tuple[dict, dict] | None:
 
 
 BASIC_DENEME = "basic-sifre"
+GIRIS_GENEL, GIRIS_GENEL_SINIRI = "giris-genel", 100  # tek firma: 15 dakikada herkes için toplam hatalı deneme
 
 
 def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guvenlik)) -> Erisim:
@@ -383,12 +384,14 @@ def _giris_sonrasi(kul: dict, cerez: dict | None = None) -> str:
 async def giris_yap(request: Request):
     adres = _istemci_adresi(request)
     if not COK:
-        if oturum.engelli_mi(adres):
+        # adres başlığı değiştirilebildiği için ortak bir üst sınır da var (Basic yolundaki gibi)
+        if oturum.engelli_mi(adres) or oturum.engelli_mi(GIRIS_GENEL, GIRIS_GENEL_SINIRI):
             depo.log("panel_giris", {"adres": adres}, "engellendi", hata="çok fazla hatalı deneme")
             return _giris_sayfasi("Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
         rol = oturum.rol_bul((await _form(request)).get("sifre", ""))
         if not rol:
             oturum.hata_ekle(adres)
+            oturum.hata_ekle(GIRIS_GENEL)
             depo.log("panel_giris", {"adres": adres}, "basarisiz")
             return _giris_sayfasi("Şifre yanlış.", 401)
         oturum.hatalari_sil(adres)

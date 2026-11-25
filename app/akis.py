@@ -331,25 +331,27 @@ class Asistan:
         return []
 
     # ------------------------------------------------- olağan dışı miktar
-    def _onceki_en_fazla(self, tel, kod) -> float | None:
-        """Bayinin bu üründe aldığı en büyük miktar; hiç almadıysa bütün bayilerinki; hiç yoksa None."""
+    def _onceki_en_fazla(self, tel, kod) -> tuple[float | None, bool]:
+        """Bayinin bu üründe aldığı en büyük miktar; hiç almadıysa bütün bayilerinki; hiç yoksa None.
+        İkinci değer: miktar bayinin kendi geçmişinden mi (yalnız o zaman bayiye gösterilir)."""
         miktarlar = [k["miktar"] for s in self._gecmis_siparisler(tel, 1000) for k in s["kalemler"] if k["kod"] == kod]
-        if not miktarlar:
-            bas = (self._simdi() - timedelta(days=GECMIS_SIPARIS_GUN)).strftime("%Y-%m-%d")
-            miktarlar = [k["miktar"] for s in self.depo.siparisler(baslangic=bas, limit=2000)
-                         if not s["durum"].startswith("iptal") for k in s["kalemler"] if k["kod"] == kod]
-        return max(miktarlar) if miktarlar else None
+        if miktarlar:
+            return max(miktarlar), True
+        bas = (self._simdi() - timedelta(days=GECMIS_SIPARIS_GUN)).strftime("%Y-%m-%d")
+        miktarlar = [k["miktar"] for s in self.depo.siparisler(baslangic=bas, limit=2000)
+                     if not s["durum"].startswith("iptal") for k in s["kalemler"] if k["kod"] == kod]
+        return (max(miktarlar) if miktarlar else None), False
 
-    def _olagan_disi_mi(self, tel, kod, miktar) -> float | None:
-        """Miktar alışılmadıksa daha önceki en büyük miktarı döner, değilse None."""
+    def _olagan_disi_mi(self, tel, kod, miktar) -> tuple[float | None, bool]:
+        """Miktar alışılmadıksa (önceki en büyük miktar, bayinin kendi geçmişi mi) döner, değilse (None, False)."""
         try:
             kat = float(self.k.ayar_degeri("olagan_disi_kat", str(OLAGAN_DISI_KAT)).replace(",", "."))
         except ValueError:
             kat = OLAGAN_DISI_KAT
-        onceki = self._onceki_en_fazla(tel, kod)
+        onceki, kendi = self._onceki_en_fazla(tel, kod)
         if onceki and miktar > kat * onceki and miktar - onceki >= OLAGAN_DISI_FARK:
-            return onceki
-        return None
+            return onceki, kendi
+        return None, False
 
     def _yeni_miktar(self, tel, bayi, veri, yeni) -> list:
         """Bekleyen teyit ya da stok sorusuna bayi doğrudan yeni miktar yazdı ("50 koli"): kalem o miktarla yeniden
@@ -487,11 +489,12 @@ class Asistan:
         if miktar <= 0:
             return None
         sepetteki = sum(k["miktar"] for k in veri["sepet"] if k["kod"] == urun["kod"])
-        onceki = None if teyitli else self._olagan_disi_mi(tel, urun["kod"], sepetteki + miktar)
+        onceki, kendi = (None, False) if teyitli else self._olagan_disi_mi(tel, urun["kod"], sepetteki + miktar)
         if onceki is not None:
-            # yanlış yazılmış olabilir ("50" yerine "500"): stok ve özetten önce bayiye sorulur
+            # yanlış yazılmış olabilir ("50" yerine "500"): stok ve özetten önce bayiye sorulur.
+            # Ölçü başka bayilerin alımından geliyorsa miktar bayiye söylenmez (başka bayinin bilgisi).
             toplam, b = miktar_yaz(sepetteki + miktar), urun.get("birim", "")
-            self._soru_ekle(veri, "miktar_teyit_sorusu", [
+            self._soru_ekle(veri, "miktar_teyit_sorusu" if kendi else "miktar_teyit_sorusu_genel", [
                 {"etiket": f"Evet, {toplam} {b} doğru", "eylem": {"urun": urun["kod"], "miktar": miktar, "satir": satir,
                                                                    "kaynak": kaynak, "teyitli": onceki}},
                 {"etiket": "Miktarı değiştireceğim", "eylem": {"yeniden": True}}],
@@ -660,10 +663,39 @@ class Asistan:
                 return s["siparis_no"]
         return None
 
+    def _sepeti_tazele(self, tel, bayi, veri) -> list[str]:
+        """Özetten sonra fiyat, stok ya da satış durumu değiştiyse sepeti günceller; değişiklik notlarını döner.
+        Not dönerse sipariş kaydedilmez, bayiye yeni özet (ya da stok sorusu) gider ve yeniden onay beklenir."""
+        notlar, kalan = [], []
+        for k in veri["sepet"]:
+            urun = self.k.urun(k["kod"])
+            if not urun or not urun.get("aktif", True):
+                notlar.append(f"{k['ad']} artık satışta değil, sepetten çıkarıldı.")
+                continue
+            if urun.get("fiyat") != k["fiyat"]:
+                notlar.append(f"{k['ad']} fiyatı {para(k['fiyat'])} TL iken {para(urun.get('fiyat'))} TL oldu.")
+                k["fiyat"] = urun.get("fiyat")
+            stok = urun.get("stok")
+            k["stok_eksik"] = stok is None
+            if stok is not None and k["miktar"] > stok:
+                notlar.append(f"{k['ad']} için stok azaldı.")
+                # kalem yeniden değerlendirilir: stok sorusu kuyruğa girer (teyit edilmiş miktar yeniden sorulmaz)
+                veri["sepet"] = kalan
+                self._kalem_degerlendir(tel, bayi, veri, urun, k["miktar"], None, "", k.get("kaynak"), k.get("olagan_onceki"))
+                kalan = veri["sepet"]
+                continue
+            kalan.append(k)
+        veri["sepet"] = kalan
+        return notlar
+
     def _onayla(self, tel, bayi, veri) -> list[str]:
         if not veri.get("sepet"):
             self.depo.konusma_kaydet(tel, "BOS", {})
             return [self.k.mesaj("bos_sepet")]
+        notlar = self._sepeti_tazele(tel, bayi, veri)
+        if notlar:
+            self.depo.log("sepet_tazelendi", {"telefon": tel}, notlar)
+            return self._devam(tel, bayi, veri, notlar)
         h = self._hesapla(bayi, veri)
         an = self._simdi()
         mesai = self.mesai_icinde(an)

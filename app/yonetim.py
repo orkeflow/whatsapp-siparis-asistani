@@ -56,6 +56,8 @@ MESAJ_ACIKLAMALARI = {
     "siparis_durumu_yok": ("Durum sorulduğunda kayıtlı sipariş yoksa", ""),
     "yeni_siparis_fiyat_notu": ("Bayi eski fiyatı istediyse toptancı bildirimine eklenen not", ""),
     "miktar_teyit_sorusu": ("Bayi alışılmadık miktar yazınca onaydan önce sorulan", "{urun} {miktar} {birim} {onceki} {secenekler}"),
+    "miktar_teyit_sorusu_genel": ("Bayinin o üründe geçmişi yokken alışılmadık miktar sorusu (başka bayilerin miktarı gösterilmez)",
+                                  "{urun} {miktar} {birim} {secenekler}"),
     "kontrol_notu": ("Personel kontrolü açıkken sipariş alındı mesajına eklenen not", ""),
     "yeni_siparis_olagan_disi": ("Toptancı bildiriminde olağan dışı miktar uyarısı", "{kalemler}"),
     "yeni_siparis_kontrol_notu": ("Toptancı bildiriminde kontrol bekliyor notu", ""),

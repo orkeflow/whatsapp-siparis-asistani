@@ -70,6 +70,14 @@ tests/                  otomatik denemeler
   çerezden çevrimdışı denenemez. Basic şifre yolunun ortak deneme sınırı vardır (15 dakikada 8 hata).
 - **Excel yükleme:** gövde 5 MB'ı geçince okunmaz; dosya açıldığında 50 MB'ı geçerse openpyxl'e verilmeden reddedilir;
   okuma ayrı iş parçacığında yapılır.
+- **Onayda güncel liste:** bayi onay verdiğinde sepet ürünün güncel fiyatı, stoğu ve satış durumuyla yeniden
+  denetlenir. Fiyat değiştiyse, ürün satıştan kalktıysa ya da stok azaldıysa sipariş açılmaz; bayiye yeni özet ya da
+  stok sorusu gider, yeniden onay beklenir.
+- **Başka bayinin bilgisi:** olağan dışı miktar ölçüsü bayinin kendi geçmişinden değil de bütün bayilerden geliyorsa
+  bayiye miktar söylenmez (`miktar_teyit_sorusu_genel`).
+- **Meta imzası:** `WHATSAPP_APP_SECRET` boşsa `/webhook` hiçbir isteği kabul etmez.
+- **Ortak deneme sınırları:** adres başlığı değiştirilebildiği için tek firmalı girişte (15 dakikada 100 hata) ve demoda
+  (10 dakikada 300 oturum, 3000 mesaj) herkes için ortak üst sınır var; sınırlayıcılar bellekte büyümez.
 - **Gelen numara:** WhatsApp gönderen numarası ülke koduyla eşleşir (`gelen_numara`); 10 haneli yabancı numaraya
   Türkiye öneki eklenmez, bir bayinin yerine geçemez.
 - **Anahtarlar** yalnız `.env` (yerel) ve Railway değişkenlerinde.
