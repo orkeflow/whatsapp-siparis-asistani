@@ -17,6 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from .katalog import ornek_veri_yukle
+from .oturum import sunucu_sirri
 
 DEMO_AYARLARI = {"firma_adi": "Akdeniz Gıda (Demo)", "kurulum_tamam": "evet", "gonderim_modu": "onay",
                  "toptanci_telefon": ""}
@@ -56,7 +57,7 @@ def demo_kur(app: FastAPI, ayar, depo, katalog, asistan, istemci_adresi) -> None
     klasor = Path(__file__).parent
     amblem = "data:image/png;base64," + base64.b64encode((klasor / "orkeflow-emblem-128.png").read_bytes()).decode()
     html = (klasor / "demo.html").read_text(encoding="utf-8").replace("{{AMBLEM}}", amblem)
-    anahtar = hashlib.sha256(("demo|" + (ayar.PANEL_SIFRE or "") + "|" + ayar.DATABASE_URL).encode()).digest()
+    anahtar = sunucu_sirri(ayar.OTURUM_ANAHTARI, "demo")
     mesaj_siniri, oturum_siniri, sifirlama_siniri = HizSiniri(60, 600), HizSiniri(15, 600), HizSiniri(1, 60)
 
     # ilk açılışta firma formu çıkmasın, demo adı görünsün

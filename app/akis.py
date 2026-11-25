@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .eslestirme import DOLGU_KELIMELERI, birim_bul, normalize, satirlara_bol, satiri_coz, urun_birimi, urun_eslestir
-from .katalog import telefon_normalize
+from .katalog import gelen_numara, telefon_normalize
 from .yonetim import SIPARIS_DURUMLARI
 
 ONAY_KELIMELERI = {"onay", "onayla", "onayliyorum", "onaylandi", "onaylarim"}
@@ -127,7 +127,7 @@ class Asistan:
         detay = DETAY.fullmatch(metin)
         if detay:
             return self._detay(telefon, int(detay.group(1)))
-        bayi = self.k.bayi(telefon)
+        bayi = self.k.gelen_bayi(telefon)
         if not bayi:
             self.depo.log("kayitsiz_numara", {"telefon": telefon, "metin": metin}, "kayitsiz")
             return [self.k.mesaj("kayitsiz")]
@@ -208,7 +208,7 @@ class Asistan:
     def _detay(self, telefon: str, taslak_id: int) -> list:
         """Şablonla giden özetin tam metni; yalnız o özeti alan numaraya gider."""
         t = self.depo.taslak_al(taslak_id)
-        if not t or t["tur"] not in ("icmal", "yeni_siparis") or telefon_normalize(t["alici"]) != telefon_normalize(telefon):
+        if not t or t["tur"] not in ("icmal", "yeni_siparis") or telefon_normalize(t["alici"]) != gelen_numara(telefon):
             self.depo.log("detay_reddedildi", {"telefon": telefon, "taslak": taslak_id}, "yetkisiz ya da yok")
             return []
         return [{"tur": t["tur"], "metin": t["metin"], "alici": t["alici"]}]

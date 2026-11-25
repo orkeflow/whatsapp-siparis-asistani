@@ -24,6 +24,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from starlette.concurrency import run_in_threadpool
 
 from .akis import miktar_yaz, para
 from .ayarlar import Ayar
@@ -66,7 +67,7 @@ zamanlayici = BackgroundScheduler(timezone=ayar.SAAT_DILIMI)
 PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
 GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8")
 YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8")
-oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE)  # çok firmada yalnız deneme sınırı için kullanılır
+oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE, ayar.OTURUM_ANAHTARI)  # çok firmada yalnız deneme sınırı için kullanılır
 TEST_FIRMASI = "orkeflow-test"   # telefon testlerinin firması: süresiz, numarası yeni akışlarla değişmez
 DENEME_SAAT = 336   # 14 gün; firma başına bir kez, yalnız Orkeflow yöneticisi başlatır
 
@@ -206,6 +207,9 @@ def _oturum_kullanicisi(request: Request) -> tuple[dict, dict] | None:
     return k, v
 
 
+BASIC_DENEME = "basic-sifre"
+
+
 def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guvenlik)) -> Erisim:
     """Tek firma: panel çerezi (tarayıcı) ya da Basic şifre (yönetim araçları). Çok firma: kullanıcı çerezi.
     Firma yalnız sunucu tarafındaki oturumdan gelir; adres ya da formdaki hiçbir bilgi firmayı değiştiremez."""
@@ -214,7 +218,12 @@ def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guven
             raise HTTPException(503, "Panel şifresi tanımlı değil (PANEL_SIFRE / MUSTERI_SIFRE).")
         rol = oturum.cerez_coz(request.cookies.get(CEREZ))
         if not rol and k:
+            # Basic yolu: adres başlığı değiştirilerek aşılamasın diye tek ortak deneme sınırı
+            if oturum.engelli_mi(BASIC_DENEME):
+                raise HTTPException(429, "Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.")
             rol = oturum.rol_bul(k.password)
+            if not rol:
+                oturum.hata_ekle(BASIC_DENEME)
         if not rol:
             raise GirisGerekli()
         return Erisim(rol, baglamlar.al(VARSAYILAN_FIRMA))
@@ -640,7 +649,7 @@ def _mesaji_isle(m: dict) -> None:
         if m["tur"] not in ("text", "button", "interactive") or not m["metin"]:
             if not b.depo.mesaj_yeni_mi(m["mesaj_id"]):
                 return
-            cevap = b.katalog.mesaj("sadece_metin") if b.katalog.bayi(m["telefon"]) else b.katalog.mesaj("kayitsiz")
+            cevap = b.katalog.mesaj("sadece_metin") if b.katalog.gelen_bayi(m["telefon"]) else b.katalog.mesaj("kayitsiz")
             b.postaci.ilet([{"alici": m["telefon"], "metin": cevap, "tur": "bayi_cevap"}])
             return
         b.postaci.ilet(b.asistan.mesaj_isle(m["telefon"], m["metin"], m["mesaj_id"]))
@@ -1145,6 +1154,19 @@ def _dogrulama_cevabi(e: DogrulamaHatasi) -> JSONResponse:
     return JSONResponse({"hatalar": e.hatalar}, status_code=422)
 
 
+async def _excel_govdesi(request: Request) -> bytes:
+    """Yüklenen Excel'i parça parça okur; sınırı aşınca belleğe almayı keser."""
+    if int(request.headers.get("content-length") or 0) > yonetim.EXCEL_SINIRI:
+        raise DogrulamaHatasi({"dosya": "Dosya 5 MB'tan büyük olamaz."})
+    parcalar, toplam = [], 0
+    async for p in request.stream():
+        toplam += len(p)
+        if toplam > yonetim.EXCEL_SINIRI:
+            raise DogrulamaHatasi({"dosya": "Dosya 5 MB'tan büyük olamaz."})
+        parcalar.append(p)
+    return b"".join(parcalar)
+
+
 async def _govde(request: Request) -> dict:
     try:
         v = await request.json()
@@ -1222,7 +1244,8 @@ def urun_excel(er: Erisim = Depends(panel_yetki)):
 @app.post("/panel/urunler/yukle")
 async def urun_excel_yukle(request: Request, er: Erisim = Depends(panel_yetki)):
     try:
-        urunler = yonetim.excel_urunleri_oku(await request.body(), {u["kod"] for u in er.depo.urunler()})
+        # okuma ayrı iş parçacığında: büyük dosya diğer firmaların isteklerini ve webhook'ları bekletmesin
+        urunler = await run_in_threadpool(yonetim.excel_urunleri_oku, await _excel_govdesi(request), {u["kod"] for u in er.depo.urunler()})
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
     eklenen = sum(er.depo.urun_kaydet(u) for u in urunler)
@@ -1263,7 +1286,7 @@ def bayi_excel(er: Erisim = Depends(panel_yetki)):
 @app.post("/panel/bayiler/yukle")
 async def bayi_excel_yukle(request: Request, er: Erisim = Depends(panel_yetki)):
     try:
-        bayiler = yonetim.excel_bayileri_oku(await request.body())
+        bayiler = await run_in_threadpool(yonetim.excel_bayileri_oku, await _excel_govdesi(request))
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
     eklenen = sum(er.depo.bayi_kaydet(b) for b in bayiler)

@@ -1,7 +1,8 @@
 """Panel girişi: iki şifre (yönetici ve müşteri), imzalı oturum çerezi, deneme sınırı.
 
-Oturum çerezi sunucuda saklanmaz; içindeki rol ve bitiş zamanı, şifrelerden türetilen bir
-anahtarla imzalanır. Şifrelerden biri değişirse bütün oturumlar kendiliğinden düşer.
+Oturum çerezi sunucuda saklanmaz; içindeki rol ve bitiş zamanı sunucu sırrıyla (OTURUM_ANAHTARI, yoksa
+açılışta üretilen rastgele değer) ve iki şifreyle imzalanır. Sır olmadan çerezden şifre denenemez;
+şifrelerden biri değişirse bütün oturumlar kendiliğinden düşer.
 """
 from __future__ import annotations
 
@@ -17,12 +18,20 @@ CEREZ = "siparis_oturum"
 SURE_SN = 7 * 24 * 3600          # oturum 7 gün açık kalır
 DENEME_SINIRI = 8                 # aynı adresten 15 dakikada en fazla 8 hatalı deneme
 DENEME_PENCERESI = 15 * 60
+_RASTGELE_SIR = secrets.token_bytes(32)  # OTURUM_ANAHTARI yoksa: yeniden başlayınca oturumlar düşer
+
+
+def sunucu_sirri(gizli: str, amac: str) -> bytes:
+    """İmza anahtarlarının kökü. Şifre gibi tahmin edilebilir değerler tek başına anahtar olmaz."""
+    kok = hashlib.sha256(gizli.encode()).digest() if len(gizli) >= 32 else _RASTGELE_SIR
+    return hmac.new(kok, amac.encode(), hashlib.sha256).digest()
 
 
 class Oturum:
-    def __init__(self, yonetici_sifre: str, musteri_sifre: str):
+    def __init__(self, yonetici_sifre: str, musteri_sifre: str, gizli: str = ""):
         self.sifreler = {r: s for r, s in (("yonetici", yonetici_sifre), ("musteri", musteri_sifre)) if s}
-        self._anahtar = hashlib.sha256(("oturum|" + yonetici_sifre + "|" + musteri_sifre).encode()).digest()
+        self._anahtar = hmac.new(sunucu_sirri(gizli, "oturum"), ("oturum|" + yonetici_sifre + "|" + musteri_sifre).encode(),
+                                 hashlib.sha256).digest()
         self._hatalar: dict[str, list[float]] = {}
         self._kilit = threading.Lock()
 

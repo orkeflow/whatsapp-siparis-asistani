@@ -66,6 +66,12 @@ tests/                  otomatik denemeler
   değişmez: özete eski/yeni fiyat notu, toptancı bildirimine "bayi eski fiyatı istedi" notu düşer.
 - **Çökme yok:** Her mesaj ayrı yakalanır, `islem_log` tablosuna yazılır, `YONETICI_TELEFON`'a
   bildirilir, panelde "Son hatalar"da görünür.
+- **Giriş güvenliği:** tek firmadaki panel çerezi OTURUM_ANAHTARI ile imzalanır (yoksa açılışta rastgele); şifreler
+  çerezden çevrimdışı denenemez. Basic şifre yolunun ortak deneme sınırı vardır (15 dakikada 8 hata).
+- **Excel yükleme:** gövde 5 MB'ı geçince okunmaz; dosya açıldığında 50 MB'ı geçerse openpyxl'e verilmeden reddedilir;
+  okuma ayrı iş parçacığında yapılır.
+- **Gelen numara:** WhatsApp gönderen numarası ülke koduyla eşleşir (`gelen_numara`); 10 haneli yabancı numaraya
+  Türkiye öneki eklenmez, bir bayinin yerine geçemez.
 - **Anahtarlar** yalnız `.env` (yerel) ve Railway değişkenlerinde.
 
 ## Yerelde çalıştırma

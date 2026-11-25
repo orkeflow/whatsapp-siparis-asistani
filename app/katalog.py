@@ -24,6 +24,13 @@ def telefon_normalize(tel: str) -> str:
     return rakam
 
 
+def gelen_numara(tel: str) -> str:
+    """WhatsApp'tan gelen gönderen numarası ülke koduyla gelir. Türkiye öneki yalnız yerel yazıma (0 ile 11 hane)
+    eklenir; 10 haneli yabancı numara (ör. Küba +53 5...) Türk numarasına çevrilip bir bayinin yerine geçemez."""
+    rakam = "".join(c for c in str(tel or "") if c.isdigit())
+    return "90" + rakam[1:] if rakam.startswith("0") and len(rakam) == 11 else rakam
+
+
 def varsayilan_mesajlar() -> dict[str, str]:
     """Kurulumla gelen mesaj metinleri (panelde "varsayılana dön" için)."""
     veri = json.loads(ORNEK_DOSYA.read_text(encoding="utf-8"))
@@ -84,6 +91,10 @@ class Katalog:
 
     def bayi(self, telefon: str) -> dict | None:
         return self.veri()["bayiler"].get(telefon_normalize(telefon))
+
+    def gelen_bayi(self, telefon: str) -> dict | None:
+        """WhatsApp'tan yazan numaranın bayisi (numara ülke koduyla eşleşmeli)."""
+        return self.veri()["bayiler"].get(gelen_numara(telefon))
 
     def ayar_degeri(self, anahtar: str, varsayilan: str = "") -> str:
         return self.veri()["ayarlar"].get(anahtar) or varsayilan

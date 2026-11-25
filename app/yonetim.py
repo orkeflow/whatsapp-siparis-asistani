@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import re
+import zipfile
 from datetime import datetime
 
 from openpyxl import Workbook, load_workbook
@@ -16,6 +17,7 @@ BIRIMLER = ["koli", "adet", "kg", "kasa", "paket", "çuval", "teneke", "bidon"]
 SIPARIS_DURUMLARI = {"kontrol_bekliyor": "Kontrol bekliyor", "yeni": "Yeni", "sabah_islenecek": "Sabah işlenecek", "hazirlaniyor": "Hazırlanıyor",
                      "yolda": "Yolda", "teslim": "Teslim edildi", "iptal": "İptal"}
 EXCEL_SINIRI = 5 * 1024 * 1024
+EXCEL_ACIK_SINIRI = 50 * 1024 * 1024  # dosyanın açılmış (sıkıştırılmamış) hali; şişirilmiş dosya belleği doldurmasın
 SATIR_SINIRI = 5000
 
 URUN_SUTUNLARI = [("kod", "Kod"), ("ad", "Ürün adı"), ("birim", "Birim"), ("fiyat", "Fiyat (TL)"), ("stok", "Stok"),
@@ -194,10 +196,18 @@ def durum_adi(durum: str) -> str:
 def _excel_oku(veri: bytes, sutunlar: list[tuple[str, str]]) -> list[tuple[int, dict]]:
     if len(veri) > EXCEL_SINIRI:
         raise DogrulamaHatasi({"dosya": "Dosya 5 MB'tan büyük olamaz."})
+    okunamadi = DogrulamaHatasi({"dosya": "Dosya okunamadı. Lütfen .xlsx biçiminde bir Excel dosyası seçin."})
+    try:
+        # zip başlığındaki boyutlar okunurken de denetlenir (fazlası CRC hatası verir), bu yüzden toplam güvenilir
+        acik = sum(b.file_size for b in zipfile.ZipFile(io.BytesIO(veri)).infolist())
+    except (zipfile.BadZipFile, ValueError, OSError):
+        raise okunamadi
+    if acik > EXCEL_ACIK_SINIRI:
+        raise DogrulamaHatasi({"dosya": "Dosya açıldığında çok büyük. Lütfen panelden indirdiğiniz Excel şablonunu kullanın."})
     try:
         wb = load_workbook(io.BytesIO(veri), read_only=True, data_only=True)
     except Exception:
-        raise DogrulamaHatasi({"dosya": "Dosya okunamadı. Lütfen .xlsx biçiminde bir Excel dosyası seçin."})
+        raise okunamadi
     ws = wb.worksheets[0]
     satirlar = ws.iter_rows(values_only=True)
     basliklar = next(satirlar, None) or []
