@@ -300,7 +300,12 @@ class Teknisyen:
             return sonuc
         self._veritabani_dondu(an)
         sonuc["kontroller"]["veritabani"] = "tamam"
-        if not self.kok.tur_kilidi_al(self.KILIT):
+        try:
+            kilit = self.kok.tur_kilidi_al(self.KILIT)
+        except Exception as e:   # kilit alınamadıysa tur yine koşar (normalde tek örnek var); hata kayda düşer
+            self._kendi_hatasi("tur_kilidi", e, an)
+            kilit = True
+        if not kilit:
             sonuc["atlandi"] = "başka bir örnek turda"
             self.son_tur = sonuc
             return sonuc

@@ -514,3 +514,13 @@ def test_yeniden_acilan_hata_yeniden_haber_verilir(ortam, monkeypatch):
     o.b.asistan.mesaj_isle(BAYI, "5 koli un", "w2")
     o.t.tur()
     assert len(o.tg.giden) == 2
+
+
+def test_kilit_hatasi_turu_durdurmaz(ortam, monkeypatch):
+    o = ortam
+    monkeypatch.setattr(o.kok, "tur_kilidi_al", lambda anahtar: (_ for _ in ()).throw(RuntimeError("kilit yok")))
+    monkeypatch.setattr(o.kok, "tur_kilidi_birak", lambda anahtar: (_ for _ in ()).throw(RuntimeError("kilit yok")))
+    o.b.depo.urun_kaydet({"kod": "X1", "ad": "Fiyatsız ürün", "birim": "koli", "fiyat": None, "stok": 5})
+    sonuc = o.t.tur()
+    assert sonuc["kontroller"]["varsayilan:eksikler"] == "tamam"
+    assert any(r["tur"] == "RuntimeError" for r in o.kok.bulgular(durum="acik"))
