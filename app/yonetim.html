@@ -79,6 +79,9 @@
   .sifre-kutu { font: 700 22px/1.3 var(--mono); letter-spacing: .04em; background: var(--ana-acik); border-radius: 1rem; padding: 14px 16px; text-align: center; user-select: all; word-break: break-all; }
   .link-kutu { font: 12px/1.5 var(--mono); background: var(--ic); border-radius: .9rem; padding: 10px 12px; word-break: break-all; user-select: all; }
   .hatalar div { padding: 6px 0; border-bottom: 1px solid var(--cizgi); font-size: 13px; }
+  .tk-bulgu { padding: 8px 0; border-bottom: 1px solid var(--cizgi); font-size: 13px; }
+  .tk-bulgu pre { font: 11px/1.45 var(--mono); background: var(--ic); border-radius: .75rem; padding: 10px; white-space: pre-wrap; word-break: break-all; max-height: 320px; overflow: auto; }
+  .tk-alt { margin: 12px 0 4px; font-weight: 700; font-size: 13px; }
   :focus-visible { outline: 2px solid var(--turuncu); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; } }
   /* sade firma kartı */
@@ -136,6 +139,11 @@
     <p class="kucuk">Kapso bağlantı haberleri: müşteri numarasını bağlayınca, numara kopunca ya da yeniden bağlanınca Kapso sisteme haber verir ve numara firmaya kendiliğinden bağlanır.
       Bir kez açılır; yeniden basmak yeni kayıt açmaz.</p>
     <div class="eylemler"><button type="button" id="kapso-olay">Kapso bağlantı haberlerini aç</button></div>
+  </section>
+  <section>
+    <h2>Teknisyen <span class="kucuk" id="tk-durum"></span></h2>
+    <p class="kucuk">Beş dakikada bir kontrol eder. Basit sorunları kendisi düzeltir, gerisini Telegram'dan haber verir. Firma eksikleri yalnız o firmanın panelinde görünür.</p>
+    <div id="teknisyen"><div class="bos">Yükleniyor...</div></div>
   </section>
   <section>
     <h2>Son sistem hataları</h2>
@@ -250,6 +258,38 @@ async function yukle() {
     '<div class="bos">Henüz firma yok. "Yeni Firma" ile ilk müşteriyi açın.</div>';
   document.getElementById("hatalar").innerHTML = v.hatalar.length ? v.hatalar.map(h =>
     `<div><span class="kucuk">${esc(tarih(h.tarih))} · ${esc(h.adim)}</span><br>${esc(h.hata)}</div>`).join("") : '<div class="bos">Hata yok.</div>';
+  teknisyenYukle();
+}
+
+const TK_SINIF = {kod_hatasi: ["Program hatası", "kirmizi"], gecici_dis: ["Dış servis", "uyari"], firma_eksigi: ["Firma eksiği", "soluk"],
+                  sistem: ["Teknisyen", "uyari"]};
+const TK_ONARIM = {takilan_mesaj: "Cevapsız kalan bayi mesajını yeniden işledi", icmal: "Gün sonu raporunu yeniden gönderdi",
+                   eksik_kalkti: "Firma eksiği düzeldi, uyarı kalktı"};
+
+async function teknisyenYukle() {
+  const kutu = document.getElementById("teknisyen");
+  let v;
+  try { v = await istek("/yonetim/teknisyen"); }
+  catch (h) { kutu.innerHTML = `<div class="bos">Teknisyen bilgisi alınamadı.</div>`; return; }
+  const t = v.son_tur;
+  document.getElementById("tk-durum").textContent = (t ? `Son tur: ${tarih(t.tarih)}${t.yarim ? " (yarım kaldı)" : ""}` : "Henüz tur yok")
+    + (v.telegram ? " · Telegram açık" : " · Telegram ayarlı değil");
+  const acik = v.bulgular.filter(b => b.durum === "acik"), kapanan = v.bulgular.filter(b => b.durum !== "acik");
+  const satir = b => {
+    const [ad, renk] = TK_SINIF[b.sinif] || [b.sinif, "soluk"];
+    return `<div class="tk-bulgu"><span class="rozet ${b.durum === "acik" ? renk : ""}">${esc(ad)}${b.durum === "acik" ? "" : " · düzeldi"}</span>
+      <b>${esc(b.firma)}</b> · ${esc(b.aciklama)}<br><span class="kucuk">${b.sayi} kez · ilk ${esc(tarih(b.ilk))} · son ${esc(tarih(b.son))}${b.bildirildi ? " · haber verildi" : ""}</span>
+      ${b.ayrinti ? `<details><summary class="kucuk">Teknik ayrıntı</summary><pre>${esc(b.ayrinti)}</pre></details>` : ""}</div>`;
+  };
+  let html = acik.length ? acik.map(satir).join("") : '<div class="bos">Açık sorun yok.</div>';
+  if (v.takilan.length) html += `<p class="tk-alt">Cevapsız kalan bayi mesajları</p>` + v.takilan.map(x =>
+    `<div class="tk-bulgu"><b>${esc(x.firma)}</b> · bekliyor ${x.bekliyor || 0} · yeniden işlendi ${x.yeniden_islendi || 0} · atlandı ${x.atlandi || 0}</div>`).join("");
+  if (v.duzeltilen.length) html += `<p class="tk-alt">Son 24 saatte kendi düzelttikleri</p>` + v.duzeltilen.map(d => {
+    let ne = d.ne; try { ne = JSON.parse(d.ne).tur; } catch (h) {}
+    return `<div class="tk-bulgu"><span class="kucuk">${esc(tarih(d.tarih))}</span> · <b>${esc(d.firma)}</b> · ${esc(TK_ONARIM[ne] || ne)}</div>`;
+  }).join("");
+  if (kapanan.length) html += `<p class="tk-alt">Son 24 saatte düzelenler</p>` + kapanan.map(satir).join("");
+  kutu.innerHTML = html;
 }
 
 const kalanYazi = a => a.kalan_gun > 0 ? `${a.kalan_gun} gün ${a.kalan_saat} saat` : `${a.kalan_saat} saat`;

@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import kapso
-from app.depo import Depo
+from app.depo import SEMA_SURUMU, Depo
 from tests.test_cok_firma import (A_NUMARA, SIR, YONETICI, _giris, _kapso, _veri_ekle, iki_asama_kur,  # noqa: F401
                                   sistem, totp)
 
@@ -360,7 +360,7 @@ def test_surum_2_den_3_e_goc_yalniz_ekler(tmp_path):
     k = d.kullanici_eposta("test@orkeflow.test")
     assert k["sifre_ozeti"] == "ozet" and k["iki_asama_acik"] is False and k["firma_id"] == "orkeflow-test"
     con = sqlite3.connect(yol)
-    assert [r[0] for r in con.execute("SELECT surum FROM sema_surumu ORDER BY surum")] == [2, 5]
+    assert [r[0] for r in con.execute("SELECT surum FROM sema_surumu ORDER BY surum")] == [2, SEMA_SURUMU]
     assert test["deneme_baslangic"] is None  # süresiz firmanın deneme hakkı açık kalır ama süresizken başlatılamaz
     assert test["baglanti_durumu"] == "bagli" and d.firma_al("baska")["baglanti_durumu"] is None
     con.close()

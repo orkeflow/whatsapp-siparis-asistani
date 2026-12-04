@@ -72,7 +72,10 @@ def _doldur(kok):
                               "kalemler": [{"kod": "U1", "miktar": 1}], "ara_toplam": 1, "iskonto_orani": 0, "iskonto": 0,
                               "toplam": 1, "durum": "alindi"})
             d.log("deneme", f)
+            d.bulgu_yaz("iz1", "kod_hatasi", "KeyError", "x", "2026-11-05T10:00:00")
+            d.takilan_ekle("90", "m", f"w-{f}", "iz1", "2026-11-05T10:00:00", "2026-11-05T10:05:00")
     kok.log("sistem", "s")
+    kok.bulgu_yaz("iz-sistem", "kod_hatasi", "KeyError", "x", "2026-11-05T10:00:00")
 
 
 def test_her_veri_tablosunda_rls_acik_ve_zorunlu(rls):

@@ -88,17 +88,78 @@ class Asistan:
         bas = time.perf_counter()
         cevaplar: list = []
         hata = None
+        anlik = None
         try:
             if mesaj_id and not self.depo.mesaj_yeni_mi(mesaj_id):
                 self.depo.log("mukerrer_mesaj", {"telefon": telefon, "mesaj_id": mesaj_id}, "atlandı")
                 return []
+            self._takilanlari_atla(telefon)
+            anlik = self._konusma_anligi(telefon)
             cevaplar = self._isle(telefon, (metin or "").strip())
         except Exception as e:
             hata = f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=4)}"
+            tam_iz = traceback.format_exc()
             cevaplar = [self.k.mesaj("hata")]
+            self._konusma_geri_yukle(anlik)
+            self._takildi(telefon, metin, mesaj_id, e, tam_iz)
         finally:
             self.depo.log("mesaj_isle", {"telefon": telefon, "metin": metin, "mesaj_id": mesaj_id},
                           cevaplar, int((time.perf_counter() - bas) * 1000), hata)
+        return self._bicimle(telefon, metin, cevaplar, hata)
+
+    def yeniden_isle(self, telefon: str, metin: str) -> list[dict]:
+        """Hata yüzünden cevapsız kalmış mesajı teknisyen için yeniden işler. Mükerrer engeline (mesaj zaten işaretli)
+        uğramaz; hata olursa konuşma eski haline döner ve hata çağırana atılır (bayiye ikinci hata mesajı gitmez)."""
+        bas = time.perf_counter()
+        anlik = self._konusma_anligi(telefon)
+        try:
+            cevaplar = self._isle(telefon, (metin or "").strip())
+        except Exception as e:
+            self._konusma_geri_yukle(anlik)
+            self.depo.log("mesaj_yeniden_isle", {"telefon": telefon, "metin": metin}, None,
+                          int((time.perf_counter() - bas) * 1000), f"{type(e).__name__}: {e}")
+            raise
+        self.depo.log("mesaj_yeniden_isle", {"telefon": telefon, "metin": metin}, cevaplar, int((time.perf_counter() - bas) * 1000))
+        return self._bicimle(telefon, metin, cevaplar, None)
+
+    # ------------------------------------------------------ teknisyen yardımcıları
+    def _an(self) -> str:
+        return self._simdi().replace(tzinfo=None).isoformat(timespec="seconds")
+
+    def _takilanlari_atla(self, telefon: str) -> None:
+        """Bayi yeniden yazdı: hata yüzünden bekleyen eski mesajı yeniden işlenmez (çift sipariş olmasın)."""
+        try:
+            self.depo.takilanlari_atla(telefon, "bayi yeniden yazdı", self._an())
+        except Exception as e:
+            print(f"[akis] takılan mesaj güncellenemedi: {type(e).__name__}", flush=True)
+
+    def _konusma_anligi(self, telefon: str):
+        bayi = self.k.gelen_bayi(telefon)
+        if not bayi:
+            return None
+        durum, veri = self.depo.konusma_al(bayi["telefon"])
+        return bayi["telefon"], durum, veri
+
+    def _konusma_geri_yukle(self, anlik) -> None:
+        """Yarıda kalan mesaj konuşmayı yarım bırakmasın: mesajdan önceki hal geri yazılır (yeniden işleme temiz başlar)."""
+        if not anlik:
+            return
+        try:
+            self.depo.konusma_kaydet(*anlik)
+        except Exception as e:
+            print(f"[akis] konuşma geri yüklenemedi: {type(e).__name__}", flush=True)
+
+    def _takildi(self, telefon, metin, mesaj_id, e, tam_iz) -> None:
+        from .teknisyen import hata_kaydet, surum_kimligi
+        an = self._simdi()
+        kayit = hata_kaydet(self.depo, an, exc=e, iz_metni=tam_iz, nerede="mesaj_isle")
+        try:
+            self.depo.takilan_ekle(telefon, metin, mesaj_id, kayit["iz"] if kayit else "bilinmiyor", self._an(),
+                                   (an + timedelta(minutes=5)).replace(tzinfo=None).isoformat(timespec="seconds"), surum_kimligi())
+        except Exception as e2:
+            print(f"[akis] takılan mesaj yazılamadı: {type(e2).__name__}", flush=True)
+
+    def _bicimle(self, telefon, metin, cevaplar, hata) -> list[dict]:
         sonuc = []
         for c in cevaplar:  # cevap düz metin ya da {"metin", "butonlar", "tur"}
             c = c if isinstance(c, dict) else {"metin": c}

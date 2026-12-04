@@ -23,7 +23,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 5
+SEMA_SURUMU = 6
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -189,11 +189,45 @@ CREATE TABLE IF NOT EXISTS muhasebe_baglantilari (
     guncellendi TEXT NOT NULL,
     PRIMARY KEY (firma_id, program)
 );
+CREATE TABLE IF NOT EXISTS teknisyen_bulgulari (
+    id {ID},
+    firma_id TEXT {FK},
+    iz TEXT NOT NULL,
+    sinif TEXT NOT NULL,
+    tur TEXT NOT NULL,
+    sade_aciklama TEXT NOT NULL,
+    duzeltme_yeri TEXT,
+    ornek_iz TEXT,
+    sayi INTEGER NOT NULL DEFAULT 1,
+    ilk_gorulme TEXT NOT NULL,
+    son_gorulme TEXT NOT NULL,
+    durum TEXT NOT NULL,
+    son_bildirim TEXT,
+    bildirilen_sayi INTEGER NOT NULL DEFAULT 0,
+    kapandi TEXT
+);
+CREATE TABLE IF NOT EXISTS takilan_mesajlar (
+    id {ID},
+    firma_id TEXT NOT NULL {FK},
+    telefon TEXT NOT NULL,
+    metin TEXT NOT NULL,
+    mesaj_id TEXT,
+    iz TEXT NOT NULL,
+    tarih TEXT NOT NULL,
+    deneme_sayisi INTEGER NOT NULL DEFAULT 0,
+    sonraki_deneme TEXT,
+    son_surum TEXT,
+    durum TEXT NOT NULL,
+    sebep TEXT,
+    guncellendi TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS siparisler_firma_gun ON siparisler (firma_id, gun);
 CREATE INDEX IF NOT EXISTS siparisler_firma_telefon ON siparisler (firma_id, telefon);
 CREATE INDEX IF NOT EXISTS stok_yok_firma_gun ON stok_yok_talepler (firma_id, gun);
 CREATE INDEX IF NOT EXISTS taslak_firma_durum ON taslaklar (firma_id, durum);
 CREATE INDEX IF NOT EXISTS islem_log_firma_adim ON islem_log (firma_id, adim);
+CREATE INDEX IF NOT EXISTS bulgu_firma_iz ON teknisyen_bulgulari (firma_id, iz);
+CREATE INDEX IF NOT EXISTS takilan_firma_durum ON takilan_mesajlar (firma_id, durum);
 """
 
 # firma verisi tutan tablolar (RLS bunlarda açılır); anahtar sütunları sürüm 1 → 2 taşımasında kullanılır
@@ -201,7 +235,10 @@ VERI_TABLOLARI = {
     "islenen_mesajlar": ("mesaj_id",), "konusmalar": ("telefon",), "siparisler": None, "stok_yok_talepler": None,
     "taslaklar": None, "islem_log": None, "urunler": ("kod",), "bayiler": ("telefon",), "mesaj_metinleri": ("anahtar",),
     "ayarlar": ("anahtar",), "muhasebe_baglantilari": ("program",),
+    # sürüm 6: teknisyen (firma_id boş satır sistem bulgusudur, islem_log gibi)
+    "teknisyen_bulgulari": None, "takilan_mesajlar": None,
 }
+SISTEM_SATIRLI = ("islem_log", "teknisyen_bulgulari")   # firma_id boş olabilen tablolar
 
 FIRMA_KIMLIGI = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
 _ROL_ADI = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
@@ -496,7 +533,7 @@ def _rls_kur(con, uygulama_rolu: str | None, uygulama_sifresi: str | None) -> No
               f"GRANT SELECT ON sema_surumu TO {uygulama_rolu}",
               f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {uygulama_rolu}"]
     for t in VERI_TABLOLARI:
-        if t == "islem_log":
+        if t in SISTEM_SATIRLI:
             # firma_id boş satırlar sistem kaydıdır; yalnız firma seçilmemiş bağlamda görünür
             kosul = "firma_id IS NOT DISTINCT FROM (SELECT NULLIF(current_setting('app.firma_id', true), ''))"
         else:
@@ -930,6 +967,139 @@ class Depo:
 
     def saglik(self) -> None:
         self._calistir("SELECT 1 AS v", getir="bir")
+
+    def log_hatalari(self, son_id: int, alt_tarih: str, limit: int = 200) -> list[dict]:
+        """Bu firmanın (firma seçilmemişse sistemin) son_id'den sonraki ve alt_tarih'ten yeni hatalı log satırları."""
+        kosul, p = self._log_kosulu()
+        return self._calistir(f"SELECT id, tarih, adim, hata FROM islem_log WHERE {kosul} AND hata IS NOT NULL AND id > ? "
+                              "AND tarih >= ? ORDER BY id LIMIT ?", p + (son_id, alt_tarih, limit), getir="hepsi")
+
+    def log_kayitlari(self, adim: str, alt_tarih: str, limit: int = 50) -> list[dict]:
+        kosul, p = self._log_kosulu()
+        return self._calistir(f"SELECT tarih, girdi, cikti FROM islem_log WHERE {kosul} AND adim = ? AND tarih >= ? "
+                              "ORDER BY id DESC LIMIT ?", p + (adim, alt_tarih, limit), getir="hepsi")
+
+    # --- teknisyen: bulgular (firma seçilmemişse sistem bulgusu) ---
+    def _bulgu_kosulu(self) -> tuple[str, tuple]:
+        return ("firma_id = ?", (self.firma_id,)) if self.firma_id else ("firma_id IS NULL", ())
+
+    def bulgu_yaz(self, iz: str, sinif: str, tur: str, sade_aciklama: str, an: str, duzeltme_yeri: str | None = None,
+                  ornek_iz: str | None = None, artir: bool = True) -> dict:
+        """Aynı iz tek kayıtta birikir. Kapanmış iz yeniden görülürse yeniden açılır ve bildirimi sıfırlanır.
+        artir=False: yalnız durumu doğrular (denetimle bulunan eksik her turda sayılmaz). Kaydı, 'yeni' alanıyla döner."""
+        kosul, p = self._bulgu_kosulu()
+        with self._kilit:
+            r = self._calistir(f"SELECT * FROM teknisyen_bulgulari WHERE {kosul} AND iz = ? ORDER BY id DESC LIMIT 1",
+                               p + (iz,), getir="bir")
+            if r is None:
+                r = self._calistir(
+                    "INSERT INTO teknisyen_bulgulari (firma_id, iz, sinif, tur, sade_aciklama, duzeltme_yeri, ornek_iz, sayi, "
+                    "ilk_gorulme, son_gorulme, durum) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'acik') RETURNING *",
+                    (self.firma_id, iz, sinif, tur, sade_aciklama, duzeltme_yeri, ornek_iz, an, an), getir="bir")
+                r["yeni"] = True
+                return r
+            yeniden = r["durum"] != "acik"
+            if yeniden:
+                r = self._calistir(
+                    "UPDATE teknisyen_bulgulari SET durum = 'acik', sayi = 1, ilk_gorulme = ?, son_gorulme = ?, son_bildirim = NULL, "
+                    "bildirilen_sayi = 0, kapandi = NULL, sade_aciklama = ?, duzeltme_yeri = ?, ornek_iz = COALESCE(?, ornek_iz) "
+                    "WHERE id = ? RETURNING *", (an, an, sade_aciklama, duzeltme_yeri, ornek_iz, r["id"]), getir="bir")
+            elif artir:
+                r = self._calistir(
+                    "UPDATE teknisyen_bulgulari SET sayi = sayi + 1, son_gorulme = ?, sade_aciklama = ?, duzeltme_yeri = ?, "
+                    "ornek_iz = COALESCE(?, ornek_iz) WHERE id = ? RETURNING *",
+                    (an, sade_aciklama, duzeltme_yeri, ornek_iz, r["id"]), getir="bir")
+            else:
+                r = self._calistir("UPDATE teknisyen_bulgulari SET son_gorulme = ?, sade_aciklama = ?, duzeltme_yeri = ? "
+                                   "WHERE id = ? RETURNING *", (an, sade_aciklama, duzeltme_yeri, r["id"]), getir="bir")
+            r["yeni"] = yeniden
+            return r
+
+    def bulgular(self, durum: str | None = None, sinif: str | None = None, limit: int = 200) -> list[dict]:
+        kosul, p = self._bulgu_kosulu()
+        ek = ""
+        if durum:
+            ek += " AND durum = ?"; p += (durum,)
+        if sinif:
+            ek += " AND sinif = ?"; p += (sinif,)
+        return self._calistir(f"SELECT * FROM teknisyen_bulgulari WHERE {kosul}{ek} ORDER BY son_gorulme DESC LIMIT ?",
+                              p + (limit,), getir="hepsi")
+
+    def bulgu_kapat(self, bulgu_id: int, an: str) -> bool:
+        kosul, p = self._bulgu_kosulu()
+        r = self._calistir(f"UPDATE teknisyen_bulgulari SET durum = 'duzeldi', kapandi = ? WHERE {kosul} AND id = ? AND durum = 'acik' "
+                           "RETURNING id", (an,) + p + (bulgu_id,), getir="bir")
+        return r is not None
+
+    def bulgu_bildirildi(self, bulgu_id: int, an: str, sayi: int) -> None:
+        kosul, p = self._bulgu_kosulu()
+        self._calistir(f"UPDATE teknisyen_bulgulari SET son_bildirim = ?, bildirilen_sayi = ? WHERE {kosul} AND id = ?",
+                       (an, sayi) + p + (bulgu_id,))
+
+    def kapanan_bulgular(self, alt_tarih: str) -> list[dict]:
+        kosul, p = self._bulgu_kosulu()
+        return self._calistir(f"SELECT * FROM teknisyen_bulgulari WHERE {kosul} AND durum = 'duzeldi' AND kapandi >= ? "
+                              "ORDER BY kapandi DESC", p + (alt_tarih,), getir="hepsi")
+
+    # --- teknisyen: hata yüzünden cevapsız kalan bayi mesajları ---
+    def takilan_ekle(self, telefon: str, metin: str, mesaj_id: str | None, iz: str, tarih: str, sonraki: str,
+                     surum: str | None = None) -> int:
+        r = self._calistir(
+            "INSERT INTO takilan_mesajlar (firma_id, telefon, metin, mesaj_id, iz, tarih, deneme_sayisi, sonraki_deneme, son_surum, "
+            "durum, guncellendi) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'bekliyor', ?) RETURNING id",
+            (self._f(), telefon, metin or "", mesaj_id, iz, tarih, sonraki, surum, tarih), getir="bir")
+        return int(r["id"])
+
+    def takilanlari_atla(self, telefon: str, sebep: str, an: str) -> int:
+        """Bayi yeniden yazdı: o bayinin bekleyen eski mesajları yeniden işlenmez (çift sipariş olmasın)."""
+        r = self._calistir("UPDATE takilan_mesajlar SET durum = 'atlandi', sebep = ?, guncellendi = ? "
+                           "WHERE firma_id = ? AND telefon = ? AND durum = 'bekliyor' RETURNING id",
+                           (sebep, an, self._f(), telefon), getir="hepsi")
+        return len(r or [])
+
+    def takilanlar(self, durum: str | None = None, limit: int = 200) -> list[dict]:
+        if durum:
+            return self._calistir("SELECT * FROM takilan_mesajlar WHERE firma_id = ? AND durum = ? ORDER BY id LIMIT ?",
+                                  (self._f(), durum, limit), getir="hepsi")
+        return self._calistir("SELECT * FROM takilan_mesajlar WHERE firma_id = ? ORDER BY id DESC LIMIT ?",
+                              (self._f(), limit), getir="hepsi")
+
+    def takilan_sayilari(self) -> dict[str, int]:
+        return {r["durum"]: int(r["n"]) for r in self._calistir(
+            "SELECT durum, COUNT(*) AS n FROM takilan_mesajlar WHERE firma_id = ? GROUP BY durum", (self._f(),), getir="hepsi")}
+
+    def takilan_sahiplen(self, takilan_id: int, an: str) -> bool:
+        """Mesajı yeniden işlemek için tek koşullu sorguyla alır; aynı anda ikinci bir işleyici alamaz."""
+        r = self._calistir("UPDATE takilan_mesajlar SET durum = 'isleniyor', guncellendi = ? "
+                           "WHERE firma_id = ? AND id = ? AND durum = 'bekliyor' RETURNING id", (an, self._f(), takilan_id), getir="bir")
+        return r is not None
+
+    def takilan_guncelle(self, takilan_id: int, an: str, **alanlar) -> None:
+        izinli = {"durum", "sebep", "deneme_sayisi", "sonraki_deneme", "son_surum"}
+        if not alanlar or set(alanlar) - izinli:
+            raise ValueError("geçersiz alan")
+        atama = ", ".join(f"{a} = ?" for a in alanlar)
+        self._calistir(f"UPDATE takilan_mesajlar SET {atama}, guncellendi = ? WHERE firma_id = ? AND id = ?",
+                       tuple(alanlar.values()) + (an, self._f(), takilan_id))
+
+    def taslaklar_eski(self, durum: str, once: str) -> list[dict]:
+        return self._calistir("SELECT id, tarih, alici, tur, hata FROM taslaklar WHERE firma_id = ? AND durum = ? AND tarih < ? "
+                              "ORDER BY id", (self._f(), durum, once), getir="hepsi")
+
+    def taslaklar_sonra(self, durum: str, sonra: str) -> list[dict]:
+        return self._calistir("SELECT id, tarih, alici, tur, hata FROM taslaklar WHERE firma_id = ? AND durum = ? AND tarih >= ? "
+                              "ORDER BY id", (self._f(), durum, sonra), getir="hepsi")
+
+    # --- aynı anda tek teknisyen turu (yayın sırasında iki örnek açık olabilir) ---
+    def tur_kilidi_al(self, anahtar: int) -> bool:
+        if not self.pg:
+            return True
+        r = self._calistir("SELECT pg_try_advisory_lock(CAST(? AS BIGINT)) AS v", (anahtar,), getir="bir")
+        return bool(r and r["v"])
+
+    def tur_kilidi_birak(self, anahtar: int) -> None:
+        if self.pg:
+            self._calistir("SELECT pg_advisory_unlock(CAST(? AS BIGINT)) AS v", (anahtar,), getir="bir")
 
     # --- katalog: ürünler, bayiler, mesaj metinleri, ayarlar ---
     @staticmethod

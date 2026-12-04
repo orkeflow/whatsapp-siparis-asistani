@@ -33,7 +33,9 @@ app/
   yonetim.py      ürün/bayi doğrulama, Excel içe/dışa aktarma, mesaj açıklamaları
   oturum.py       panel girişi (çok firmada e-posta, tek firmada ortak şifre; imzalı çerez)
   mesajlasma.py   Kapso/Meta gönderimi, webhook çözme, taslak/otomatik gönderim
-  main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu zamanlayıcısı
+  teknisyen.py    5 dakikada bir kontrol, basit onarım (yeniden deneme, takılan mesajı yeniden işleme, kaçan icmal),
+                  firma eksikleri panelde uyarı, hata haberi Telegram'a (23:00-08:00 sessiz, sabah özeti)
+  main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu ve teknisyen zamanlayıcısı
   panel.html, giris.html
 araclar/musteri_linki.py   yeni müşteri için Kapso WhatsApp bağlantı linki
 senaryolar.py           5 örnek konuşmayı baştan sona çalıştırır

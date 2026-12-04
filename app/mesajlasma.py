@@ -11,10 +11,24 @@ from .sablonlar import SABLONLAR, sablon_govdesi
 
 
 class GonderimHatasi(Exception):
-    def __init__(self, mesaj: str):
+    def __init__(self, mesaj: str, durum_kodu: int | None = None):
         super().__init__(mesaj)
+        self.durum_kodu = durum_kodu
         # Meta 24 saat kuralı: alıcı son 24 saatte yazmadıysa yalnız onaylı şablon gider (Meta kodu 131047)
         self.pencere_kapali = "24-hour" in mesaj or "131047" in mesaj
+
+
+# Geçici dış hata: bağlantı kurulamadı ya da servis "meşgulüm" dedi. Bu durumda mesaj karşıya ulaşmamıştır,
+# yeniden denemek çift mesaj üretmez. Okuma zaman aşımı yeniden denenmez (mesaj gitmiş olabilir).
+GECICI_KODLAR = (429, 502, 503, 504)
+DENEME_BEKLEME_SN = (1.0, 2.0)   # en çok 3 deneme, artan bekleme
+_uyku = time.sleep
+
+
+def gecici_mi(e: Exception) -> bool:
+    if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+        return True
+    return isinstance(e, GonderimHatasi) and e.durum_kodu in GECICI_KODLAR
 
 
 PENCERE_UYARISI = "Alıcı son 24 saatte hatta yazmadığı için WhatsApp düz mesaja izin vermedi"
@@ -52,11 +66,20 @@ class _Gonderici:
 
     def gonder(self, alici: str, metin: str, butonlar: dict | None = None) -> str:
         """Mesajı (gerekirse iki parça) gönderir, ilk parçanın WhatsApp kimliğini döner."""
-        return [self._gonder(g) for g in govdeler(alici, metin, butonlar)][0]
+        return [self._dene(g) for g in govdeler(alici, metin, butonlar)][0]
 
     def sablon_gonder(self, alici: str, tur: str, ozet: dict, yuk: str) -> str:
         """Onaylı şablonla özet + "Detayı göster" düğmesi gönderir."""
-        return self._gonder(sablon_govdesi(alici, tur, ozet, yuk))
+        return self._dene(sablon_govdesi(alici, tur, ozet, yuk))
+
+    def _dene(self, govde: dict) -> str:
+        for deneme in range(len(DENEME_BEKLEME_SN) + 1):
+            try:
+                return self._gonder(govde)
+            except Exception as e:
+                if deneme == len(DENEME_BEKLEME_SN) or not gecici_mi(e):
+                    raise
+                _uyku(DENEME_BEKLEME_SN[deneme])
 
 
 class MetaGonderici(_Gonderici):
@@ -66,7 +89,7 @@ class MetaGonderici(_Gonderici):
         url = f"https://graph.facebook.com/{self.ayar.WHATSAPP_API_SURUM}/{self.ayar.WHATSAPP_PHONE_NUMBER_ID}/messages"
         r = httpx.post(url, timeout=20, headers={"Authorization": f"Bearer {self.ayar.WHATSAPP_TOKEN}"}, json=govde)
         if r.status_code >= 300:
-            raise GonderimHatasi(f"Meta {r.status_code}: {r.text[:300]}")
+            raise GonderimHatasi(f"Meta {r.status_code}: {r.text[:300]}", r.status_code)
         return r.json().get("messages", [{}])[0].get("id", "")
 
 
@@ -84,7 +107,7 @@ class KapsoGonderici(_Gonderici):
         r = httpx.post(f"{self.ADRES}/{self.numara_id}/messages", timeout=20,
                        headers={"X-API-Key": self.ayar.KAPSO_API_KEY}, json=govde)
         if r.status_code >= 300:
-            raise GonderimHatasi(f"Kapso {r.status_code}: {r.text[:300]}")
+            raise GonderimHatasi(f"Kapso {r.status_code}: {r.text[:300]}", r.status_code)
         return r.json().get("messages", [{}])[0].get("id", "")
 
 
@@ -192,6 +215,10 @@ class Postaci:
         for c in cevaplar:
             tur = c["tur"]
             alici = c.get("alici")
+            if tur == "hata_bildirimi" and getattr(self.ayar, "teknisyen_telegram_hazir", False):
+                # teknisyen hatayı zaten kaydetti; sana Telegram'dan sade dille o haber verir (WhatsApp gitmez)
+                sonuc.append({"durum": "teknisyene"})
+                continue
             if tur == "hata_bildirimi" and self.sistem is not None:
                 sonuc.append(self._sisteme_bildir(c["metin"]))
                 continue
@@ -267,6 +294,9 @@ class Postaci:
                 else:
                     hata = f"{PENCERE_UYARISI}. Alıcı yazınca yeniden gönderebilirsiniz."
             self.depo.taslak_guncelle(taslak_id, "hata", hata[:500])
+            if not getattr(e, "pencere_kapali", False):  # pencere kapalı: firma eksiği, teknisyen denetimi bulur
+                from .teknisyen import hata_kaydet
+                hata_kaydet(self.depo, exc=e, nerede="taslak_gonder")
             self.depo.log("mesaj_gonder", {"taslak": taslak_id, "alici": t["alici"]}, None,
                           int((time.perf_counter() - bas) * 1000), f"{type(e).__name__}: {e}")
             return {"id": taslak_id, "durum": "hata", "hata": hata[:300]}

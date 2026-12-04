@@ -57,6 +57,10 @@
   td.sayi, th.sayi { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   td.sayi { font-family: var(--mono); font-size: 12.5px; }
   .bos { color: var(--soluk); padding: 10px 0; }
+  #uyari-kutu { border-color: var(--uyari); }
+  .uyari-satir { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--cizgi); }
+  .uyari-satir:first-of-type { border-top: 0; }
+  .uyari-satir p { margin: 0; flex: 1 1 260px; }
   .kalem { color: var(--soluk); font-size: 12.5px; }
   pre { white-space: pre-wrap; margin: 0; font: inherit; font-size: 13px; background: var(--ic); padding: 10px 12px; border-radius: .9rem; }
   button { font: inherit; font-size: 13px; font-weight: 600; border: 1px solid var(--cizgi); background: var(--kart); color: var(--yazi); border-radius: .75rem; padding: 6px 12px; cursor: pointer;
@@ -179,6 +183,11 @@
 <main>
  <div class="bant" id="abonelik-bandi" role="status" hidden></div>
  <div class="sekme" id="sekme-ozet">
+  <section id="uyari-kutu" hidden aria-live="polite">
+    <h2>Uyarılar</h2>
+    <div id="uyarilar"></div>
+  </section>
+
   <section id="wa-kutu" hidden>
     <h2>WhatsApp hattınız</h2>
     <div class="wa-hat"><p id="wa-yazi"></p><span class="eylem" id="wa-dugmeler"></span></div>
@@ -408,6 +417,7 @@ async function yukle() {
 
     abonelikGoster(v.abonelik);
     whatsappGoster(v.whatsapp_hat);
+    uyarilariGoster(v.uyarilar || []);
 
     document.getElementById("hatalar").innerHTML = tablo(
       [{a: "Zaman"}, {a: "Adım"}, {a: "Hata"}],
@@ -450,6 +460,24 @@ const WA_DURUM = {
 };
 const WA_TUR = {coexistence: "WhatsApp Business uygulamanızla birlikte", dedicated: "yalnız sisteme ayrılmış numara", sandbox: "deneme hattı"};
 let WA_NOT = "";
+
+// teknisyenin bulduğu eksikler: düzelince kendiliğinden kalkar
+function uyarilariGoster(liste) {
+  const kutu = document.getElementById("uyari-kutu");
+  kutu.hidden = !liste.length;
+  document.getElementById("uyarilar").innerHTML = liste.map(u => `
+    <div class="uyari-satir"><p><span class="rozet uyari">Uyarı</span> ${esc(u.aciklama)}</p>
+      <button type="button" data-uyari-yer="${esc(u.yer)}">${esc(u.yer_adi)}</button></div>`).join("");
+}
+document.getElementById("uyarilar").addEventListener("click", e => {
+  const d = e.target.closest("[data-uyari-yer]");
+  if (!d) return;
+  const yer = d.dataset.uyariYer;
+  if (yer === "firma") { firmaAc(false); return; }
+  if (yer === "urunler") { location.hash = "#urunler"; return; }
+  const hedef = document.getElementById(yer === "whatsapp" ? "wa-kutu" : "taslaklar");
+  if (hedef) hedef.scrollIntoView({behavior: "smooth", block: "start"});
+});
 
 function whatsappGoster(w) {
   const kutu = document.getElementById("wa-kutu");

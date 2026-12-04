@@ -38,6 +38,7 @@ from .oturum import CEREZ, SURE_SN, Oturum
 from .yapay_zeka import YapayZeka
 from .muhasebe import PROGRAMLAR, Kasa, baglanti_dogrula, maskele
 from .mesajlasma import gelen_mesajlar, imza_dogru, kapso_gelen_mesajlar, kapso_imza_dogru
+from .teknisyen import Telegram, Teknisyen, hata_kaydet
 
 ayar = Ayar()
 COK = ayar.COK_FIRMA
@@ -107,6 +108,7 @@ def icmal_kontrol(b: Baglam | None = None, zorla: bool = False) -> dict | None:
         return {"metin": r["metin"], "sonuc": sonuc}
     except Exception as e:
         b.depo.log("icmal", None, None, hata=f"{type(e).__name__}: {e}")
+        hata_kaydet(b.depo, exc=e, nerede="icmal")
         b.postaci.ilet([{"alici": None, "metin": f"Gün sonu icmali hazırlanamadı: {e}", "tur": "hata_bildirimi"}])
         return None
 
@@ -125,9 +127,22 @@ def icmal_hepsi() -> None:
             kok_depo.log("icmal_hepsi", fid, None, hata=f"{type(e).__name__}: {e}")
 
 
+teknisyen = Teknisyen(kok_depo, baglamlar, ayar, telegram=Telegram(ayar.TEKNISYEN_TELEGRAM_TOKEN, ayar.TEKNISYEN_TELEGRAM_SOHBET),
+                      icmal=icmal_kontrol)
+
+
+def teknisyen_kur(z) -> None:
+    """Beş dakikalık teknisyen turu; ilk tur açılışta. Demoda kurulmaz."""
+    if ayar.DEMO_MODU:
+        return
+    z.add_job(teknisyen.tur, "interval", minutes=5, id="teknisyen", max_instances=1, coalesce=True,
+              next_run_time=datetime.now(teknisyen.tz))
+
+
 @asynccontextmanager
 async def omur(app: FastAPI):
     zamanlayici.add_job(icmal_hepsi, "cron", minute="*", id="icmal", max_instances=1, coalesce=True)
+    teknisyen_kur(zamanlayici)
     if ayar.DEMO_MODU:
         from .demo import demo_sifirla
         zamanlayici.add_job(lambda: demo_sifirla(depo, katalog), "cron", hour=4, minute=0, id="demo_sifirla", coalesce=True)
@@ -847,7 +862,19 @@ def panel_veri(er: Erisim = Depends(panel_yetki)):
         "bayiler": sorted(bayi_toplam.values(), key=lambda b: -b["ay_tutar"]),
         "taslaklar": er.depo.taslaklar("bekliyor") + er.depo.taslaklar("hata", 20) + er.depo.taslaklar("alici_eksik", 20),
         "hatalar": er.depo.son_hatalar(10),
+        "uyarilar": _uyarilar(er),
     }
+
+
+def _uyarilar(er: Erisim) -> list[dict]:
+    """Teknisyenin bu firmada bulduğu eksikler (denetim panel açılınca da koşar, düzelen kalkar). Demoda yok."""
+    if ayar.DEMO_MODU:
+        return []
+    try:
+        return teknisyen.firma_uyarilari(er.baglam)
+    except Exception as e:
+        hata_kaydet(er.depo, exc=e, nerede="teknisyen")
+        return []
 
 
 FIRMA_ALANLARI = ("firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon",
@@ -1539,6 +1566,11 @@ def yonetim_firmalar(kul: dict = Depends(orkeflow_yetki)):
             "kapso_hazir": bool(ayar.KAPSO_API_KEY), "yonetici": kul["eposta"], "hatalar": kok_depo.son_hatalar(10)}
 
 
+@app.get("/yonetim/teknisyen")
+def yonetim_teknisyen(kul: dict = Depends(orkeflow_yetki)):
+    return teknisyen.ozet()
+
+
 @app.post("/yonetim/firmalar")
 async def yonetim_firma_ac(request: Request, kul: dict = Depends(orkeflow_yetki)):
     """Yeni firma: kısa ad (değişmez), ad, yetkili e-postası. Mesaj metinleri ve ayarlar varsayılanla gelir."""
@@ -1894,4 +1926,5 @@ if ayar.DEMO_MODU:
 @app.exception_handler(Exception)
 async def genel_hata(request: Request, exc: Exception):
     kok_depo.log("sunucu_hatasi", {"yol": str(request.url.path)}, None, hata=f"{type(exc).__name__}: {exc}")
+    hata_kaydet(kok_depo, exc=exc, nerede="sunucu")
     return JSONResponse({"hata": "beklenmeyen bir sorun oluştu, kaydedildi"}, status_code=500)

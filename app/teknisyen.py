@@ -1,0 +1,573 @@
+"""Teknisyen: uygulamanın içinde, Railway'de çalışan bakım görevlisi.
+
+Beş dakikada bir (ve açılışta) kontrol eder, basit sorunları kendisi düzeltir, gerisini Telegram'dan sade dille
+haber verir. Programın koduna dokunmaz, yapay zeka çağırmaz, GitHub'a gitmez.
+
+- Kontroller: veritabanı, firmaların WhatsApp bağlantısı, firma eksikleri (boş fiyat/stok, geçersiz rapor numarası,
+  24 saat penceresi kapalı alıcıya gidemeyen mesaj, onay modunda uzun bekleyen taslak), kaçan gün sonu raporu,
+  sistem kaydına düşen hatalar, hata yüzünden cevapsız kalan bayi mesajları.
+- Sınıflar (kuralla): gecici_dis (dış servis/bağlantı), firma_eksigi (firmanın düzelteceği), kod_hatasi (geri kalan),
+  sistem (teknisyenin kendi bulguları: kaçan rapor, işlenemeyen mesaj).
+- Firma eksiği yalnız o firmanın panelinde uyarıdır (WhatsApp kopması ayrıca Telegram'a gider), düzelince kalkar.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import threading
+import time
+import traceback
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import httpx
+
+# ------------------------------------------------------------------ maskeleme
+_EPOSTA = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_ANAHTAR = re.compile(r"(?i)\b(?:bearer\s+|sk-|pk-|rk-|key[-_=:]\s*|token[-_=:]\s*)[A-Za-z0-9_\-.]{8,}|\b[A-Za-z0-9_\-]{32,}\b")
+_TELEFON = re.compile(r"(?<![\d.])\+?\d(?:[ ]?\d){9,14}(?![\d.])")
+
+
+def maskele(metin) -> str:
+    """Dışarı giden metinde e-posta, anahtar benzeri dizi ve telefon (son 4 hane hariç) gizlenir."""
+    if metin is None:
+        return ""
+    s = _EPOSTA.sub("***@***", str(metin))
+    s = _ANAHTAR.sub("***", s)
+    return _TELEFON.sub(lambda m: "•••" + re.sub(r"\D", "", m.group())[-4:], s)
+
+
+# ------------------------------------------------------------------ sınıflama
+GECICI_TURLER = {"ConnectError", "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout", "TimeoutException",
+                 "RemoteProtocolError", "ReadError", "WriteError", "NetworkError", "InterfaceError", "TimeoutError",
+                 "ConnectionError", "ConnectionResetError", "ConnectionRefusedError", "BrokenPipeError"}
+_GECICI_DURUM = re.compile(r"\b(?:Kapso|Meta|OpenAI) (?:429|50[0-4])\b")
+_PENCERE = re.compile(r"131047|24-hour")
+
+
+def siniflandir(tur: str, mesaj: str) -> str:
+    """Önce kural; kural tutmazsa kod hatası. Yapay zeka kullanılmaz."""
+    mesaj = mesaj or ""
+    if tur in GECICI_TURLER or _GECICI_DURUM.search(mesaj):
+        return "gecici_dis"
+    if tur == "GonderimHatasi" and _PENCERE.search(mesaj):
+        return "firma_eksigi"
+    return "kod_hatasi"
+
+
+_CERCEVE = re.compile(r'File "([^"]*?[\\/]app[\\/][^"]+?\.py)", line \d+, in (\S+)')
+
+
+def konum(iz_metni: str) -> str | None:
+    """Uygulama içinde hatanın çıktığı en derin çağrı: "dosya.py:fonksiyon"."""
+    cerceveler = _CERCEVE.findall(iz_metni or "")
+    if not cerceveler:
+        return None
+    yol, fonk = cerceveler[-1]
+    dosya = re.split(r"[\\/]", yol)[-1]
+    yer = f"{dosya}:{fonk}"
+    return ESDEGER_YER.get(yer, yer)
+
+
+# yeniden işleme, ilk işlemeyle aynı yer sayılır (aynı hata iki iz açmasın)
+ESDEGER_YER = {"akis.py:yeniden_isle": "akis.py:mesaj_isle"}
+
+
+def parmak_izi(tur: str, yer: str) -> str:
+    return hashlib.sha1(f"{tur}|{yer}".encode()).hexdigest()[:12]
+
+
+NEREDE = {"mesaj_isle": "bayi mesajını işlerken", "icmal": "gün sonu raporunu hazırlarken",
+          "taslak_gonder": "mesaj gönderirken", "sunucu": "panelde ya da yönetimde bir işlem yapılırken",
+          "teknisyen": "teknisyenin kendi kontrolünde"}
+
+
+def _sade(sinif: str, nerede: str) -> str:
+    yer = NEREDE.get(nerede) or (f"'{nerede}' adımında" if nerede else "sunucuda")
+    if sinif == "gecici_dis":
+        return f"WhatsApp ya da yapay zeka servisi üç denemede de cevap vermedi ({yer})."
+    if sinif == "firma_eksigi":
+        return f"Alıcı son 24 saatte yazmadığı için mesaj gönderilemedi ({yer})."
+    return f"Programda beklenmeyen bir hata oldu ({yer})."
+
+
+def _an_yazi(an) -> str:
+    if isinstance(an, str):
+        return an
+    return an.replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+def hata_kaydet(depo, an=None, exc: BaseException | None = None, iz_metni: str | None = None, nerede: str = "",
+                tur: str | None = None, mesaj: str | None = None, artir: bool = True) -> dict | None:
+    """Hatayı sınıflar, parmak iziyle bulgu kaydına yazar (aynı iz birikir). Hiçbir zaman hata atmaz.
+    artir=False: yeniden deneme hatası; kayıt açık tutulur ama sayı artmaz (aynı olay iki kez sayılmasın).
+    Döner: {"iz", "sinif", "yeni"} ya da yazılamadıysa None."""
+    try:
+        tur = tur or (type(exc).__name__ if exc else "Hata")
+        mesaj = mesaj if mesaj is not None else (str(exc) if exc else "")
+        if exc is not None and not iz_metni:
+            iz_metni = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        yer = konum(iz_metni or "") or f"log:{nerede or '?'}"
+        sinif = siniflandir(tur, mesaj)
+        iz = parmak_izi(tur, yer)
+        if an is None:
+            from .depo import _simdi
+            an = _simdi()
+        ornek = maskele(f"{tur}: {mesaj}\nYer: {yer}\n{iz_metni or ''}")[:8000]
+        r = depo.bulgu_yaz(iz, sinif, tur, _sade(sinif, nerede), _an_yazi(an), ornek_iz=ornek, artir=artir)
+        return {"iz": iz, "sinif": sinif, "yeni": r.get("yeni", False)}
+    except Exception as e:  # kayıt yazılamazsa asıl iş durmasın
+        print(f"[teknisyen] hata kaydı yazılamadı: {type(e).__name__}: {e}", flush=True)
+        return None
+
+
+def surum_kimligi() -> str:
+    """Railway her yayında yeni kimlik verir; değişmesi 'yeni sürüm açıldı' demektir."""
+    return os.getenv("RAILWAY_DEPLOYMENT_ID", "") or "yerel"
+
+
+# ------------------------------------------------------------------ firma eksikleri
+RAPOR_NUMARASI = re.compile(r"90\d{10}")
+
+
+def _urun_eksik(t, b, an):
+    eksik = [u for u in b.depo.urunler() if u["aktif"] and (u["fiyat"] is None or u["stok"] is None)]
+    if not eksik:
+        return None
+    adlar = ", ".join(u["ad"] for u in eksik[:3]) + (f" ve {len(eksik) - 3} ürün daha" if len(eksik) > 3 else "")
+    return (f"{len(eksik)} üründe fiyat ya da stok boş: {adlar}. Bayiye giden özette bu ürünler eksik görünür, "
+            "toplam kesin çıkmaz.")
+
+
+def _rapor_numarasi(t, b, an):
+    ayarlar = b.depo.ayarlar()
+    if ayarlar.get("kurulum_tamam") != "evet":
+        return None  # ilk kurulum penceresi zaten panelde açılır
+    if RAPOR_NUMARASI.fullmatch(ayarlar.get("toptanci_telefon", "") or ""):
+        return None
+    return "Rapor numarası boş ya da hatalı. Gün sonu raporu ve yeni sipariş bildirimleri size ulaşmaz."
+
+
+def _whatsapp_koptu(t, b, an):
+    if not t.baglamlar.cok_firma:
+        return None
+    f = t.kok.firma_al(b.firma_id) or {}
+    if f.get("kapso_numara_id") and f.get("baglanti_durumu") == "koptu":
+        return "WhatsApp numaranızın bağlantısı koptu. Bayi mesajları size ulaşmıyor, cevaplar gitmiyor."
+    return None
+
+
+def _pencere_kapali(t, b, an):
+    from .mesajlasma import PENCERE_UYARISI
+    son = [r for r in b.depo.taslaklar_sonra("hata", _an_yazi(an - timedelta(hours=24))) if PENCERE_UYARISI in (r["hata"] or "")]
+    if not son:
+        return None
+    return (f"{len(son)} mesaj, alıcı son 24 saatte yazmadığı için gönderilemedi. Alıcı yeniden yazınca "
+            "\"Gönder\" ile tekrar deneyebilirsiniz.")
+
+
+def _bekleyen_taslak(t, b, an):
+    if b.postaci.mod() != "onay":
+        return None
+    eski = b.depo.taslaklar_eski("bekliyor", _an_yazi(an - timedelta(hours=2)))
+    if not eski:
+        return None
+    return f"{len(eski)} mesaj 2 saatten uzun süredir onayınızı bekliyor. Bayiler cevap bekliyor olabilir."
+
+
+# tür: (denetim, panelde düzeltme yeri, düzeltme yerinin adı)
+FIRMA_EKSIKLERI = {
+    "urun_eksik": (_urun_eksik, "urunler", "Ürünler sekmesi"),
+    "rapor_numarasi": (_rapor_numarasi, "firma", "Firma bilgileri"),
+    "whatsapp_koptu": (_whatsapp_koptu, "whatsapp", "WhatsApp hattınız"),
+    "pencere_kapali": (_pencere_kapali, "taslaklar", "Gönderilmeyi bekleyen mesajlar"),
+    "bekleyen_taslak": (_bekleyen_taslak, "taslaklar", "Gönderilmeyi bekleyen mesajlar"),
+}
+TELEGRAMA_GIDEN_EKSIK = {"whatsapp_koptu"}
+
+
+def _eksik_izi(tur: str) -> str:
+    return f"eksik:{tur}"
+
+
+# ------------------------------------------------------------------ Telegram
+class Telegram:
+    """Orkeflow Ajan botunun hesabıyla yalnız mesaj gönderir (mesaj almaz)."""
+
+    def __init__(self, anahtar: str, sohbet: str, istemci=None):
+        self.anahtar, self.sohbet = anahtar or "", sohbet or ""
+        self.istemci = istemci
+
+    @property
+    def hazir(self) -> bool:
+        return bool(self.anahtar and self.sohbet)
+
+    def gonder(self, metin: str) -> None:
+        govde = {"chat_id": self.sohbet, "text": metin[:4000], "disable_web_page_preview": True}
+        adres = f"https://api.telegram.org/bot{self.anahtar}/sendMessage"
+        r = (self.istemci.post(adres, json=govde, timeout=10) if self.istemci else httpx.post(adres, json=govde, timeout=10))
+        if r.status_code != 200:
+            raise RuntimeError(f"Telegram {r.status_code}")  # yanıt metni anahtar içerebilir, yazılmaz
+
+
+# ------------------------------------------------------------------ teknisyen
+BILINEN_ADIMLAR = {
+    # kendi yolundan bulguya yazılanlar (çift sayılmasın)
+    "mesaj_isle", "mesaj_yeniden_isle", "sunucu_hatasi", "icmal", "mesaj_gonder", "teknisyen", "teknisyen_telegram",
+    # hata sayılmayan, akışın bildiği durumlar
+    "panel_giris", "iki_asama", "webhook_imza", "kapso_imza", "bilinmeyen_numara",
+}
+BILDIRILEN_SISTEM = {"icmal_gonderilemedi", "takilan_onarilamadi"}
+
+YAPILAN = {
+    "kod_hatasi": "Kaydettim.",
+    "gecici_dis": "Üç kez denedim, olmadı.",
+    "whatsapp_koptu": "Firmanın panelinde uyarı gösteriyorum.",
+    "icmal_gonderilemedi": "Bir kez daha göndermeyi denedim, yine olmadı.",
+    "takilan_onarilamadi": "Üç denemede işlenemedi. Yeni sürüm yayına çıkarsa bir kez daha deneyeceğim.",
+}
+BEKLENEN = {
+    "kod_hatasi": "Programda düzeltme gerekiyor. Ayrıntı yönetim ekranında, Teknisyen bölümünde.",
+    "gecici_dis": "Sürerse servisin durumuna bak. Çoğu zaman kendiliğinden geçer.",
+    "whatsapp_koptu": "Firmayla görüşüp numarayı yeniden bağlatın.",
+    "icmal_gonderilemedi": "Firmanın panelinden \"Gün sonu icmalini şimdi hazırla\" ile elle göndermeyi dene.",
+    "takilan_onarilamadi": "Programda düzeltme gerekiyor. Ayrıntı yönetim ekranında, Teknisyen bölümünde.",
+}
+
+
+class Teknisyen:
+    KILIT = 7241001            # Postgres advisory lock anahtarı
+    TUR_SINIRI_SN = 60
+    DENEME_DAKIKA = (5, 30, 120)   # takılan mesaj: ilk yazılıştan bu kadar dakika sonra yeniden denenir
+    EN_COK_DENEME = 4
+    BEKLEME_SAAT = 24
+    BILDIRIM_ARALIGI = timedelta(hours=6)
+    SESSIZ = (23, 8)
+
+    def __init__(self, kok, baglamlar, ayar, telegram: Telegram | None = None, simdi=None, icmal=None,
+                 surum: str | None = None, saat=time.monotonic):
+        self.kok, self.baglamlar, self.ayar = kok, baglamlar, ayar
+        self.telegram = telegram
+        self.tz = ZoneInfo(ayar.SAAT_DILIMI)
+        self._simdi = simdi or (lambda: datetime.now(self.tz))
+        self.icmal = icmal          # gün sonu raporunu bir kez daha deneyen işlev: icmal(baglam)
+        self.surum = surum if surum is not None else surum_kimligi()
+        self._saat = saat
+        self._kilit = threading.Lock()
+        self._acilis = self._simdi()
+        self._log_son_id: dict = {}
+        self._sessizdi = False
+        self._db_bildirim = None
+        self.son_tur: dict | None = None
+
+    # ------------------------------------------------------------ yardımcılar
+    def sessiz_mi(self, an: datetime) -> bool:
+        bas, bit = self.SESSIZ
+        return an.hour >= bas or an.hour < bit
+
+    def _tarih(self, yazi: str) -> datetime:
+        return datetime.fromisoformat(yazi).replace(tzinfo=self.tz)
+
+    def _depolar(self) -> list:
+        """Sistem görünümü + bütün aktif firmaların görünümleri."""
+        depolar = [self.kok] if not self.kok.firma_id else []   # tek firmalı kurulumda kök, firmanın kendisidir
+        return depolar + [self.baglamlar.al(fid).depo for fid in self.baglamlar.aktif_firmalar()]
+
+    def _kendi_hatasi(self, ad: str, e: Exception, an) -> None:
+        hata_kaydet(self.kok, an, exc=e, nerede="teknisyen")
+        self.kok.log("teknisyen", {"kontrol": ad}, None, hata=f"{type(e).__name__}: {e}")
+
+    # ------------------------------------------------------------ tur
+    def tur(self) -> dict:
+        if not self._kilit.acquire(blocking=False):
+            return {"atlandi": "tur zaten sürüyor"}
+        try:
+            return self._tur()
+        finally:
+            self._kilit.release()
+
+    def _tur(self) -> dict:
+        an = self._simdi()
+        bas = self._saat()
+        sonuc = {"tarih": _an_yazi(an), "kontroller": {}, "yarim": False}
+        try:
+            self.kok.saglik()
+        except Exception as e:
+            sonuc["kontroller"]["veritabani"] = "yanıt yok"
+            self._veritabani_yanitsiz(an, e)
+            self.son_tur = sonuc
+            return sonuc
+        self._veritabani_dondu(an)
+        sonuc["kontroller"]["veritabani"] = "tamam"
+        if not self.kok.tur_kilidi_al(self.KILIT):
+            sonuc["atlandi"] = "başka bir örnek turda"
+            self.son_tur = sonuc
+            return sonuc
+        try:
+            gorevler = [("sistem_kaydi", lambda: self._log_tara(self.kok, an))]
+            for fid in self.baglamlar.aktif_firmalar():
+                gorevler += [(f"{fid}:eksikler", lambda fid=fid: self.eksikleri_denetle(self.baglamlar.al(fid), an)),
+                             (f"{fid}:kayit", lambda fid=fid: self._log_tara(self.baglamlar.al(fid).depo, an)),
+                             (f"{fid}:icmal", lambda fid=fid: self._icmal_denetle(self.baglamlar.al(fid), an)),
+                             (f"{fid}:takilan", lambda fid=fid: self._takilanlari_isle(self.baglamlar.al(fid), an, bas))]
+            gorevler.append(("eskiyen", lambda: self._eskiyenleri_kapat(an)))
+            for ad, is_ in gorevler:
+                if self._saat() - bas > self.TUR_SINIRI_SN:
+                    sonuc["yarim"] = True  # kalanlar sonraki tura
+                    break
+                try:
+                    is_()
+                    sonuc["kontroller"][ad] = "tamam"
+                except Exception as e:
+                    sonuc["kontroller"][ad] = "hata"
+                    self._kendi_hatasi(ad, e, an)
+            try:
+                self._bildir(an)
+            except Exception as e:
+                self._kendi_hatasi("bildirim", e, an)
+        finally:
+            try:
+                self.kok.tur_kilidi_birak(self.KILIT)
+            except Exception:
+                pass
+        sonuc["sure_ms"] = int((self._saat() - bas) * 1000)
+        self.son_tur = sonuc
+        return sonuc
+
+    # ------------------------------------------------------------ veritabanı
+    def _veritabani_yanitsiz(self, an, e) -> None:
+        print(f"[teknisyen] veritabanı yanıt vermiyor: {type(e).__name__}", flush=True)
+        if not (self.telegram and self.telegram.hazir) or self.sessiz_mi(an):
+            return
+        if self._db_bildirim and an - self._db_bildirim < self.BILDIRIM_ARALIGI:
+            return
+        try:
+            self.telegram.gonder("Teknisyen\nSipariş asistanının veritabanı cevap vermiyor. Bayi mesajları işlenemiyor.\n"
+                                 "Senden: Railway'de veritabanının durumuna bak.")
+            self._db_bildirim = an
+        except Exception as e2:
+            print(f"[teknisyen] Telegram gönderilemedi: {type(e2).__name__}", flush=True)
+
+    def _veritabani_dondu(self, an) -> None:
+        if self._db_bildirim is None:
+            return
+        self._db_bildirim = None
+        if self.telegram and self.telegram.hazir and not self.sessiz_mi(an):
+            try:
+                self.telegram.gonder("Teknisyen\nVeritabanı yeniden cevap veriyor. Sipariş hattı çalışıyor.")
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------ firma eksikleri
+    def eksikleri_denetle(self, b, an=None) -> list[dict]:
+        """Firmanın eksiklerini denetler, bulguları günceller (düzelen kalkar). Açık eksikleri döner."""
+        an = an or self._simdi()
+        yazi = _an_yazi(an)
+        acik = {r["iz"]: r for r in b.depo.bulgular(durum="acik", sinif="firma_eksigi")}
+        sonuc = []
+        for tur, (denetim, yer, yer_adi) in FIRMA_EKSIKLERI.items():
+            iz = _eksik_izi(tur)
+            try:
+                aciklama = denetim(self, b, an)
+            except Exception as e:
+                self._kendi_hatasi(f"{b.firma_id}:{tur}", e, an)
+                continue
+            if aciklama:
+                r = b.depo.bulgu_yaz(iz, "firma_eksigi", tur, aciklama, yazi, duzeltme_yeri=yer, artir=False)
+                sonuc.append({"tur": tur, "aciklama": aciklama, "yer": yer, "yer_adi": yer_adi, "ilk": r["ilk_gorulme"]})
+            elif iz in acik:
+                if b.depo.bulgu_kapat(acik[iz]["id"], yazi):
+                    b.depo.log("teknisyen_onarim", {"tur": "eksik_kalkti", "eksik": tur}, "uyarı kalktı")
+        return sonuc
+
+    def firma_uyarilari(self, b) -> list[dict]:
+        """Panel açıldığında: denetimi o an koşar, firmanın açık eksiklerini döner."""
+        return self.eksikleri_denetle(b, self._simdi())
+
+    # ------------------------------------------------------------ sistem kaydındaki hatalar
+    def _log_tara(self, depo, an) -> None:
+        anahtar = depo.firma_id
+        alt = _an_yazi(self._acilis - timedelta(minutes=10))
+        for r in depo.log_hatalari(self._log_son_id.get(anahtar, 0), alt):
+            self._log_son_id[anahtar] = max(self._log_son_id.get(anahtar, 0), int(r["id"]))
+            if r["adim"] in BILINEN_ADIMLAR:
+                continue
+            ilk = str(r["hata"] or "").splitlines()[0] if r["hata"] else ""
+            tur, _, mesaj = ilk.partition(":")
+            if not re.fullmatch(r"[A-Za-z_][\w.]{0,60}", tur.strip()):
+                tur, mesaj = "Hata", ilk
+            hata_kaydet(depo, an, tur=tur.strip(), mesaj=mesaj.strip(), nerede=r["adim"])
+
+    # ------------------------------------------------------------ kaçan gün sonu raporu
+    def _icmal_denetle(self, b, an) -> None:
+        if not self.icmal:
+            return
+        gun = an.strftime("%Y-%m-%d")
+        saat = b.katalog.ayar_degeri("icmal_saati", "18:30")
+        try:
+            hh, mm = (int(x) for x in saat.split(":")[:2])
+        except ValueError:
+            return
+        if an < an.replace(hour=hh, minute=mm, second=0, microsecond=0) + timedelta(minutes=10):
+            return
+        iz = "icmal_kacti"
+        if b.depo.log_var_mi("icmal", gun):
+            return
+        if not [s for s in b.depo.siparisler(gun=gun) if not s["durum"].startswith("iptal")]:
+            return
+        aciklama = "Bugünün gün sonu raporu gönderilemedi."
+        if b.depo.log_var_mi("teknisyen_icmal", gun):
+            b.depo.bulgu_yaz(iz, "sistem", "icmal_gonderilemedi", aciklama, _an_yazi(an), artir=False)
+            return
+        b.depo.log("teknisyen_icmal", gun, "yeniden deneniyor")
+        try:
+            self.icmal(b)
+        except Exception as e:
+            hata_kaydet(b.depo, an, exc=e, nerede="icmal")
+        if b.depo.log_var_mi("icmal", gun):
+            b.depo.log("teknisyen_onarim", {"tur": "icmal", "gun": gun}, "rapor gönderildi")
+        else:
+            b.depo.bulgu_yaz(iz, "sistem", "icmal_gonderilemedi", aciklama, _an_yazi(an), artir=False)
+
+    # ------------------------------------------------------------ takılan mesajlar
+    def _takilanlari_isle(self, b, an, bas) -> None:
+        yazi = _an_yazi(an)
+        for t in b.depo.takilanlar("bekliyor"):
+            if self._saat() - bas > self.TUR_SINIRI_SN:
+                return
+            tarih = self._tarih(t["tarih"])
+            if an - tarih > timedelta(hours=self.BEKLEME_SAAT):
+                b.depo.takilan_guncelle(t["id"], yazi, durum="atlandi", sebep="süre doldu")
+                continue
+            vakit = bool(t["sonraki_deneme"]) and t["sonraki_deneme"] <= yazi
+            yeni_surum = bool(t["son_surum"]) and t["son_surum"] != self.surum and t["deneme_sayisi"] < self.EN_COK_DENEME
+            if not (vakit or yeni_surum) or not b.depo.takilan_sahiplen(t["id"], yazi):
+                continue
+            n = t["deneme_sayisi"] + 1
+            try:
+                cevaplar = b.asistan.yeniden_isle(t["telefon"], t["metin"])
+            except Exception as e:
+                hata_kaydet(b.depo, an, exc=e, nerede="mesaj_isle", artir=False)
+                if n >= self.EN_COK_DENEME:
+                    b.depo.takilan_guncelle(t["id"], yazi, durum="atlandi", sebep="onarılamadı", deneme_sayisi=n,
+                                            sonraki_deneme=None, son_surum=self.surum)
+                    continue
+                sonraki = (_an_yazi(tarih + timedelta(minutes=self.DENEME_DAKIKA[n])) if n < len(self.DENEME_DAKIKA) else None)
+                b.depo.takilan_guncelle(t["id"], yazi, durum="bekliyor", deneme_sayisi=n, sonraki_deneme=sonraki,
+                                        son_surum=self.surum)
+                if sonraki is None:
+                    b.depo.bulgu_yaz(f"takilan:{t['iz']}", "sistem", "takilan_onarilamadi",
+                                     "Hata yüzünden cevapsız kalan bayi mesajı üç denemede de işlenemedi.", yazi)
+                continue
+            b.depo.takilan_guncelle(t["id"], yazi, durum="yeniden_islendi", deneme_sayisi=n, sonraki_deneme=None,
+                                    son_surum=self.surum)
+            b.depo.log("teknisyen_onarim", {"tur": "takilan_mesaj", "takilan": t["id"]}, "yeniden işlendi")
+            for r in b.depo.bulgular(durum="acik"):
+                if r["iz"] in (t["iz"], f"takilan:{t['iz']}"):
+                    b.depo.bulgu_kapat(r["id"], yazi)
+            try:
+                b.postaci.ilet(cevaplar)
+            except Exception as e:
+                hata_kaydet(b.depo, an, exc=e, nerede="taslak_gonder")
+
+    # ------------------------------------------------------------ eskiyen bulgular
+    def _eskiyenleri_kapat(self, an) -> None:
+        """24 saattir görülmeyen hata bulgusu düzelmiş sayılır (eksikler kendi denetimiyle kapanır)."""
+        sinir = _an_yazi(an - timedelta(hours=24))
+        yazi = _an_yazi(an)
+        for depo in self._depolar():
+            for r in depo.bulgular(durum="acik"):
+                if r["sinif"] != "firma_eksigi" and r["son_gorulme"] < sinir:
+                    depo.bulgu_kapat(r["id"], yazi)
+
+    # ------------------------------------------------------------ Telegram
+    @staticmethod
+    def bildirilecek_mi(r: dict) -> bool:
+        if r["sinif"] in ("kod_hatasi", "gecici_dis"):
+            return True
+        return r["tur"] in TELEGRAMA_GIDEN_EKSIK or r["tur"] in BILDIRILEN_SISTEM
+
+    def _bildir(self, an) -> None:
+        if not (self.telegram and self.telegram.hazir):
+            return
+        if self.sessiz_mi(an):
+            self._sessizdi = True
+            return
+        ogeler = []
+        for depo in self._depolar():
+            for r in depo.bulgular(durum="acik"):
+                if not self.bildirilecek_mi(r):
+                    continue
+                if r["son_bildirim"] is None or (r["sayi"] > r["bildirilen_sayi"]
+                                                 and an - self._tarih(r["son_bildirim"]) >= self.BILDIRIM_ARALIGI):
+                    ogeler.append((depo, r))
+        if not ogeler:
+            self._sessizdi = False
+            return
+        metin = self._metin(ogeler, sabah=self._sessizdi)
+        try:
+            self.telegram.gonder(metin)
+        except Exception as e:
+            self.kok.log("teknisyen_telegram", {"oge": len(ogeler)}, None, hata=f"{type(e).__name__}: {e}")
+            return
+        yazi = _an_yazi(an)
+        for depo, r in ogeler:
+            depo.bulgu_bildirildi(r["id"], yazi, r["sayi"])
+        self._sessizdi = False
+
+    def _firma_adi(self, depo) -> str:
+        if not depo.firma_id:
+            return "Sistem"
+        try:
+            return self.baglamlar.al(depo.firma_id).katalog.ayar_degeri("firma_adi", "") or depo.firma_id
+        except Exception:
+            return depo.firma_id
+
+    def _metin(self, ogeler, sabah: bool) -> str:
+        satirlar = ["Teknisyen" + (" · sabah özeti (gece biriktirdiklerim)" if sabah else "")]
+        for i, (depo, r) in enumerate(ogeler, 1):
+            anahtar = r["tur"] if r["tur"] in YAPILAN else r["sinif"]
+            satirlar.append(f"\n{i}) {self._firma_adi(depo)}: {r['sade_aciklama']}")
+            if r["son_bildirim"] is None:
+                if r["sayi"] > 1:
+                    satirlar.append(f"{r['sayi']} kez oldu.")
+            else:
+                satirlar.append(f"Son haberden beri {r['sayi'] - r['bildirilen_sayi']} kez daha oldu (toplam {r['sayi']}).")
+            if depo.firma_id and r["sinif"] in ("kod_hatasi", "gecici_dis"):
+                bekleyen = [t for t in depo.takilanlar() if t["iz"] == r["iz"]]
+                bayi = len({t["telefon"] for t in bekleyen})
+                if bayi:
+                    satirlar.append(f"Etkilenen bayi: {bayi}.")
+                if any(t["durum"] == "bekliyor" for t in bekleyen):
+                    satirlar.append("Yaptığım: Cevapsız kalan mesajları bekletiyorum; 5 dakika, 30 dakika ve 2 saat sonra yeniden deneyeceğim.")
+                else:
+                    satirlar.append("Yaptığım: " + YAPILAN[anahtar])
+            else:
+                satirlar.append("Yaptığım: " + YAPILAN.get(anahtar, "Kaydettim."))
+            satirlar.append("Senden: " + BEKLENEN.get(anahtar, BEKLENEN["kod_hatasi"]))
+        return maskele("\n".join(satirlar))
+
+    # ------------------------------------------------------------ yönetim ekranı
+    def ozet(self) -> dict:
+        an = self._simdi()
+        alt = _an_yazi(an - timedelta(hours=24))
+        bulgular, takilan, duzeltilen = [], [], []
+        for depo in self._depolar():
+            ad = self._firma_adi(depo)
+            for r in depo.bulgular(limit=100):
+                if r["durum"] == "acik" or (r["kapandi"] or "") >= alt:
+                    bulgular.append({"firma": ad, "firma_id": depo.firma_id, "sinif": r["sinif"], "tur": r["tur"],
+                                     "aciklama": r["sade_aciklama"], "sayi": r["sayi"], "ilk": r["ilk_gorulme"],
+                                     "son": r["son_gorulme"], "durum": r["durum"], "bildirildi": r["son_bildirim"],
+                                     "ayrinti": r["ornek_iz"]})
+            if depo.firma_id:
+                sayim = depo.takilan_sayilari()
+                if sayim:
+                    takilan.append({"firma": ad, **sayim})
+                for r in depo.log_kayitlari("teknisyen_onarim", alt):
+                    duzeltilen.append({"firma": ad, "tarih": r["tarih"], "ne": r["girdi"], "sonuc": r["cikti"]})
+        bulgular.sort(key=lambda x: x["son"], reverse=True)
+        bulgular.sort(key=lambda x: x["durum"] != "acik")  # önce açıklar, her grupta en yeni üstte
+        return {"son_tur": self.son_tur, "telegram": bool(self.telegram and self.telegram.hazir),
+                "bulgular": bulgular, "takilan": takilan, "duzeltilen": sorted(duzeltilen, key=lambda x: x["tarih"], reverse=True)}

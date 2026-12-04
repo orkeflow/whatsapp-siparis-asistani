@@ -64,6 +64,11 @@ class Ayar:
     OPENAI_MODEL: str = field(default_factory=lambda: _e("OPENAI_MODEL", "gpt-5.4-mini"))
     YAPAY_ZEKA: str = field(default_factory=lambda: _e("YAPAY_ZEKA").lower())
 
+    # Teknisyen haberleri: Orkeflow Ajan botunun anahtarı ve haberin gideceği sohbet. İkisi de doluysa hata haberi
+    # WhatsApp yerine Telegram'dan gider; boşsa eski WhatsApp bildirimi sürer.
+    TEKNISYEN_TELEGRAM_TOKEN: str = field(default_factory=lambda: _e("TEKNISYEN_TELEGRAM_TOKEN"))
+    TEKNISYEN_TELEGRAM_SOHBET: str = field(default_factory=lambda: _e("TEKNISYEN_TELEGRAM_SOHBET"))
+
     # Muhasebe programı anahtarlarını veritabanında şifreler. En az 32 karakter, rastgele; değişirse eski kayıtlar okunamaz.
     SIFRELEME_ANAHTARI: str = field(default_factory=lambda: _e("SIFRELEME_ANAHTARI"))
 
@@ -72,6 +77,10 @@ class Ayar:
         if not self.OPENAI_API_KEY or self.YAPAY_ZEKA == "kapali":
             return False
         return self.YAPAY_ZEKA == "acik" or not self.DEMO_MODU
+
+    @property
+    def teknisyen_telegram_hazir(self) -> bool:
+        return bool(self.TEKNISYEN_TELEGRAM_TOKEN and self.TEKNISYEN_TELEGRAM_SOHBET)
 
     @property
     def whatsapp_hazir(self) -> bool:

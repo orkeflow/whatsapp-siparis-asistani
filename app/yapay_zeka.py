@@ -21,6 +21,10 @@ class YZHatasi(Exception):
     pass
 
 
+class YZGeciciHata(YZHatasi):
+    """OpenAI meşgul ya da sunucu hatası: beklenip yeniden denenir."""
+
+
 class Kalem(BaseModel):
     satir: str = Field(description="Bayinin bu kalem için yazdığı metin parçası, olduğu gibi.")
     aranan: str = Field(description="Ürünü tarif eden kelimeler; miktar, birim, hitap ve 'geçen seferki' gibi atıflar hariç.")
@@ -147,8 +151,11 @@ Yorum: niyet=diger; kalemler=[]; cevap="Teslim saatini satış ekibimiz netleşt
 
 
 class YapayZeka:
-    def __init__(self, api_key: str, model: str = "gpt-5.4-mini", zaman_asimi: float = 20.0, istemci=None):
+    DENEME_BEKLEME_SN = (1.0, 2.0)   # en çok 3 deneme; geçici hatada artan bekleme
+
+    def __init__(self, api_key: str, model: str = "gpt-5.4-mini", zaman_asimi: float = 20.0, istemci=None, uyku=time.sleep):
         self.api_key = api_key
+        self._uyku = uyku
         self.model = model
         self.istemci = istemci or httpx.Client(timeout=zaman_asimi)
         self.son_olcum: dict = {}
@@ -173,12 +180,14 @@ class YapayZeka:
             "store": False,
         }
         son_hata = None
-        for deneme in range(2):
+        for deneme in range(len(self.DENEME_BEKLEME_SN) + 1):
+            if deneme and isinstance(son_hata, (httpx.HTTPError, YZGeciciHata)):
+                self._uyku(self.DENEME_BEKLEME_SN[deneme - 1])
             bas = time.perf_counter()
             try:
                 r = self.istemci.post(API, json=govde, headers={"Authorization": f"Bearer {self.api_key}"})
                 if r.status_code == 429 or r.status_code >= 500:
-                    raise YZHatasi(f"OpenAI {r.status_code}")
+                    raise YZGeciciHata(f"OpenAI {r.status_code}")
                 if r.status_code != 200:
                     raise YZHatasi(f"OpenAI {r.status_code}: {r.text[:300]}")
                 cevap = r.json()
@@ -195,4 +204,6 @@ class YapayZeka:
                 return yorum
             except (httpx.HTTPError, YZHatasi, ValidationError, ValueError, StopIteration, KeyError) as e:
                 son_hata = e
+                if deneme >= 1 and not isinstance(e, (httpx.HTTPError, YZGeciciHata)):
+                    break  # bozuk cevap en çok bir kez yeniden istenir (eskisi gibi); yalnız geçici hata üç kez denenir
         raise YZHatasi(f"{type(son_hata).__name__}: {son_hata}")
