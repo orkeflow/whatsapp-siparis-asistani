@@ -167,10 +167,10 @@
       <div class="alan" data-alan="calisma_bitis"><label for="f-calisma_bitis">Mesai bitişi *</label><input id="f-calisma_bitis" name="calisma_bitis" type="time" required><small>Bu saatten sonra gelen siparişler sabah işlenir</small><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="icmal_saati"><label for="f-icmal_saati">Gün sonu rapor saati *</label><input id="f-icmal_saati" name="icmal_saati" type="time" required><div class="hata-yazi"></div></div>
       <div class="alan tam" data-alan="personel_kontrolu"><label for="f-personel_kontrolu">Gelen siparişler</label>
-        <select id="f-personel_kontrolu"><option value="acik">Personelim kontrol edip onaylasın</option><option value="kapali">Doğrudan hazırlığa düşsün</option></select>
+        <select id="f-personel_kontrolu" name="personel_kontrolu"><option value="acik">Personelim kontrol edip onaylasın</option><option value="kapali">Doğrudan hazırlığa düşsün</option></select>
         <small>Açıkken bayinin onayladığı sipariş "Kontrol bekliyor" olur; siz onaylayınca bayiye haber gider</small><div class="hata-yazi"></div></div>
       <div class="alan tam" data-alan="gonderim_modu" id="f-mod-kutu" hidden><label for="f-gonderim_modu">Bayiye giden mesajlar (yalnız yönetici görür)</label>
-        <select id="f-gonderim_modu"><option value="onay">Panelde onayımı beklesin</option><option value="otomatik">Otomatik gönderilsin</option></select><div class="hata-yazi"></div></div>
+        <select id="f-gonderim_modu" name="gonderim_modu"><option value="onay">Panelde onayımı beklesin</option><option value="otomatik">Otomatik gönderilsin</option></select><div class="hata-yazi"></div></div>
     </div>
     <div class="genel-hata" id="firma-genel-hata" role="alert"></div>
     <div class="dugmeler"><button type="button" id="firma-kapat">Daha sonra</button><button type="submit" class="ana" id="firma-kaydet">Kaydet</button></div>
@@ -530,11 +530,11 @@ document.getElementById("firma-formu").addEventListener("submit", async e => {
   e.preventDefault();
   hatalariTemizle();
   const f = e.target, dugme = document.getElementById("firma-kaydet");
-  const govde = Object.fromEntries(["firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon", "calisma_baslangic", "calisma_bitis", "icmal_saati", "personel_kontrolu"]
-    .map(a => [a, f.elements[a].value.trim()]));
-  govde.calisma_gunleri = [...document.querySelectorAll("#f-gunler input:checked")].map(i => Number(i.value));
   dugme.disabled = true; dugme.textContent = "Kaydediliyor...";
   try {
+    const govde = Object.fromEntries(["firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon", "calisma_baslangic", "calisma_bitis", "icmal_saati", "personel_kontrolu"]
+      .map(a => [a, (f.elements[a]?.value || "").trim()]));
+    govde.calisma_gunleri = [...document.querySelectorAll("#f-gunler input:checked")].map(i => Number(i.value));
     const r = await fetch("/panel/firma", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(govde)});
     if (r.status === 401) { location.href = "/giris"; return; }
     const v = await r.json();
@@ -551,8 +551,8 @@ document.getElementById("firma-formu").addEventListener("submit", async e => {
         body: JSON.stringify({mod: document.getElementById("f-gonderim_modu").value})});
     pencere.close();
     yukle();
-  } catch {
-    document.getElementById("firma-genel-hata").textContent = "Bağlantı sorunu, lütfen tekrar deneyin.";
+  } catch (h) {
+    document.getElementById("firma-genel-hata").textContent = "Kaydedilemedi. Bağlantınızı kontrol edin, sayfayı yenileyip tekrar deneyin.";
   } finally {
     dugme.disabled = false; dugme.textContent = "Kaydet";
   }
