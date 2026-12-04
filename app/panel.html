@@ -145,6 +145,25 @@
   .bant.uyari { background: var(--uyari-acik); color: var(--uyari); }
   .wa-hat { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
   .wa-hat p { margin: 0; color: var(--soluk); font-size: 13.5px; max-width: 640px; }
+  /* kaydetme sonucu: sağ altta bilgi kutusu (açık pencere varsa onun içine taşınır, arkada kalmaz) */
+  #bildirimler { position: fixed; right: 20px; bottom: 20px; z-index: 100; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+    width: min(380px, calc(100vw - 32px)); pointer-events: none; margin: 0; }
+  .bildirim { pointer-events: auto; width: 100%; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 1rem;
+    background: var(--kart); color: var(--yazi); border: 1px solid var(--cizgi); border-left: 4px solid var(--iyi);
+    box-shadow: 0 18px 40px -18px rgba(0,0,0,.45); font-size: 14px; line-height: 1.45; cursor: pointer;
+    animation: bildirim-gel .25s var(--egri); }
+  .bildirim.hata { border-left-color: var(--kirmizi); }
+  .bildirim.bilgi { border-left-color: var(--uyari); }
+  .bildirim .isaret { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px;
+    background: var(--iyi-acik); color: var(--iyi); }
+  .bildirim.hata .isaret { background: var(--kirmizi-acik); color: var(--kirmizi); }
+  .bildirim.bilgi .isaret { background: var(--uyari-acik); color: var(--uyari); }
+  .bildirim .yazi { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .bildirim .yazi b { display: block; font-size: 13px; }
+  .bildirim .kapat { flex: none; border: 0; background: none; color: var(--soluk); font-size: 18px; line-height: 1; padding: 0 2px; cursor: pointer; }
+  .bildirim.gidiyor { opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; }
+  @keyframes bildirim-gel { from { opacity: 0; transform: translateY(10px); } }
+  @media (max-width: 600px) { #bildirimler { right: 16px; left: 16px; bottom: 16px; width: auto; align-items: stretch; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; animation: none !important; } }
 </style>
 </head>
@@ -180,6 +199,7 @@
     <div class="dugmeler"><button type="button" id="firma-kapat">Daha sonra</button><button type="submit" class="ana" id="firma-kaydet">Kaydet</button></div>
   </form>
 </dialog>
+<div id="bildirimler" role="status" aria-live="polite" aria-atomic="false"></div>
 <main>
  <div class="bant" id="abonelik-bandi" role="status" hidden></div>
  <div class="sekme" id="sekme-ozet">
@@ -352,6 +372,43 @@
   </form>
 </dialog>
 <script>
+/* ---------- bilgi kutusu: her kaydetmenin sonucu sağ altta ---------- */
+const BILDIRIM_SURE = {basari: 4000, bilgi: 5000, hata: 8000};
+function bildir(metin, tur = "basari") {
+  const kutu = document.getElementById("bildirimler");
+  const acik = [...document.querySelectorAll("dialog[open]")].pop();
+  const yer = acik || document.body;   // modal pencere açıkken arkada kalmasın
+  if (kutu.parentElement !== yer) yer.appendChild(kutu);
+  while (kutu.children.length >= 4) kutu.firstElementChild.remove();
+  const b = document.createElement("div");
+  b.className = "bildirim " + tur;
+  b.setAttribute("role", tur === "hata" ? "alert" : "status");
+  const baslik = {basari: "Kaydedildi", hata: "İşlem yapılamadı", bilgi: "Bilgi"}[tur] || "";
+  b.innerHTML = `<span class="isaret" aria-hidden="true">${tur === "hata" ? "!" : tur === "bilgi" ? "i" : "✓"}</span>
+    <span class="yazi"><b></b><span></span></span>${tur === "hata" ? '<button type="button" class="kapat" aria-label="Kapat">×</button>' : ""}`;
+  b.querySelector("b").textContent = baslik;
+  b.querySelector(".yazi span").textContent = metin;
+  const kapat = () => { if (!b.isConnected) return; b.classList.add("gidiyor"); setTimeout(() => b.remove(), 220); };
+  b.addEventListener("click", kapat);
+  kutu.appendChild(b);
+  setTimeout(kapat, BILDIRIM_SURE[tur] || 5000);
+  return b;
+}
+// sunucunun hata cevabından okunur bir cümle: alan hataları, genel hata, yoksa bağlantı uyarısı
+function hataMetni(v, yedek = "Kaydedilemedi. Bağlantınızı kontrol edip tekrar deneyin.") {
+  const alanlar = Object.values(v?.hatalar || {}).filter(Boolean);
+  return alanlar.length ? alanlar.join(" ") : (v?.hata || yedek);
+}
+// seçili firma artık yoksa (silindi ya da oturumda yok) sessiz kalma: söyle ve Firmalar ekranına götür
+let YONLENIYOR = false;
+function yonlendirGerekirse(v) {
+  if (!v?.git || YONLENIYOR) return !!v?.git;
+  YONLENIYOR = true;
+  bildir(v.hata || "Firmalar ekranına yönlendiriliyorsunuz.", "bilgi");
+  setTimeout(() => { location.href = v.git; }, 2000);
+  return true;
+}
+
 const TL = n => (n == null ? "eksik" : Number(n).toLocaleString("tr-TR", {maximumFractionDigits: 2}));
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const tablo = (basliklar, satirlar, bosYazi) => satirlar.length
@@ -367,7 +424,11 @@ async function yukle() {
   try {
     const r = await fetch("/panel/veri", {cache: "no-store"});
     if (r.status === 401) { location.href = "/giris"; return; }
-    if (!r.ok) throw new Error(r.status);
+    if (!r.ok) {
+      let h = null; try { h = await r.json(); } catch {}
+      if (yonlendirGerekirse(h)) return;
+      throw new Error(r.status);
+    }
     const v = await r.json();
     ROL = v.rol; GONDERIM_MODU = v.gonderim_modu;
     document.getElementById("baslik").textContent = v.firma + " · Sipariş Paneli";
@@ -565,22 +626,31 @@ document.getElementById("firma-formu").addEventListener("submit", async e => {
     govde.calisma_gunleri = [...document.querySelectorAll("#f-gunler input:checked")].map(i => Number(i.value));
     const r = await fetch("/panel/firma", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(govde)});
     if (r.status === 401) { location.href = "/giris"; return; }
-    const v = await r.json();
+    let v = null; try { v = await r.json(); } catch {}
     if (!r.ok) {
-      for (const [alan, yazi] of Object.entries(v.hatalar || {})) {
+      if (yonlendirGerekirse(v)) { pencere.close(); return; }
+      for (const [alan, yazi] of Object.entries(v?.hatalar || {})) {
         const kutu = document.querySelector(`#firma-formu .alan[data-alan="${alan}"]`);
         if (kutu) { kutu.classList.add("hatali"); kutu.querySelector(".hata-yazi").textContent = yazi; }
         else document.getElementById("firma-genel-hata").textContent = yazi;
       }
+      if (v?.hata) document.getElementById("firma-genel-hata").textContent = v.hata;
+      bildir(v?.hatalar ? "Bazı alanlar hatalı, kırmızı işaretli yerleri düzeltin." : hataMetni(v), "hata");
       return;
     }
-    if (ROL === "yonetici" && document.getElementById("f-gonderim_modu").value !== GONDERIM_MODU)
-      await fetch("/panel/gonderim-modu", {method: "POST", headers: {"Content-Type": "application/json"},
+    let modHata = "";
+    if (ROL === "yonetici" && document.getElementById("f-gonderim_modu").value !== GONDERIM_MODU) {
+      const m = await fetch("/panel/gonderim-modu", {method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({mod: document.getElementById("f-gonderim_modu").value})});
+      if (!m.ok) { let mv = null; try { mv = await m.json(); } catch {} modHata = hataMetni(mv, "Gönderim ayarı değiştirilemedi."); }
+    }
     pencere.close();
+    bildir("Firma bilgileri kaydedildi.");
+    if (modHata) bildir(modHata, "hata");
     yukle();
   } catch (h) {
     document.getElementById("firma-genel-hata").textContent = "Kaydedilemedi. Bağlantınızı kontrol edin, sayfayı yenileyip tekrar deneyin.";
+    bildir("Kaydedilemedi. Bağlantınızı kontrol edin, sayfayı yenileyip tekrar deneyin.", "hata");
   } finally {
     dugme.disabled = false; dugme.textContent = "Kaydet";
   }
@@ -593,8 +663,16 @@ document.addEventListener("click", async e => {
   if (!g && !i && e.target.id !== "icmal-btn") return;
   e.target.disabled = true;
   const yol = g ? `/panel/taslak/${g}/gonder` : i ? `/panel/taslak/${i}/iptal` : "/panel/icmal";
-  const r = await fetch(yol, {method: "POST"});
-  if (r.status === 401) { location.href = "/giris"; return; }
+  try {
+    const r = await fetch(yol, {method: "POST"});
+    if (r.status === 401) { location.href = "/giris"; return; }
+    let v = null; try { v = await r.json(); } catch {}
+    if (yonlendirGerekirse(v)) return;
+    if (!r.ok || v?.durum === "hata" || v?.hata) bildir(hataMetni(v, g ? "Mesaj gönderilemedi." : "İşlem yapılamadı."), "hata");
+    else if (g && v?.durum === "bekliyor") bildir(v.hata || "Mesaj henüz gönderilemedi, bekliyor.", "bilgi");
+    else bildir(g ? "Mesaj gönderildi." : i ? "Mesaj gönderilmeyecek." : "Gün sonu icmali hazırlandı.");
+  } catch { bildir("Bağlantı sorunu. Tekrar deneyin.", "hata"); }
+  e.target.disabled = false;
   yukle();
 });
 yukle();
@@ -618,6 +696,7 @@ async function istek(yol, secenek = {}) {
   if (r.status === 401) { location.href = "/giris"; throw new Error("giriş gerekli"); }
   let v = null;
   try { v = await r.json(); } catch {}
+  if (!r.ok) yonlendirGerekirse(v);
   return {ok: r.ok, durum: r.status, v};
 }
 const jsonGonder = (yol, govde) => istek(yol, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(govde)});
@@ -673,8 +752,9 @@ document.getElementById("y-siparisler").addEventListener("change", async e => {
   const sec = e.target.closest("select[data-siparis]"); if (!sec) return;
   if (sec.value === "iptal" && !confirm("Sipariş iptal edilsin mi? Ürünler stoğa geri eklenir.")) { siparisYukle(); return; }
   sec.disabled = true;
-  const {ok} = await jsonGonder(`/panel/siparis/${encodeURIComponent(sec.dataset.siparis)}/durum`, {durum: sec.value});
-  if (!ok) alert("Durum değiştirilemedi.");
+  const {ok, v} = await jsonGonder(`/panel/siparis/${encodeURIComponent(sec.dataset.siparis)}/durum`, {durum: sec.value});
+  if (!ok) bildir(hataMetni(v, "Durum değiştirilemedi."), "hata");
+  else bildir(`${sec.dataset.siparis}: ${sec.options[sec.selectedIndex]?.text || "durum"} olarak kaydedildi.`);
   siparisYukle();
 });
 
@@ -705,11 +785,12 @@ async function hucreKaydet(inp) {
   if (inp.value === inp.defaultValue) return;
   inp.classList.remove("tamam", "hatali");
   const {ok, v} = await jsonGonder(`/panel/urunler/${encodeURIComponent(inp.dataset.kod)}/hizli`, {alan: inp.dataset.alan, deger: inp.value.trim()});
-  if (!ok) { inp.classList.add("hatali"); inp.title = Object.values(v?.hatalar || {}).join(" ") || "Kaydedilemedi"; return; }
+  if (!ok) { inp.classList.add("hatali"); inp.title = hataMetni(v); bildir(hataMetni(v), "hata"); return; }
   const i = URUNLER.findIndex(u => u.kod === v.kod); if (i >= 0) URUNLER[i] = v;
   inp.value = inp.defaultValue = sayiYaz(v[inp.dataset.alan]); inp.title = "";
   inp.classList.toggle("eksik", v[inp.dataset.alan] == null);
   inp.classList.add("tamam"); setTimeout(() => inp.classList.remove("tamam"), 1200);
+  bildir(`${v.ad}: ${inp.dataset.alan === "fiyat" ? "fiyat" : "stok"} kaydedildi.`);
 }
 document.getElementById("y-urunler").addEventListener("change", e => { if (e.target.matches("input.hucre")) hucreKaydet(e.target); });
 document.getElementById("y-urunler").addEventListener("keydown", e => {
@@ -744,8 +825,9 @@ urunForm.addEventListener("submit", async e => {
     fiyat: document.getElementById("u-fiyat").value, stok: document.getElementById("u-stok").value, es_anlamlilar: document.getElementById("u-es").value,
     alternatif_kod: document.getElementById("u-alt").value, aktif: document.getElementById("u-aktif").value, eski_kod: duzenlenenKod};
   const {ok, v} = await jsonGonder("/panel/urunler", g);
-  if (!ok) { formHatalari(urunForm, v?.hatalar || {genel: "Kaydedilemedi."}); return; }
+  if (!ok) { formHatalari(urunForm, v?.hatalar || {genel: hataMetni(v)}); bildir(hataMetni(v), "hata"); return; }
   urunPencere.close(); urunYukle();
+  bildir(`${v?.ad || "Ürün"} kaydedildi.`);
 });
 
 /* ---------- bayiler ---------- */
@@ -782,8 +864,9 @@ bayiForm.addEventListener("submit", async e => {
   const g = {bayi_adi: document.getElementById("b-ad").value, telefon: document.getElementById("b-tel").value,
     iskonto_orani: document.getElementById("b-isk").value, aktif: document.getElementById("b-aktif").value, eski_telefon: duzenlenenTel};
   const {ok, v} = await jsonGonder("/panel/bayiler", g);
-  if (!ok) { formHatalari(bayiForm, v?.hatalar || {genel: "Kaydedilemedi."}); return; }
+  if (!ok) { formHatalari(bayiForm, v?.hatalar || {genel: hataMetni(v)}); bildir(hataMetni(v), "hata"); return; }
   bayiPencere.close(); bayiYukle();
+  bildir(`${g.bayi_adi.trim() || "Bayi"} kaydedildi.`);
 });
 
 /* ---------- Excel yükleme ---------- */
@@ -805,6 +888,9 @@ function excelYukleyici(dugmeId, dosyaId, yol, sonra) {
           <div class="rapor">${Object.entries(v?.hatalar || {dosya: "Bilinmeyen hata"}).map(([k, h]) => `<div><b>${esc(k === "dosya" ? "Dosya" : k)}:</b> ${esc(h)}</div>`).join("")}</div>`;
       }
       document.getElementById("sonuc-penceresi").showModal();
+      if (ok) bildir(`Excel yüklendi: ${v.eklenen} yeni, ${v.guncellenen} güncellendi.`);
+      else bildir("Dosyada hata var, hiçbir değişiklik kaydedilmedi.", "hata");
+    } catch { bildir("Dosya yüklenemedi. Bağlantınızı kontrol edip tekrar deneyin.", "hata");
     } finally { dugme.disabled = false; dugme.textContent = eski; }
   });
 }
@@ -832,8 +918,9 @@ document.getElementById("y-mesajlar").addEventListener("click", async e => {
   const govde = varsayilan ? {varsayilana_don: true} : {metin: kart.querySelector("textarea").value};
   const {ok, v} = await jsonGonder("/panel/mesajlar/" + kart.dataset.mesaj, govde);
   e.target.disabled = false;
-  if (!ok) { kart.querySelector(".genel-hata").textContent = Object.values(v?.hatalar || {x: "Kaydedilemedi."}).join(" "); return; }
+  if (!ok) { kart.querySelector(".genel-hata").textContent = hataMetni(v); bildir(hataMetni(v), "hata"); return; }
   mesajYukle();
+  bildir(varsayilan ? "Mesaj kurulumdaki haline döndü." : "Mesaj metni kaydedildi.");
 });
 
 /* ---------- muhasebe bağlantıları ---------- */
@@ -871,7 +958,8 @@ document.getElementById("y-muhasebe").addEventListener("click", async e => {
   if (d) muhasebeAc(MUHASEBE.baglantilar.find(b => b.program === d));
   if (s && confirm("Bu muhasebe bağlantısı silinsin mi? Anahtarlar da silinir.")) {
     const {ok, v} = await istek(`/panel/muhasebe/${encodeURIComponent(s)}/sil`, {method: "POST"});
-    if (ok) { MUHASEBE = v; muhasebeCiz(); }
+    if (ok) { MUHASEBE = v; muhasebeCiz(); bildir("Muhasebe bağlantısı silindi."); }
+    else bildir(hataMetni(v, "Silinemedi."), "hata");
   }
 });
 muhForm.addEventListener("submit", async e => {
@@ -881,8 +969,9 @@ muhForm.addEventListener("submit", async e => {
     api_anahtari: document.getElementById("m-anahtar").value, sifre: document.getElementById("m-sifre").value};
   const {ok, v} = await jsonGonder("/panel/muhasebe", g);
   document.getElementById("m-anahtar").value = ""; document.getElementById("m-sifre").value = "";
-  if (!ok) { formHatalari(muhForm, v?.hatalar || {genel: "Kaydedilemedi."}); return; }
+  if (!ok) { formHatalari(muhForm, v?.hatalar || {genel: hataMetni(v)}); bildir(hataMetni(v), "hata"); return; }
   muhPencere.close(); MUHASEBE = v; muhasebeCiz();
+  bildir("Muhasebe bağlantısı kaydedildi.");
 });
 
 /* ---------- personel kontrolü ---------- */
@@ -915,14 +1004,15 @@ duzForm.addEventListener("submit", async e => {
   e.preventDefault();
   const kalemler = [...duzForm.querySelectorAll("input[data-kod]")].map(i => ({kod: i.dataset.kod, miktar: i.value.trim()}));
   const {ok, v} = await jsonGonder(`/panel/siparis/${encodeURIComponent(duzNo)}/duzelt`, {kalemler});
-  if (!ok) { formHatalari(duzForm, {genel: v?.hata || "Kaydedilemedi."}); return; }
-  duzPencere.close(); yukle(); if (!document.getElementById("sekme-siparisler").hidden) siparisYukle();
+  if (!ok) { formHatalari(duzForm, {genel: hataMetni(v)}); bildir(hataMetni(v), "hata"); return; }
+  duzPencere.close(); bildir(`${duzNo} düzeltildi.`); yukle(); if (!document.getElementById("sekme-siparisler").hidden) siparisYukle();
 });
 const retPencere = document.getElementById("ret-penceresi"), retForm = document.getElementById("ret-formu");
 let retNo = "";
 async function kararVer(no, karar, sebep = "") {
   const {ok, v} = await jsonGonder(`/panel/siparis/${encodeURIComponent(no)}/karar`, {karar, sebep});
-  if (!ok) return v?.hata || "Kaydedilemedi.";
+  if (!ok) { bildir(hataMetni(v), "hata"); return hataMetni(v); }
+  bildir(karar === "onay" ? `${no} onaylandı, bayiye haber gidiyor.` : `${no} reddedildi.`);
   yukle(); if (!document.getElementById("sekme-siparisler").hidden) siparisYukle();
   return "";
 }
@@ -937,7 +1027,7 @@ document.addEventListener("click", async e => {
   if (!confirm(`${d.dataset.no} onaylansın mı? Bayiye "siparişiniz onaylandı, hazırlanıyor" mesajı gider.`)) return;
   d.disabled = true;
   const hata = await kararVer(d.dataset.no, "onay");
-  if (hata) { alert(hata); d.disabled = false; }
+  if (hata) d.disabled = false;
 });
 retForm.addEventListener("submit", async e => {
   e.preventDefault();

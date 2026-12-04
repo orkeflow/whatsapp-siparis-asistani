@@ -305,7 +305,9 @@ async def sifre_degismeli(request: Request, exc: SifreDegismeli):
 async def firma_secilmeli(request: Request, exc: FirmaSecilmeli):
     if _sayfa_mi(request):
         return RedirectResponse("/yonetim", status_code=303)
-    return JSONResponse({"hata": "Önce yönetim ekranından bir firma seçin."}, status_code=409)
+    # panel bu adrese yönlendirir (seçili firma silindiyse ya da oturumda firma yoksa sessiz kalmasın)
+    return JSONResponse({"hata": "Bu firma artık yok ya da seçili değil. Firmalar ekranına yönlendiriliyorsunuz.", "git": "/yonetim"},
+                        status_code=409)
 
 
 @app.exception_handler(IkiAsamaGerekli)

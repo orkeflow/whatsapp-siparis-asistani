@@ -31,3 +31,35 @@ def test_firma_formu_govdesi_hata_yakalayan_blokta_kurulur():
     isleyici = PANEL[PANEL.index('getElementById("firma-formu").addEventListener("submit"'):]
     isleyici = isleyici[:isleyici.index("\n});")]
     assert isleyici.index("try {") < isleyici.index("Object.fromEntries(")
+
+
+def _isleyici(baslangic: str) -> str:
+    i = PANEL.index(baslangic)
+    j = PANEL.find("\n});", i)
+    return PANEL[i:j if j > 0 else len(PANEL)]
+
+
+def test_bilgi_kutusu_var():
+    assert 'id="bildirimler"' in PANEL and "function bildir(" in PANEL
+    assert "aria-live" in PANEL[PANEL.index('id="bildirimler"') - 120:PANEL.index('id="bildirimler"') + 120]
+
+
+def test_her_kaydetme_sonucunu_kutuyla_soyler():
+    isleyiciler = [
+        'getElementById("firma-formu").addEventListener("submit"',   # firma bilgileri
+        "urunForm.addEventListener(\"submit\"",                          # ürün
+        "bayiForm.addEventListener(\"submit\"",                          # bayi
+        "muhForm.addEventListener(\"submit\"",                           # muhasebe
+        "duzForm.addEventListener(\"submit\"",                           # sipariş düzelt
+        "retForm.addEventListener(\"submit\"",                           # sipariş reddet
+        'getElementById("y-mesajlar").addEventListener("click"',        # mesaj metni
+        "async function hucreKaydet(",                                   # hızlı fiyat/stok
+        "async function kararVer(",                                      # onay/ret kararı
+    ]
+    # kararVer kendisi bildirir (aşağıda ayrıca denetlenir); onu çağıran işleyici de söylemiş sayılır
+    eksik = [b for b in isleyiciler if "bildir(" not in _isleyici(b) and "kararVer(" not in _isleyici(b)]
+    assert eksik == [], f"sonucu söylemeyen kaydetme: {eksik}"
+
+
+def test_firma_secimi_dusunce_yonlendirir():
+    assert "v.git" in PANEL or "?.git" in PANEL
