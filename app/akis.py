@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from .eslestirme import DOLGU_KELIMELERI, birim_bul, normalize, satirlara_bol, satiri_coz, urun_birimi, urun_eslestir
 from .katalog import gelen_numara, telefon_normalize
+from .urun_arama import UrunArama
 from .yonetim import SIPARIS_DURUMLARI
 
 ONAY_KELIMELERI = {"onay", "onayla", "onayliyorum", "onaylandi", "onaylarim"}
@@ -32,6 +33,8 @@ FIYAT_TALEBI = re.compile(r"\bfiyat\w*.*\b(?:gecen|eski|onceki|ayni)\b|\b(?:eski
 GECMIS_SIPARIS_GUN, GECMIS_SIPARIS_ADET = 180, 10
 # bayi bir üründe daha önce aldığının bu kadar katını (ve en az bu kadar fazlasını) isterse onaydan önce sorulur
 OLAGAN_DISI_KAT, OLAGAN_DISI_FARK = 3.0, 5
+# yapay zekaya bu kadar ürüne kadar bütün liste gider (önbellek tutar); fazlasında yalnız mesaja yakın ürünler
+YZ_TAM_LISTE_SINIRI, YZ_ADAY_SAYISI = 300, 60
 
 
 def para(x: float | None) -> str:
@@ -75,10 +78,11 @@ def _urun_kelimeleri(urun: dict) -> set[str]:
 
 
 class Asistan:
-    def __init__(self, katalog, depo, saat_dilimi: str = "Europe/Istanbul", simdi=None, yz=None):
+    def __init__(self, katalog, depo, saat_dilimi: str = "Europe/Istanbul", simdi=None, yz=None, arama=None):
         self.k = katalog
         self.depo = depo
         self.yz = yz  # YapayZeka ya da None (yalnız kural yolu)
+        self.arama = arama or UrunArama(depo)  # anlam araması yoksa yalnız yazım benzerliği
         self.tz = ZoneInfo(saat_dilimi)
         self._simdi = simdi or (lambda: datetime.now(self.tz))
 
@@ -461,9 +465,18 @@ class Asistan:
         return self.k.mesaj("siparis_durumu", siparisler="\n".join(satirlar))
 
     # ------------------------------------------------------------ yapay zeka
-    def _yz_katalog(self) -> str:
-        urunler = sorted((u for u in self.k.urunler if u.get("aktif", True)), key=lambda u: u["kod"])[:400]
-        return "ÜRÜN LİSTESİ (ad | birim):\n" + "\n".join(f"{u['ad']} | {u.get('birim', '')}" for u in urunler)
+    def _yz_katalog(self, tel, veri, metin) -> str:
+        urunler = sorted((u for u in self.k.urunler if u.get("aktif", True)), key=lambda u: u["kod"])
+        if len(urunler) <= YZ_TAM_LISTE_SINIRI:
+            return "ÜRÜN LİSTESİ (ad | birim):\n" + "\n".join(f"{u['ad']} | {u.get('birim', '')}" for u in urunler)
+        # büyük liste: mesaja yakın ürünler + bayinin son siparişleri, sepeti ve bekleyen sorunun seçenekleri
+        ek = [k["kod"] for k in veri.get("sepet", [])]
+        ek += [s["eylem"]["urun"] for q in veri.get("sorular", [])[:1] for s in q.get("secenekler", [])
+               if (s.get("eylem") or {}).get("urun")]
+        ek += [k["kod"] for s in self._gecmis_siparisler(tel, 5) for k in s["kalemler"]]
+        secilen = self.arama.adaylar(metin, urunler, ek, k=YZ_ADAY_SAYISI)
+        return ("ÜRÜN LİSTESİ (bu mesaja en yakın ürünler; istenen ürün listede yoksa aranan'a bayinin yazdığını aynen yaz)"
+                " (ad | birim):\n" + "\n".join(f"{u['ad']} | {u.get('birim', '')}" for u in secilen))
 
     def _yz_baglam(self, tel, bayi, durum, veri) -> str:
         parcalar = [f"BAYİ: {bayi['bayi_adi']}",
@@ -486,7 +499,7 @@ class Asistan:
             return None
         bas = time.perf_counter()
         try:
-            yorum = self.yz.yorumla(self._yz_katalog(), self._yz_baglam(tel, bayi, durum, veri), metin)
+            yorum = self.yz.yorumla(self._yz_katalog(tel, veri, metin), self._yz_baglam(tel, bayi, durum, veri), metin)
         except Exception as e:
             self.depo.log("yapay_zeka", {"telefon": tel, "metin": metin}, None,
                           int((time.perf_counter() - bas) * 1000), f"{type(e).__name__}: {e}")

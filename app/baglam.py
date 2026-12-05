@@ -14,6 +14,7 @@ from .akis import Asistan
 from .depo import VARSAYILAN_FIRMA, Depo
 from .katalog import Katalog, ornek_veri_yukle
 from .mesajlasma import Postaci, gonderici_olustur
+from .urun_arama import UrunArama
 
 
 @dataclass
@@ -26,8 +27,8 @@ class Baglam:
 
 
 class Baglamlar:
-    def __init__(self, kok: Depo, ayar, yz=None, cok_firma: bool = False):
-        self.kok, self.ayar, self.yz, self.cok_firma = kok, ayar, yz, cok_firma
+    def __init__(self, kok: Depo, ayar, yz=None, cok_firma: bool = False, gomucu=None):
+        self.kok, self.ayar, self.yz, self.cok_firma, self.gomucu = kok, ayar, yz, cok_firma, gomucu
         self._liste: dict[str, Baglam] = {}
         self._kilit = threading.Lock()
         # çok firmada hata bildirimleri Orkeflow'un kendi numarasından (KAPSO_PHONE_NUMBER_ID) gider
@@ -56,7 +57,7 @@ class Baglamlar:
                 ornek_veri_yukle(depo, sadece_ayar_ve_mesaj=os.getenv("ORNEK_VERI", "").lower() != "evet")
             gonderici = gonderici_olustur(self.ayar)
         katalog = Katalog(depo)
-        asistan = Asistan(katalog, depo, self.ayar.SAAT_DILIMI, yz=self.yz)
+        asistan = Asistan(katalog, depo, self.ayar.SAAT_DILIMI, yz=self.yz, arama=UrunArama(depo, self.gomucu))
         postaci = Postaci(self.ayar, katalog, depo, gonderici, sistem=self.sistem)
         return Baglam(firma_id, depo, katalog, asistan, postaci)
 

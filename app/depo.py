@@ -23,7 +23,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 6
+SEMA_SURUMU = 7
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -221,6 +221,14 @@ CREATE TABLE IF NOT EXISTS takilan_mesajlar (
     sebep TEXT,
     guncellendi TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS urun_vektorleri (
+    firma_id TEXT NOT NULL {FK},
+    kod TEXT NOT NULL,
+    ozet TEXT NOT NULL,
+    vektor TEXT NOT NULL,
+    guncellendi TEXT NOT NULL,
+    PRIMARY KEY (firma_id, kod)
+);
 CREATE INDEX IF NOT EXISTS siparisler_firma_gun ON siparisler (firma_id, gun);
 CREATE INDEX IF NOT EXISTS siparisler_firma_telefon ON siparisler (firma_id, telefon);
 CREATE INDEX IF NOT EXISTS stok_yok_firma_gun ON stok_yok_talepler (firma_id, gun);
@@ -237,7 +245,10 @@ VERI_TABLOLARI = {
     "ayarlar": ("anahtar",), "muhasebe_baglantilari": ("program",),
     # sürüm 6: teknisyen (firma_id boş satır sistem bulgusudur, islem_log gibi)
     "teknisyen_bulgulari": None, "takilan_mesajlar": None,
+    # sürüm 7: ürün araması için anlam vektörleri (ürün adından yeniden üretilebilir)
+    "urun_vektorleri": ("kod",),
 }
+DISA_AKTARILMAZ = ("urun_vektorleri",)   # müşteriye teslim dosyasına girmez (yalnız hesaplanmış veri)
 SISTEM_SATIRLI = ("islem_log", "teknisyen_bulgulari")   # firma_id boş olabilen tablolar
 
 FIRMA_KIMLIGI = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
@@ -684,7 +695,7 @@ class Depo:
         gizli = {"sifre_ozeti", "iki_asama_gizli", "iki_asama_son_adim", "kurtarma_kodlari"}
         return {"alindi": _simdi(), "firma": self.firma_al(firma_id),
                 "kullanicilar": [{a: v for a, v in k.items() if a not in gizli} for k in self.kullanicilar(firma_id=firma_id)],
-                "tablolar": {t: d._calistir(f"SELECT * FROM {t} WHERE firma_id = ?", (firma_id,), getir="hepsi") for t in VERI_TABLOLARI}}
+                "tablolar": {t: d._calistir(f"SELECT * FROM {t} WHERE firma_id = ?", (firma_id,), getir="hepsi") for t in VERI_TABLOLARI if t not in DISA_AKTARILMAZ}}
 
     def firma_sil(self, firma_id: str, yonetici: str) -> dict[str, int]:
         """Firmayı ve bütün verisini kalıcı siler (bkz. _Baglanti.firma_sil). Kısa ad mezar kaydına yazılır, bir daha açılamaz.
@@ -1131,6 +1142,21 @@ class Depo:
                 (f, u["kod"], u["ad"], u["birim"], u.get("fiyat"), u.get("stok"), u.get("es_anlamlilar", ""),
                  u.get("alternatif_kod", ""), 1 if u.get("aktif", True) else 0, _simdi()))
             return not vardi
+
+    # --- ürün araması vektörleri ---
+    def urun_vektorleri(self) -> list[dict]:
+        return self._calistir("SELECT kod, ozet, vektor FROM urun_vektorleri WHERE firma_id = ?", (self._f(),), getir="hepsi")
+
+    def urun_vektoru_kaydet(self, kod: str, ozet: str, vektor: str) -> None:
+        self._calistir("INSERT INTO urun_vektorleri (firma_id, kod, ozet, vektor, guncellendi) VALUES (?, ?, ?, ?, ?) "
+                       "ON CONFLICT (firma_id, kod) DO UPDATE SET ozet = EXCLUDED.ozet, vektor = EXCLUDED.vektor, "
+                       "guncellendi = EXCLUDED.guncellendi", (self._f(), kod, ozet, vektor, _simdi()))
+
+    def urun_vektorlerini_sil(self, kodlar: list[str]) -> None:
+        f = self._f()
+        for i in range(0, len(kodlar), 200):
+            parca = kodlar[i:i + 200]
+            self._calistir(f"DELETE FROM urun_vektorleri WHERE firma_id = ? AND kod IN ({', '.join('?' * len(parca))})", (f, *parca))
 
     def bayiler(self) -> list[dict]:
         rows = self._calistir("SELECT * FROM bayiler WHERE firma_id = ? ORDER BY bayi_adi", (self._f(),), getir="hepsi")

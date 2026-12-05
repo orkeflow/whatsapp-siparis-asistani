@@ -35,6 +35,7 @@ from . import kapso, kimlik, yonetim
 from .eposta import Postane, giris_bilgisi_metni
 from .yonetim import DogrulamaHatasi
 from .oturum import CEREZ, SURE_SN, Oturum
+from .urun_arama import Gomucu
 from .yapay_zeka import YapayZeka
 from .muhasebe import PROGRAMLAR, Kasa, baglanti_dogrula, maskele
 from .mesajlasma import gelen_mesajlar, imza_dogru, kapso_gelen_mesajlar, kapso_imza_dogru
@@ -55,7 +56,8 @@ else:
     kok_depo = Depo(ayar.DATABASE_URL)
     kullanici_cerezi = None
 baglamlar = Baglamlar(kok_depo, ayar, yz=YapayZeka(ayar.OPENAI_API_KEY, ayar.OPENAI_MODEL) if ayar.yapay_zeka_acik else None,
-                      cok_firma=COK)
+                      cok_firma=COK,
+                      gomucu=Gomucu(ayar.OPENAI_API_KEY, ayar.OPENAI_GOMME_MODELI) if ayar.anlam_aramasi_acik else None)
 if COK:
     depo = kok_depo                       # yalnız sistem işleri (firma seçilmeden firma verisine erişilemez)
     katalog = asistan = postaci = None
@@ -127,6 +129,23 @@ def icmal_hepsi() -> None:
             kok_depo.log("icmal_hepsi", fid, None, hata=f"{type(e).__name__}: {e}")
 
 
+def urun_vektorleri_hepsi() -> None:
+    """Her firmanın ürün araması vektörlerini günceller (yalnız adı değişen, yeni ya da silinen ürünler)."""
+    try:
+        firmalar = baglamlar.aktif_firmalar()
+    except Exception as e:
+        kok_depo.log("urun_vektorleri", None, None, hata=f"{type(e).__name__}: {e}")
+        return
+    for fid in firmalar:
+        try:
+            b = baglamlar.al(fid)
+            n = b.asistan.arama.guncelle(b.katalog.urunler)
+            if n:
+                b.depo.log("urun_vektorleri", None, {"uretilen": n})
+        except Exception as e:
+            kok_depo.log("urun_vektorleri", fid, None, hata=f"{type(e).__name__}: {e}")
+
+
 teknisyen = Teknisyen(kok_depo, baglamlar, ayar, telegram=Telegram(ayar.TEKNISYEN_TELEGRAM_TOKEN, ayar.TEKNISYEN_TELEGRAM_SOHBET),
                       icmal=icmal_kontrol)
 
@@ -143,6 +162,9 @@ def teknisyen_kur(z) -> None:
 async def omur(app: FastAPI):
     zamanlayici.add_job(icmal_hepsi, "cron", minute="*", id="icmal", max_instances=1, coalesce=True)
     teknisyen_kur(zamanlayici)
+    if baglamlar.gomucu and not ayar.DEMO_MODU:
+        zamanlayici.add_job(urun_vektorleri_hepsi, "interval", minutes=2, id="urun_vektorleri", max_instances=1,
+                            coalesce=True, next_run_time=datetime.now(teknisyen.tz))
     if ayar.DEMO_MODU:
         from .demo import demo_sifirla
         zamanlayici.add_job(lambda: demo_sifirla(depo, katalog), "cron", hour=4, minute=0, id="demo_sifirla", coalesce=True)

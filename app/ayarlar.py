@@ -63,6 +63,10 @@ class Ayar:
     OPENAI_API_KEY: str = field(default_factory=lambda: _e("OPENAI_API_KEY"))
     OPENAI_MODEL: str = field(default_factory=lambda: _e("OPENAI_MODEL", "gpt-5.4-mini"))
     YAPAY_ZEKA: str = field(default_factory=lambda: _e("YAPAY_ZEKA").lower())
+    # Ürün araması: büyük listede yapay zekaya yalnız mesaja yakın ürünler gider; anlam benzerliği için gömme modeli.
+    # Yapay zeka açıkken varsayılan açık; URUN_ARAMA=kapali yazılırsa yalnız yazım benzerliği kalır.
+    URUN_ARAMA: str = field(default_factory=lambda: _e("URUN_ARAMA").lower())
+    OPENAI_GOMME_MODELI: str = field(default_factory=lambda: _e("OPENAI_GOMME_MODELI", "text-embedding-3-small"))
 
     # Teknisyen haberleri: Orkeflow Ajan botunun anahtarı ve haberin gideceği sohbet. İkisi de doluysa hata haberi
     # WhatsApp yerine Telegram'dan gider; boşsa eski WhatsApp bildirimi sürer.
@@ -77,6 +81,10 @@ class Ayar:
         if not self.OPENAI_API_KEY or self.YAPAY_ZEKA == "kapali":
             return False
         return self.YAPAY_ZEKA == "acik" or not self.DEMO_MODU
+
+    @property
+    def anlam_aramasi_acik(self) -> bool:
+        return self.yapay_zeka_acik and self.URUN_ARAMA != "kapali"
 
     @property
     def teknisyen_telegram_hazir(self) -> bool:
