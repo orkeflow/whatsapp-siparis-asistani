@@ -53,7 +53,7 @@
   button, a.dugme { font: inherit; font-size: 13px; font-weight: 600; border: 1px solid var(--cizgi); background: var(--kart); color: var(--yazi); border-radius: .75rem; padding: 6px 12px; cursor: pointer;
     position: relative; overflow: hidden; isolation: isolate; text-decoration: none; display: inline-block; transition: transform .3s var(--egri), color .3s var(--egri), border-color .3s var(--egri); }
   button::before, a.dugme::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--grafit); transform: scaleY(0); transform-origin: bottom; transition: transform .35s var(--egri); }
-  button.ana { background: var(--ana); border-color: var(--ana); color: var(--ana-yazi); }
+  button.ana, a.dugme.ana { background: var(--ana); border-color: var(--ana); color: var(--ana-yazi); }
   button.tehlike { color: var(--kirmizi); }
   @media (hover: hover) {
     button:not(:disabled):hover, a.dugme:hover { transform: scale(1.03); color: var(--kart); border-color: var(--grafit); }
@@ -543,18 +543,35 @@ async function silmeAc() {
     ${s.engeller.length ? "" : `
     <p class="alt-baslik">1 · Verileri indirin</p>
     <p>Siparişler ve diğer bütün kayıtlar tek dosyada iner. Müşteriye teslim edin ya da saklayın. Silme ancak son 30 dakikada indirilen dosyadan sonra yapılır.</p>
-    <div class="eylemler"><a class="dugme" id="sl-indir" href="${yol("/disa-aktar")}" download>Verileri indir</a>
+    <div class="eylemler"><a class="dugme ana" id="sl-indir" href="${yol("/disa-aktar")}" download>Verileri indir</a>
       <span class="kucuk" id="sl-indi">${s.indirildi ? "İndirildi." : ""}</span></div>
     <p class="alt-baslik">2 · Firma adını birebir yazın</p>
     <p>Büyük-küçük harfiyle aynen yazın: <b>${esc(s.ad)}</b></p>
-    <div class="alan" data-alan="onay_adi"><label for="sl-ad">Firma adı</label><input id="sl-ad" autocomplete="off" spellcheck="false"><div class="hata-yazi"></div></div>`}`;
+    <div class="alan" data-alan="onay_adi"><label for="sl-ad">Firma adı</label><input id="sl-ad" autocomplete="off" spellcheck="false"><div class="hata-yazi"></div></div>
+    <p class="neden" id="sl-neden" role="status"></p>`}`;
   if (s.engeller.length) return;
   slDugmeler(`<button type="button" data-kapat-sil>Vazgeç</button><button type="button" class="sil" id="sl-devam" disabled>${COP}Kalıcı olarak sil</button>`);
-  const kontrol = () => { document.getElementById("sl-devam").disabled = !(SILME.indirildi && document.getElementById("sl-ad").value.trim() === SILME.ad); };
+  // düğme kapalıysa nedeni her an yazılır: indirme yapılmadı ya da ad tutmuyor
+  const kontrol = () => {
+    const yazilan = document.getElementById("sl-ad").value.trim(), adTutar = yazilan === SILME.ad;
+    document.getElementById("sl-devam").disabled = !(SILME.indirildi && adTutar);
+    document.getElementById("sl-neden").textContent = !SILME.indirildi ? "Silme düğmesi için önce 1. adımdaki \"Verileri indir\" düğmesine basın."
+      : !yazilan ? "Şimdi firma adını yazın." : !adTutar ? `Yazdığınız ad tutmuyor. Aynen şöyle olmalı: ${SILME.ad}` : "Hazır. \"Kalıcı olarak sil\" düğmesine basabilirsiniz.";
+  };
   document.getElementById("sl-ad").addEventListener("input", kontrol);
   document.getElementById("sl-indir").addEventListener("click", () => {
-    setTimeout(() => { SILME.indirildi = true; document.getElementById("sl-indi").textContent = "İndirildi."; kontrol(); }, 800);
+    document.getElementById("sl-indi").textContent = "İndiriliyor...";
+    // indirmenin sunucuya ulaştığı önizlemeden doğrulanır (en çok 15 saniye)
+    let deneme = 0;
+    const bak = async () => {
+      try { if ((await istek(yol("/silme-onizleme"))).disa_aktarildi) { SILME.indirildi = true; document.getElementById("sl-indi").textContent = "İndirildi."; kontrol(); return; } }
+      catch (h) {}
+      if (++deneme < 15) setTimeout(bak, 1000);
+      else document.getElementById("sl-indi").textContent = "İndirme doğrulanamadı. Tekrar basın.";
+    };
+    setTimeout(bak, 800);
   });
+  kontrol();
 }
 document.getElementById("sl-dugmeler").addEventListener("click", async e => {
   if (e.target.closest("[data-kapat-sil]")) { sp.close(); return; }
