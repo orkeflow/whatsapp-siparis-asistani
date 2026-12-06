@@ -1,0 +1,192 @@
+"""Telegram kanalı: her firmanın kendi botu (BotFather'dan açılır, firmanın adını taşır).
+
+Bayi botu bir kez başlatır ve "Numaramı paylaş" düğmesiyle kendi numarasını paylaşır. Numara firmanın bayi
+listesindeyse (ya da gün sonu raporunun gittiği numaraysa) Telegram hesabı o telefona bağlanır. Sonrası WhatsApp'takiyle
+aynıdır: sipariş akışı bayiyi yine telefon numarasıyla tanır, düğmeler Telegram'ın mesaj altı düğmeleriyle gelir.
+
+Bot anahtarı hiçbir log satırına, hata metnine ya da cevaba yazılmaz (adres içinde geçtiği için hata metninden silinir).
+"""
+from __future__ import annotations
+
+import re
+
+import httpx
+
+from . import mesajlasma
+from .mesajlasma import GonderimHatasi
+
+API = "https://api.telegram.org"
+METIN_SINIRI = 4096
+DUGME_VERISI_SINIRI = 64            # callback_data en fazla 64 bayt
+ANAHTAR_BICIMI = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,60}$")
+GUNCELLEME_TURLERI = ["message", "callback_query"]
+
+BOT_BASLATILMADI = "Alıcı Telegram botunu henüz başlatmadı"
+BOT_UYARISI = (f"{BOT_BASLATILMADI}. Alıcı botu açıp numarasını paylaşınca \"Gönder\" ile yeniden gönderebilirsiniz.")
+PAYLAS_DUGMESI = "📱 Numaramı paylaş"
+
+
+class BotBaslatilmadi(GonderimHatasi):
+    def __init__(self):
+        super().__init__(BOT_UYARISI)
+        self.bot_baslatilmadi = True
+
+
+def _istek(anahtar: str, yontem: str, govde: dict | None = None, zaman: float = 20) -> object:
+    try:
+        r = httpx.post(f"{API}/bot{anahtar}/{yontem}", json=govde or {}, timeout=zaman)
+    except httpx.HTTPError as e:
+        # httpx hata metni adresi (dolayısıyla anahtarı) içerebilir; tür korunur (geçici hata yeniden denenir)
+        metin = str(e).replace(anahtar, "***")
+        try:
+            yeni = type(e)(metin)
+        except TypeError:
+            yeni = GonderimHatasi(f"Telegram bağlantı hatası: {type(e).__name__}")
+        raise yeni from None
+    try:
+        v = r.json()
+    except ValueError:
+        v = {}
+    if r.status_code >= 300 or not v.get("ok"):
+        aciklama = str(v.get("description") or "").replace(anahtar, "***")[:200]
+        raise GonderimHatasi(f"Telegram {r.status_code}: {aciklama}", r.status_code)
+    return v.get("result")
+
+
+def parcala(metin: str, sinir: int = METIN_SINIRI) -> list[str]:
+    """Uzun metni satır sonlarından bölerek parçalar."""
+    metin = metin or ""
+    parcalar = []
+    while len(metin) > sinir:
+        kes = metin.rfind("\n", 0, sinir)
+        kes = kes if kes > sinir // 2 else sinir
+        parcalar.append(metin[:kes].rstrip())
+        metin = metin[kes:].lstrip("\n")
+    parcalar.append(metin)
+    return parcalar
+
+
+def klavye(butonlar: dict | None) -> dict | None:
+    """Asistanın düğmelerini (WhatsApp'taki düğme/liste) Telegram'ın mesaj altı düğmelerine çevirir.
+    Düğmenin kimliği aynen geri gelir; sipariş akışı aynı cevabı alır."""
+    secenekler = [s for s in (butonlar or {}).get("secenekler") or []
+                  if len(str(s.get("id", "")).encode()) <= DUGME_VERISI_SINIRI]
+    if not secenekler:
+        return None
+    def yazi(s):
+        a = (s.get("aciklama") or "").strip()
+        return (f"{s['baslik']} · {a}" if a else s["baslik"])[:60]
+    if butonlar.get("tur") == "liste" or len(secenekler) > 3:
+        satirlar = [[{"text": yazi(s), "callback_data": str(s["id"])}] for s in secenekler]
+    else:
+        satirlar = [[{"text": yazi(s), "callback_data": str(s["id"])} for s in secenekler]]
+    return {"inline_keyboard": satirlar}
+
+
+def paylas_klavyesi() -> dict:
+    return {"keyboard": [[{"text": PAYLAS_DUGMESI, "request_contact": True}]], "resize_keyboard": True, "one_time_keyboard": True}
+
+
+KLAVYEYI_KALDIR = {"remove_keyboard": True}
+
+
+class TelegramGonderici:
+    """Firmanın botundan gönderir. alici = bayinin (ya da rapor alıcısının) telefonu; sohbet eşleşmeden bulunur."""
+
+    def __init__(self, anahtar: str, depo):
+        self.anahtar, self.depo = anahtar, depo
+
+    def gonder(self, alici: str, metin: str, butonlar: dict | None = None) -> str:
+        from .katalog import telefon_normalize
+        sohbet = self.depo.telegram_sohbeti(telefon_normalize(alici))
+        if not sohbet:
+            raise BotBaslatilmadi()
+        return self.sohbete_gonder(sohbet, metin, klavye(butonlar))
+
+    def sohbete_gonder(self, sohbet: str, metin: str, isaret: dict | None = None) -> str:
+        """Mesajı (gerekirse parçalara bölerek) gönderir; düğmeler son parçaya eklenir. İlk parçanın kimliğini döner."""
+        parcalar = parcala(metin)
+        kimlikler = []
+        for i, p in enumerate(parcalar):
+            govde = {"chat_id": sohbet, "text": p, "disable_web_page_preview": True}
+            if isaret and i == len(parcalar) - 1:
+                govde["reply_markup"] = isaret
+            kimlikler.append(self._dene("sendMessage", govde))
+        return kimlikler[0]
+
+    def sablon_gonder(self, alici: str, tur: str, ozet: dict, yuk: str) -> str:
+        raise GonderimHatasi("Telegram'da onaylı şablon yoktur")
+
+    def geri_cagri_onayla(self, kimlik: str) -> None:
+        """Düğmeye basılınca Telegram'daki bekleme işaretini kapatır. Hata önemsizdir."""
+        try:
+            self._gonder("answerCallbackQuery", {"callback_query_id": kimlik})
+        except Exception:
+            pass
+
+    def _dene(self, yontem: str, govde: dict) -> str:
+        bekle = mesajlasma.DENEME_BEKLEME_SN
+        for deneme in range(len(bekle) + 1):
+            try:
+                return self._gonder(yontem, govde)
+            except Exception as e:
+                if deneme == len(bekle) or not mesajlasma.gecici_mi(e):
+                    raise
+                mesajlasma._uyku(bekle[deneme])
+
+    def _gonder(self, yontem: str, govde: dict) -> str:
+        r = _istek(self.anahtar, yontem, govde)
+        return str((r or {}).get("message_id", "")) if isinstance(r, dict) else ""
+
+
+# ------------------------------------------------------------------ bot kurulumu
+def bot_bilgisi(anahtar: str) -> dict:
+    """getMe: {"id", "username", "first_name"}."""
+    return _istek(anahtar, "getMe", zaman=10) or {}
+
+
+def webhook_kur(anahtar: str, adres: str, gizli: str) -> None:
+    _istek(anahtar, "setWebhook", {"url": adres, "secret_token": gizli, "allowed_updates": GUNCELLEME_TURLERI,
+                                   "drop_pending_updates": True}, zaman=15)
+
+
+def webhook_kaldir(anahtar: str) -> None:
+    _istek(anahtar, "deleteWebhook", {"drop_pending_updates": False}, zaman=15)
+
+
+def webhook_durumu(anahtar: str) -> dict:
+    return _istek(anahtar, "getWebhookInfo", zaman=10) or {}
+
+
+# ------------------------------------------------------------------ gelen
+def gelen_guncelleme(u: dict) -> dict | None:
+    """Telegram güncellemesini sade sözlüğe çevirir. Yalnız birebir (özel) sohbetler işlenir.
+    tur: text | baslat | contact | interactive (düğme) | diger (fotoğraf, ses...)."""
+    if not isinstance(u, dict):
+        return None
+    mesaj_id = f"tg:{u.get('update_id', '')}"
+    cq = u.get("callback_query")
+    if isinstance(cq, dict):
+        m = cq.get("message") or {}
+        sohbet = m.get("chat") or {}
+        if sohbet.get("type") != "private" or not cq.get("data"):
+            return None
+        return {"tur": "interactive", "metin": str(cq["data"]), "telegram_id": str((cq.get("from") or {}).get("id", "")),
+                "sohbet_id": str(sohbet.get("id", "")), "mesaj_id": mesaj_id, "geri_cagri_id": str(cq.get("id", ""))}
+    m = u.get("message")
+    if not isinstance(m, dict):
+        return None
+    sohbet = m.get("chat") or {}
+    if sohbet.get("type") != "private":
+        return None
+    v = {"telegram_id": str((m.get("from") or {}).get("id", "")), "sohbet_id": str(sohbet.get("id", "")), "mesaj_id": mesaj_id,
+         "metin": ""}
+    if isinstance(m.get("contact"), dict):
+        c = m["contact"]
+        return {**v, "tur": "contact", "kisi_telefonu": str(c.get("phone_number") or ""), "kisi_id": str(c.get("user_id") or "")}
+    metin = m.get("text")
+    if isinstance(metin, str) and metin.strip():
+        if metin.strip().split()[0].split("@")[0] == "/start":
+            return {**v, "tur": "baslat"}
+        return {**v, "tur": "text", "metin": metin}
+    return {**v, "tur": "diger"}

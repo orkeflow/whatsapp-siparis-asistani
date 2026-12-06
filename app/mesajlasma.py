@@ -1,4 +1,4 @@
-"""WhatsApp gönderimi, gelen webhook'u çözme ve giden mesajların taslak/otomatik yönetimi."""
+"""Mesaj gönderimi (WhatsApp; Telegram için bkz. telegram.py), gelen webhook'u çözme ve giden mesajların taslak/otomatik yönetimi."""
 from __future__ import annotations
 
 import hashlib
@@ -16,6 +16,7 @@ class GonderimHatasi(Exception):
         self.durum_kodu = durum_kodu
         # Meta 24 saat kuralı: alıcı son 24 saatte yazmadıysa yalnız onaylı şablon gider (Meta kodu 131047)
         self.pencere_kapali = "24-hour" in mesaj or "131047" in mesaj
+        self.bot_baslatilmadi = False   # Telegram: alıcı botu henüz başlatmadı (bkz. telegram.BotBaslatilmadi)
 
 
 # Geçici dış hata: bağlantı kurulamadı ya da servis "meşgulüm" dedi. Bu durumda mesaj karşıya ulaşmamıştır,
@@ -31,6 +32,7 @@ def gecici_mi(e: Exception) -> bool:
     return isinstance(e, GonderimHatasi) and e.durum_kodu in GECICI_KODLAR
 
 
+BAGLANTI_YOK = "Mesaj hattı (Telegram botu) henüz kurulmadı"
 PENCERE_UYARISI = "Alıcı son 24 saatte hatta yazmadığı için WhatsApp düz mesaja izin vermedi"
 
 
@@ -271,8 +273,8 @@ class Postaci:
         if t["durum"] == "gonderildi":
             return {"id": taslak_id, "durum": "gonderildi"}  # iki kez gönderme
         if not self.gonderici:
-            self.depo.taslak_guncelle(taslak_id, "bekliyor", "WhatsApp bağlantısı henüz kurulmadı")
-            return {"id": taslak_id, "durum": "bekliyor", "hata": "WhatsApp bağlantısı henüz kurulmadı"}
+            self.depo.taslak_guncelle(taslak_id, "bekliyor", BAGLANTI_YOK)
+            return {"id": taslak_id, "durum": "bekliyor", "hata": BAGLANTI_YOK}
         bas = time.perf_counter()
         try:
             wa_id = self.gonderici.gonder(t["alici"], t["metin"], t.get("butonlar"))
@@ -294,7 +296,8 @@ class Postaci:
                 else:
                     hata = f"{PENCERE_UYARISI}. Alıcı yazınca yeniden gönderebilirsiniz."
             self.depo.taslak_guncelle(taslak_id, "hata", hata[:500])
-            if not getattr(e, "pencere_kapali", False):  # pencere kapalı: firma eksiği, teknisyen denetimi bulur
+            firma_eksigi = getattr(e, "pencere_kapali", False) or getattr(e, "bot_baslatilmadi", False)
+            if not firma_eksigi:  # pencere kapalı / bot başlatılmadı: firma eksiği, teknisyen denetimi bulur
                 from .teknisyen import hata_kaydet
                 hata_kaydet(self.depo, exc=e, nerede="taslak_gonder")
             self.depo.log("mesaj_gonder", {"taslak": taslak_id, "alici": t["alici"]}, None,

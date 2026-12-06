@@ -14,6 +14,7 @@ from .akis import Asistan
 from .depo import VARSAYILAN_FIRMA, Depo
 from .katalog import Katalog, ornek_veri_yukle
 from .mesajlasma import Postaci, gonderici_olustur
+from .telegram import TelegramGonderici
 from .urun_arama import UrunArama
 
 
@@ -27,8 +28,8 @@ class Baglam:
 
 
 class Baglamlar:
-    def __init__(self, kok: Depo, ayar, yz=None, cok_firma: bool = False, gomucu=None):
-        self.kok, self.ayar, self.yz, self.cok_firma, self.gomucu = kok, ayar, yz, cok_firma, gomucu
+    def __init__(self, kok: Depo, ayar, yz=None, cok_firma: bool = False, gomucu=None, kasa=None):
+        self.kok, self.ayar, self.yz, self.cok_firma, self.gomucu, self.kasa = kok, ayar, yz, cok_firma, gomucu, kasa
         self._liste: dict[str, Baglam] = {}
         self._kilit = threading.Lock()
         # çok firmada hata bildirimleri Orkeflow'un kendi numarasından (KAPSO_PHONE_NUMBER_ID) gider
@@ -47,7 +48,7 @@ class Baglamlar:
             if not f:
                 raise KeyError(f"firma yok: {firma_id}")
             depo = self.kok.firma(firma_id)
-            gonderici = gonderici_olustur(self.ayar, f["kapso_numara_id"]) if f["kapso_numara_id"] else None
+            gonderici = self._gonderici(f, depo)
         else:
             if firma_id != VARSAYILAN_FIRMA:
                 raise KeyError(f"tek firmalı kurulumda firma yok: {firma_id}")
@@ -60,6 +61,15 @@ class Baglamlar:
         asistan = Asistan(katalog, depo, self.ayar.SAAT_DILIMI, yz=self.yz, arama=UrunArama(depo, self.gomucu))
         postaci = Postaci(self.ayar, katalog, depo, gonderici, sistem=self.sistem)
         return Baglam(firma_id, depo, katalog, asistan, postaci)
+
+    def _gonderici(self, f: dict, depo: Depo):
+        """Firmanın kanalına göre gönderici: Telegram botu ya da (kenardaki) WhatsApp numarası. Kurulmamışsa None."""
+        if (f.get("kanal") or "telegram") == "telegram":
+            if not (f.get("telegram_bot_gizli") and self.kasa and self.kasa.hazir):
+                return None
+            anahtar = self.kasa.coz(f["telegram_bot_gizli"]).get("t")
+            return TelegramGonderici(anahtar, depo) if anahtar else None
+        return gonderici_olustur(self.ayar, f["kapso_numara_id"]) if f.get("kapso_numara_id") else None
 
     def unut(self, firma_id: str) -> None:
         with self._kilit:

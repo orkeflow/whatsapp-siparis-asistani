@@ -168,10 +168,10 @@ def test_vektorler_firmaya_ozel():
     assert "urun_vektorleri" not in kok.firma_disa_aktar("a-gida")["tablolar"]
 
 
-def test_sema_surumu_7():
+def test_sema_surumu_en_az_7():
     depo = Depo("sqlite:///:memory:")
-    assert SEMA_SURUMU == 7
-    assert depo._calistir("SELECT MAX(surum) AS s FROM sema_surumu", getir="bir")["s"] == 7
+    assert SEMA_SURUMU >= 7
+    assert depo._calistir("SELECT MAX(surum) AS s FROM sema_surumu", getir="bir")["s"] == SEMA_SURUMU
 
 
 # ------------------------------------------------------------ OpenAI istemcisi

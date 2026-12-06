@@ -30,8 +30,8 @@ from .akis import miktar_yaz, para
 from .ayarlar import Ayar
 from .baglam import Baglam, Baglamlar
 from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, Depo
-from .katalog import ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
-from . import kapso, kimlik, yonetim
+from .katalog import gelen_numara, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
+from . import kapso, kimlik, telegram, yonetim
 from .eposta import Postane, giris_bilgisi_metni
 from .yonetim import DogrulamaHatasi
 from .oturum import CEREZ, SURE_SN, Oturum
@@ -55,16 +55,16 @@ if COK:
 else:
     kok_depo = Depo(ayar.DATABASE_URL)
     kullanici_cerezi = None
+kasa = Kasa(ayar.SIFRELEME_ANAHTARI)
 baglamlar = Baglamlar(kok_depo, ayar, yz=YapayZeka(ayar.OPENAI_API_KEY, ayar.OPENAI_MODEL) if ayar.yapay_zeka_acik else None,
                       cok_firma=COK,
-                      gomucu=Gomucu(ayar.OPENAI_API_KEY, ayar.OPENAI_GOMME_MODELI) if ayar.anlam_aramasi_acik else None)
+                      gomucu=Gomucu(ayar.OPENAI_API_KEY, ayar.OPENAI_GOMME_MODELI) if ayar.anlam_aramasi_acik else None, kasa=kasa)
 if COK:
     depo = kok_depo                       # yalnız sistem işleri (firma seçilmeden firma verisine erişilemez)
     katalog = asistan = postaci = None
 else:
     _b = baglamlar.al(VARSAYILAN_FIRMA)
     depo, katalog, asistan, postaci = _b.depo, _b.katalog, _b.asistan, _b.postaci
-kasa = Kasa(ayar.SIFRELEME_ANAHTARI)
 postane = Postane(ayar)
 zamanlayici = BackgroundScheduler(timezone=ayar.SAAT_DILIMI)
 PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
@@ -673,6 +673,12 @@ def _gelen_baglam(m: dict) -> Baglam | None:
         kok_depo.log("bilinmeyen_numara", {"numara_id": m.get("numara_id"), "mesaj_id": m.get("mesaj_id")}, None,
                      hata="mesajın geldiği numara hiçbir firmaya bağlı değil")
         return None
+    return _firma_baglami(f, m.get("mesaj_id"))
+
+
+def _firma_baglami(f: dict, mesaj_id: str | None) -> Baglam | None:
+    """Durdurulmuş ya da aboneliği bitmiş firmaya gelen mesaj işlenmez (bayiye cevap gitmez), sistem loguna düşer."""
+    m = {"mesaj_id": mesaj_id}
     if f["durum"] != "aktif":
         kok_depo.log("durdurulmus_firma", {"firma": f["id"], "mesaj_id": m.get("mesaj_id")}, "işlenmedi")
         return None
@@ -682,10 +688,9 @@ def _gelen_baglam(m: dict) -> Baglam | None:
     return baglamlar.al(f["id"])
 
 
-def _mesaji_isle(m: dict) -> None:
-    b = None
+def _mesaji_isle(m: dict, b: Baglam | None = None) -> None:
     try:
-        b = _gelen_baglam(m)
+        b = b or _gelen_baglam(m)
         if b is None:
             return
         if m["tur"] not in ("text", "button", "interactive") or not m["metin"]:
@@ -731,6 +736,83 @@ async def kapso_webhook(request: Request, arka: BackgroundTasks):
     for m in kapso_gelen_mesajlar(veri):
         arka.add_task(_mesaji_isle, m)
     return {"ok": True}
+
+
+TELEGRAM_ANAHTARI = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
+
+
+@app.post("/webhook/telegram/{anahtar}")
+async def telegram_webhook(anahtar: str, request: Request, arka: BackgroundTasks):
+    """Firmanın botuna gelen güncelleme. Adres firmaya özel gizli anahtarı taşır; Telegram aynı anahtarı başlıkta da yollar."""
+    if not COK:
+        raise HTTPException(404)
+    f = kok_depo.firma_telegramdan(anahtar) if TELEGRAM_ANAHTARI.match(anahtar) else None
+    baslik = request.headers.get("x-telegram-bot-api-secret-token") or ""
+    if not f or not secrets.compare_digest(baslik.encode(), anahtar.encode()):
+        kok_depo.log("telegram_imza", None, None, hata="bilinmeyen adres ya da gizli başlık tutmadı")
+        raise HTTPException(403, "geçersiz")
+    try:
+        veri = json.loads(await request.body() or b"{}")
+    except ValueError:
+        return {"ok": True}
+    m = telegram.gelen_guncelleme(veri)
+    if m and f.get("kanal") == "telegram":
+        arka.add_task(_telegram_isle, f["id"], m)
+    return {"ok": True}
+
+
+def _telegram_karsilama(b: Baglam) -> str:
+    ad = b.katalog.ayar_degeri("firma_adi", "")
+    selam = f"Merhaba, {ad} sipariş hattına hoş geldiniz." if ad else "Merhaba, sipariş hattına hoş geldiniz."
+    return f"{selam}\n\nSizi tanıyabilmemiz için aşağıdaki \"{telegram.PAYLAS_DUGMESI}\" düğmesine bir kez basın."
+
+
+def _telegram_isle(firma_id: str, m: dict) -> None:
+    """Bağlı olmayan kullanıcıdan numara istenir; numara bayi listesindeyse (ya da rapor numarasıysa) Telegram hesabı
+    o telefona bağlanır. Bağlı kullanıcının mesajı WhatsApp'takiyle aynı sipariş akışına girer."""
+    b = None
+    try:
+        f = kok_depo.firma_al(firma_id)
+        b = _firma_baglami(f, m["mesaj_id"]) if f else None
+        g = b.postaci.gonderici if b else None
+        if not isinstance(g, telegram.TelegramGonderici):
+            return
+        if m.get("geri_cagri_id"):
+            g.geri_cagri_onayla(m["geri_cagri_id"])
+        tel = b.depo.telegram_telefonu(m["telegram_id"])
+        if m["tur"] == "contact":
+            if not b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+                return
+            if not m["kisi_id"] or m["kisi_id"] != m["telegram_id"]:
+                g.sohbete_gonder(m["sohbet_id"], "Lütfen başkasının değil, kendi numaranızı paylaşın.", telegram.paylas_klavyesi())
+                return
+            numara = telefon_normalize(gelen_numara(m["kisi_telefonu"]))
+            bayi = b.katalog.gelen_bayi(numara)
+            rapor = telefon_normalize(b.katalog.ayar_degeri("toptanci_telefon", "")) == numara
+            if not (bayi or rapor):
+                b.depo.log("telegram_kayitsiz", {"telegram_id": m["telegram_id"]}, "kayitsiz")
+                g.sohbete_gonder(m["sohbet_id"], b.katalog.mesaj("kayitsiz"), telegram.KLAVYEYI_KALDIR)
+                return
+            b.depo.telegram_bagla(m["telegram_id"], m["sohbet_id"], numara)
+            b.depo.log("telegram_baglandi", {"telegram_id": m["telegram_id"], "telefon": numara}, "bayi" if bayi else "rapor")
+            metin = (f"Teşekkürler, {bayi['bayi_adi']}. Numaranız eşleşti.\n\nSiparişinizi buraya yazabilirsiniz. "
+                     "Örnek: 5 koli ayçiçek yağı, 10 paket makarna" if bayi else
+                     "Teşekkürler, numaranız eşleşti. Gün sonu raporu ve yeni sipariş bildirimleri buraya gelecek.")
+            g.sohbete_gonder(m["sohbet_id"], metin, telegram.KLAVYEYI_KALDIR)
+            return
+        if not tel:
+            if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+                g.sohbete_gonder(m["sohbet_id"], _telegram_karsilama(b), telegram.paylas_klavyesi())
+            return
+        if m["tur"] == "baslat":
+            if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+                g.sohbete_gonder(m["sohbet_id"], "Merhaba, siparişinizi buraya yazabilirsiniz.")
+            return
+        _mesaji_isle({"telefon": tel, "metin": m["metin"], "mesaj_id": m["mesaj_id"], "tur": m["tur"]}, b)
+    except Exception as e:  # sunucu ayakta kalır; hata teknisyene düşer
+        (b.depo if b else kok_depo).log("telegram_isle", {"firma": firma_id, "tur": m.get("tur")}, None, hata=f"{type(e).__name__}: {e}")
+        if b:
+            hata_kaydet(b.depo, exc=e, nerede="telegram_isle")
 
 
 @app.post("/webhook/kapso/proje")
@@ -978,6 +1060,14 @@ LINK_SINIRI = 3   # firma başına dakikada en çok bu kadar bağlantı linki
 def _cok_firma_gerekli() -> None:
     if not COK:
         raise HTTPException(404)
+
+
+@app.get("/panel/kanal")
+def panel_kanal(er: Erisim = Depends(panel_yetki)):
+    """Firma panelindeki mesaj hattı kutusu: kanal ve botun durumu."""
+    _cok_firma_gerekli()
+    f = _er_firmasi(er)
+    return {"kanal": f.get("kanal") or "telegram", "telegram": _telegram_durumu(f), "whatsapp": _whatsapp_durumu(f)}
 
 
 @app.get("/panel/whatsapp")
@@ -1434,6 +1524,22 @@ def _whatsapp_durumu(f: dict) -> dict:
             "kapso_hazir": bool(ayar.KAPSO_API_KEY)}
 
 
+def _telegram_durumu(f: dict) -> dict:
+    bot = f.get("telegram_bot_adi")
+    bagli = bool(bot and f.get("telegram_bot_gizli"))
+    v = {"bagli": bagli, "bot": bot if bagli else None, "link": f"https://t.me/{bot}" if bagli else None}
+    if bagli:
+        try:
+            d = kok_depo.firma(f["id"])
+            tel = d.telegram_telefonlari()
+            bayiler = [x["telefon"] for x in d.bayiler() if x["aktif"]]
+            rapor = telefon_normalize(d.ayarlar().get("toptanci_telefon", "") or "")
+            v.update(bagli_bayi=sum(1 for t in bayiler if t in tel), bayi=len(bayiler), rapor_bagli=bool(rapor) and rapor in tel)
+        except Exception as e:  # sayım bozulsa da durum görünsün
+            v["hata"] = type(e).__name__
+    return v
+
+
 def _e164(numara: str | None) -> str | None:
     rakam = re.sub(r"\D", "", numara or "")
     return f"+{rakam}" if len(rakam) >= 8 else None
@@ -1508,7 +1614,7 @@ def _numara_esle(f: dict, taban_adres: str, kim: str, ipucu: str | None = None) 
         kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim, "numara_id": pid}, None, hata=f"webhook kurulamadı: {type(e).__name__}: {e}")
         return {"durum": "webhook_hatasi"}
     alanlar = _baglanti_alanlari(n)
-    kok_depo.firma_guncelle(f["id"], kapso_numara_id=pid, whatsapp_numara=numara or None, **alanlar)
+    kok_depo.firma_guncelle(f["id"], kapso_numara_id=pid, whatsapp_numara=numara or None, kanal="whatsapp", **alanlar)
     baglamlar.unut(f["id"])
     kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim},
                  {"numara_id": pid, "waba": alanlar["kapso_waba_id"], "tur": alanlar["baglanti_turu"], "webhook": w})
@@ -1518,7 +1624,9 @@ def _numara_esle(f: dict, taban_adres: str, kim: str, ipucu: str | None = None) 
 def _firma_ozeti(f: dict) -> dict:
     v = {a: f[a] for a in ("id", "ad", "durum", "kapso_numara_id", "olusturuldu")}
     v["abonelik"] = _abonelik(f)
+    v["kanal"] = f.get("kanal") or "telegram"
     v["whatsapp"] = _whatsapp_durumu(f)
+    v["telegram"] = _telegram_durumu(f)
     try:
         d = kok_depo.firma(f["id"])
         bugun = _tr_simdi().strftime("%Y-%m-%d")
@@ -1702,9 +1810,75 @@ async def yonetim_firma_numara(firma_id: str, request: Request, kul: dict = Depe
         alanlar = {**_baglanti_alanlari(n), "whatsapp_numara": kapso.numara_ozeti(n)["numara"] or None}
     elif numara:
         alanlar = {"baglanti_durumu": "bagli", "baglanti_tarihi": _tr_simdi().isoformat(timespec="seconds")}
+    if numara:
+        alanlar["kanal"] = "whatsapp"   # numara bağlamak WhatsApp kanalını seçmektir
     kok_depo.firma_guncelle(f["id"], kapso_numara_id=numara or None, **alanlar)
     baglamlar.unut(f["id"])
     kok_depo.log("firma_numara", {"firma": f["id"], "yonetici": kul["eposta"]}, numara or "kaldirildi")
+    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+
+
+@app.post("/yonetim/firmalar/{firma_id}/telegram")
+async def yonetim_telegram_bagla(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """BotFather'ın verdiği bot anahtarıyla firmanın botunu bağlar: bot doğrulanır, mesaj adresi kurulur, anahtar şifreli
+    saklanır ve firmanın kanalı Telegram olur. Anahtar hiçbir cevapta ya da logda geri dönmez."""
+    f = _firma_bul(firma_id)
+    anahtar = str((await _govde(request)).get("anahtar") or "").strip()
+    if not telegram.ANAHTAR_BICIMI.match(anahtar):
+        return _dogrulama_cevabi(DogrulamaHatasi({"anahtar": "Bot anahtarı 123456789:AA... biçiminde olmalı. BotFather'ın verdiği metni olduğu gibi yapıştırın."}))
+    if not kasa.hazir:
+        return JSONResponse({"hata": "Sunucuda şifreleme anahtarı (SIFRELEME_ANAHTARI) tanımlı değil, bot bağlanamaz."}, status_code=503)
+    try:
+        bot = telegram.bot_bilgisi(anahtar)
+    except Exception as e:
+        kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"{type(e).__name__}: {e}")
+        return _dogrulama_cevabi(DogrulamaHatasi({"anahtar": "Telegram bu anahtarı tanımadı. Anahtarı BotFather'dan yeniden kopyalayın."}))
+    ad = str(bot.get("username") or "")
+    if not ad:
+        return JSONResponse({"hata": "Bot bilgisi alınamadı."}, status_code=502)
+    for d in kok_depo.firmalar():
+        if d["id"] != f["id"] and (d.get("telegram_bot_adi") or "").lower() == ad.lower() and d.get("telegram_bot_gizli"):
+            return _dogrulama_cevabi(DogrulamaHatasi({"anahtar": f"@{ad} botu {d['ad']} firmasına bağlı."}))
+    gizli = f.get("telegram_anahtar") or secrets.token_urlsafe(32)
+    adres = f"{ayar.PANEL_ADRESI or str(request.base_url).rstrip('/')}/webhook/telegram/{gizli}"
+    try:
+        telegram.webhook_kur(anahtar, adres, gizli)
+    except Exception as e:
+        kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"webhook kurulamadı: {type(e).__name__}: {e}")
+        return JSONResponse({"hata": "Botun mesaj adresi kurulamadı. Biraz sonra tekrar deneyin."}, status_code=502)
+    kok_depo.firma_guncelle(f["id"], kanal="telegram", telegram_bot_adi=ad, telegram_bot_gizli=kasa.sifrele({"t": anahtar}),
+                            telegram_anahtar=gizli)
+    baglamlar.unut(f["id"])
+    kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kul["eposta"]}, {"bot": ad})
+    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+
+
+@app.post("/yonetim/firmalar/{firma_id}/telegram/kaldir")
+def yonetim_telegram_kaldir(firma_id: str, kul: dict = Depends(orkeflow_yetki)):
+    """Botun mesaj adresi kaldırılır, anahtar silinir. Bayi eşleşmeleri kalır (aynı bot yeniden bağlanırsa işe yarar)."""
+    f = _firma_bul(firma_id)
+    eski = kasa.coz(f["telegram_bot_gizli"]).get("t") if f.get("telegram_bot_gizli") and kasa.hazir else None
+    if eski:
+        try:
+            telegram.webhook_kaldir(eski)
+        except Exception as e:
+            kok_depo.log("telegram_kaldir", {"firma": f["id"]}, None, hata=f"{type(e).__name__}: {e}")
+    kok_depo.firma_guncelle(f["id"], telegram_bot_adi=None, telegram_bot_gizli=None, telegram_anahtar=None)
+    baglamlar.unut(f["id"])
+    kok_depo.log("telegram_kaldir", {"firma": f["id"], "yonetici": kul["eposta"]}, "kaldirildi")
+    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+
+
+@app.post("/yonetim/firmalar/{firma_id}/kanal")
+async def yonetim_kanal(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """Firmanın mesaj kanalı: telegram (varsayılan) ya da whatsapp (kenarda; Kapso numarası bağlıysa çalışır)."""
+    f = _firma_bul(firma_id)
+    kanal = str((await _govde(request)).get("kanal") or "")
+    if kanal not in ("telegram", "whatsapp"):
+        return _dogrulama_cevabi(DogrulamaHatasi({"kanal": "Kanal telegram ya da whatsapp olmalı."}))
+    kok_depo.firma_guncelle(f["id"], kanal=kanal)
+    baglamlar.unut(f["id"])
+    kok_depo.log("firma_kanal", {"firma": f["id"], "yonetici": kul["eposta"]}, kanal)
     return _firma_ozeti(kok_depo.firma_al(f["id"]))
 
 

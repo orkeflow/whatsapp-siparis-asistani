@@ -23,7 +23,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 7
+SEMA_SURUMU = 8
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -42,7 +42,11 @@ CREATE TABLE IF NOT EXISTS firmalar (
     baglanti_turu TEXT,
     baglanti_durumu TEXT,
     baglanti_tarihi TEXT,
-    deneme_baslangic TEXT
+    deneme_baslangic TEXT,
+    kanal TEXT NOT NULL DEFAULT 'telegram',
+    telegram_bot_adi TEXT,
+    telegram_bot_gizli TEXT,
+    telegram_anahtar TEXT
 );
 CREATE TABLE IF NOT EXISTS silinen_firmalar (
     id TEXT PRIMARY KEY,
@@ -229,6 +233,16 @@ CREATE TABLE IF NOT EXISTS urun_vektorleri (
     guncellendi TEXT NOT NULL,
     PRIMARY KEY (firma_id, kod)
 );
+CREATE TABLE IF NOT EXISTS telegram_baglar (
+    firma_id TEXT NOT NULL {FK},
+    telegram_id TEXT NOT NULL,
+    sohbet_id TEXT NOT NULL,
+    telefon TEXT NOT NULL,
+    tarih TEXT NOT NULL,
+    PRIMARY KEY (firma_id, telegram_id)
+);
+CREATE INDEX IF NOT EXISTS telegram_baglar_telefon ON telegram_baglar (firma_id, telefon);
+CREATE UNIQUE INDEX IF NOT EXISTS firmalar_telegram_anahtar ON firmalar (telegram_anahtar);
 CREATE INDEX IF NOT EXISTS siparisler_firma_gun ON siparisler (firma_id, gun);
 CREATE INDEX IF NOT EXISTS siparisler_firma_telefon ON siparisler (firma_id, telefon);
 CREATE INDEX IF NOT EXISTS stok_yok_firma_gun ON stok_yok_talepler (firma_id, gun);
@@ -247,6 +261,8 @@ VERI_TABLOLARI = {
     "teknisyen_bulgulari": None, "takilan_mesajlar": None,
     # sürüm 7: ürün araması için anlam vektörleri (ürün adından yeniden üretilebilir)
     "urun_vektorleri": ("kod",),
+    # sürüm 8: Telegram kullanıcısı ↔ bayi telefonu eşleşmesi (bayi numarasını bir kez paylaşır)
+    "telegram_baglar": None,
 }
 DISA_AKTARILMAZ = ("urun_vektorleri",)   # müşteriye teslim dosyasına girmez (yalnız hesaplanmış veri)
 SISTEM_SATIRLI = ("islem_log", "teknisyen_bulgulari")   # firma_id boş olabilen tablolar
@@ -495,6 +511,22 @@ def _goc_4_5(con, pg: bool) -> None:
     _toplu(con, pg, k)
 
 
+# sürüm 8: mesaj kanalı. Her firmanın kendi Telegram botu (BotFather); WhatsApp (Kapso) kenarda, firma bazında açılabilir.
+# kanal: telegram | whatsapp. Numarası Kapso'ya bağlı firmalar whatsapp'ta kalır, diğerleri telegram olur.
+# telegram_bot_gizli: bot anahtarı SIFRELEME_ANAHTARI ile şifreli; telegram_anahtar: webhook adresi ve gizli başlık.
+_EK_SUTUNLAR_8 = {"firmalar": (("kanal", "TEXT NOT NULL DEFAULT 'telegram'"), ("telegram_bot_adi", "TEXT"),
+                               ("telegram_bot_gizli", "TEXT"), ("telegram_anahtar", "TEXT"))}
+
+
+def _goc_7_8(con, pg: bool) -> None:
+    k = []
+    for t, sutunlar in _EK_SUTUNLAR_8.items():
+        var = _sutunlar(con, pg, t)
+        k += [f"ALTER TABLE {t} ADD COLUMN {ad} {tur}" for ad, tur in sutunlar if ad not in var]
+    k.append("UPDATE firmalar SET kanal = 'whatsapp' WHERE kapso_numara_id IS NOT NULL")
+    _toplu(con, pg, k)
+
+
 KORUNAN_FIRMA = "orkeflow-test"   # telefon testlerinin firması; veritabanı da silinmesine izin vermez
 
 
@@ -572,6 +604,8 @@ def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None,
         _goc_3_4(con, pg)
     if (surum or 0) < 5:
         _goc_4_5(con, pg)
+    if (surum or 0) < 8:
+        _goc_7_8(con, pg)
     _toplu(con, pg, _komutlar(_SEMA, pg))
     if (surum or 0) < SEMA_SURUMU:
         _toplu(con, pg, [f"INSERT INTO sema_surumu (surum, uygulandi) VALUES ({SEMA_SURUMU}, '{_simdi()}') ON CONFLICT (surum) DO NOTHING"])
@@ -662,9 +696,15 @@ class Depo:
             return None
         return self._calistir("SELECT * FROM firmalar WHERE kapso_numara_id = ?", (numara_id,), getir="bir")
 
+    def firma_telegramdan(self, anahtar: str) -> dict | None:
+        if not anahtar:
+            return None
+        return self._calistir("SELECT * FROM firmalar WHERE telegram_anahtar = ?", (anahtar,), getir="bir")
+
     def firma_guncelle(self, firma_id: str, **alanlar) -> None:
         izinli = {"ad", "durum", "kapso_numara_id", "kapso_musteri_id", "plan", "deneme_bitis", "abonelik_bitis", "whatsapp_numara",
-                  "kapso_waba_id", "baglanti_turu", "baglanti_durumu", "baglanti_tarihi"}
+                  "kapso_waba_id", "baglanti_turu", "baglanti_durumu", "baglanti_tarihi",
+                  "kanal", "telegram_bot_adi", "telegram_bot_gizli", "telegram_anahtar"}
         if not alanlar or set(alanlar) - izinli:
             raise ValueError("geçersiz firma alanı")
         atama = ", ".join(f"{a} = ?" for a in alanlar)
@@ -780,6 +820,25 @@ class Depo:
             "ON CONFLICT (firma_id, mesaj_id) DO NOTHING RETURNING mesaj_id",
             (self._f(), mesaj_id, _simdi()), getir="bir")
         return r is not None
+
+    # --- Telegram eşleşmesi (bir telefon tek Telegram hesabına bağlıdır) ---
+    def telegram_bagla(self, telegram_id: str, sohbet_id: str, telefon: str) -> None:
+        f = self._f()
+        with self._kilit:
+            self._calistir("DELETE FROM telegram_baglar WHERE firma_id = ? AND (telegram_id = ? OR telefon = ?)", (f, telegram_id, telefon))
+            self._calistir("INSERT INTO telegram_baglar (firma_id, telegram_id, sohbet_id, telefon, tarih) VALUES (?, ?, ?, ?, ?)",
+                           (f, telegram_id, sohbet_id, telefon, _simdi()))
+
+    def telegram_telefonu(self, telegram_id: str) -> str | None:
+        r = self._calistir("SELECT telefon FROM telegram_baglar WHERE firma_id = ? AND telegram_id = ?", (self._f(), telegram_id), getir="bir")
+        return r["telefon"] if r else None
+
+    def telegram_sohbeti(self, telefon: str) -> str | None:
+        r = self._calistir("SELECT sohbet_id FROM telegram_baglar WHERE firma_id = ? AND telefon = ?", (self._f(), telefon), getir="bir")
+        return r["sohbet_id"] if r else None
+
+    def telegram_telefonlari(self) -> set[str]:
+        return {r["telefon"] for r in self._calistir("SELECT telefon FROM telegram_baglar WHERE firma_id = ?", (self._f(),), getir="hepsi")}
 
     # --- konuşma durumu ---
     def konusma_al(self, telefon: str) -> tuple[str, dict]:

@@ -23,6 +23,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from .telegram import TelegramGonderici, webhook_durumu as telegram_webhook_durumu
+
 # ------------------------------------------------------------------ maskeleme
 _EPOSTA = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _ANAHTAR = re.compile(r"(?i)\b(?:bearer\s+|sk-|pk-|rk-|key[-_=:]\s*|token[-_=:]\s*)[A-Za-z0-9_\-.]{8,}|\b[A-Za-z0-9_\-]{32,}\b")
@@ -42,8 +44,8 @@ def maskele(metin) -> str:
 GECICI_TURLER = {"ConnectError", "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout", "TimeoutException",
                  "RemoteProtocolError", "ReadError", "WriteError", "NetworkError", "InterfaceError", "TimeoutError",
                  "ConnectionError", "ConnectionResetError", "ConnectionRefusedError", "BrokenPipeError"}
-_GECICI_DURUM = re.compile(r"\b(?:Kapso|Meta|OpenAI) (?:429|50[0-4])\b")
-_PENCERE = re.compile(r"131047|24-hour")
+_GECICI_DURUM = re.compile(r"\b(?:Kapso|Meta|OpenAI|Telegram) (?:429|50[0-4])\b")
+_PENCERE = re.compile(r"131047|24-hour|Telegram botunu henüz başlatmadı")
 
 
 def siniflandir(tur: str, mesaj: str) -> str:
@@ -150,17 +152,50 @@ def _rapor_numarasi(t, b, an):
 
 
 def _whatsapp_koptu(t, b, an):
+    """Kanalın kopukluğu: WhatsApp'ta Kapso'nun bildirdiği kopma, Telegram'da botun mesaj adresindeki son hata."""
     if not t.baglamlar.cok_firma:
         return None
     f = t.kok.firma_al(b.firma_id) or {}
+    if (f.get("kanal") or "telegram") == "telegram":
+        g = b.postaci.gonderici
+        if not isinstance(g, TelegramGonderici):
+            return None
+        try:
+            d = telegram_webhook_durumu(g.anahtar)
+        except Exception:
+            return None  # Telegram'a ulaşılamadı: bir sonraki turda yeniden bakılır
+        son = d.get("last_error_date")
+        if son and an.timestamp() - float(son) < 30 * 60:
+            return "Telegram botunuza gelen mesajlar sisteme ulaşmıyor. Bayi mesajları cevapsız kalabilir."
+        return None
     if f.get("kapso_numara_id") and f.get("baglanti_durumu") == "koptu":
         return "WhatsApp numaranızın bağlantısı koptu. Bayi mesajları size ulaşmıyor, cevaplar gitmiyor."
     return None
 
 
+def _rapor_botu(t, b, an):
+    """Telegram'da rapor alıcısı botu bir kez başlatmadıysa gün sonu raporu ve yeni sipariş bildirimi ona gidemez."""
+    if not isinstance(b.postaci.gonderici, TelegramGonderici):
+        return None
+    ayarlar = b.depo.ayarlar()
+    if ayarlar.get("kurulum_tamam") != "evet":
+        return None
+    from .katalog import telefon_normalize
+    numara = telefon_normalize(ayarlar.get("toptanci_telefon", "") or "")
+    if not RAPOR_NUMARASI.fullmatch(numara) or numara in b.depo.telegram_telefonlari():
+        return None
+    return ("Gün sonu raporunun gideceği kişi Telegram botunu henüz başlatmadı. Botu açıp \"Numaramı paylaş\" "
+            "düğmesine basana kadar rapor ve yeni sipariş bildirimleri ona ulaşmaz.")
+
+
 def _pencere_kapali(t, b, an):
     from .mesajlasma import PENCERE_UYARISI
+    from .telegram import BOT_BASLATILMADI
     son = [r for r in b.depo.taslaklar_sonra("hata", _an_yazi(an - timedelta(hours=24))) if PENCERE_UYARISI in (r["hata"] or "")]
+    bot = [r for r in b.depo.taslaklar_sonra("hata", _an_yazi(an - timedelta(hours=24))) if BOT_BASLATILMADI in (r["hata"] or "")]
+    if bot:
+        return (f"{len(bot)} mesaj, alıcı Telegram botunu henüz başlatmadığı için gönderilemedi. Alıcı botu açıp numarasını "
+                "paylaşınca \"Gönder\" ile tekrar deneyebilirsiniz.")
     if not son:
         return None
     return (f"{len(son)} mesaj, alıcı son 24 saatte yazmadığı için gönderilemedi. Alıcı yeniden yazınca "
@@ -180,7 +215,8 @@ def _bekleyen_taslak(t, b, an):
 FIRMA_EKSIKLERI = {
     "urun_eksik": (_urun_eksik, "urunler", "Ürünler sekmesi"),
     "rapor_numarasi": (_rapor_numarasi, "firma", "Firma bilgileri"),
-    "whatsapp_koptu": (_whatsapp_koptu, "whatsapp", "WhatsApp hattınız"),
+    "whatsapp_koptu": (_whatsapp_koptu, "whatsapp", "Mesaj hattınız"),
+    "rapor_botu": (_rapor_botu, "firma", "Firma bilgileri"),
     "pencere_kapali": (_pencere_kapali, "taslaklar", "Gönderilmeyi bekleyen mesajlar"),
     "bekleyen_taslak": (_bekleyen_taslak, "taslaklar", "Gönderilmeyi bekleyen mesajlar"),
 }
