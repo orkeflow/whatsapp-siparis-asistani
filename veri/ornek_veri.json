@@ -80,7 +80,7 @@
     {"anahtar": "personel_reddetti", "metin": "{siparis_no} numaralı siparişiniz onaylanmadı.\nSebep: {sebep}\nDüzeltip yeniden sipariş verebilirsiniz."}
   ],
   "Ayarlar": [
-    {"anahtar": "firma_adi", "deger": "Whatsapp Sipariş Asistanı"},
+    {"anahtar": "firma_adi", "deger": "Tezgah Yazılı Sipariş"},
     {"anahtar": "calisma_gunleri", "deger": "1,2,3,4,5"},
     {"anahtar": "calisma_baslangic", "deger": "08:30"},
     {"anahtar": "calisma_bitis", "deger": "18:00"},
