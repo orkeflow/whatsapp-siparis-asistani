@@ -28,6 +28,7 @@ def yazisiz(metin: str) -> str:
     """Yazmaya yönlendiren cümleleri çıkarır (satır yapısı korunur)."""
     satirlar = []
     metin = re.sub(r"ONAY yazarsanız", "\"Onayla\"ya basarsanız", metin or "")
+    metin = re.sub(r"\byazdınız\b", "seçtiniz", metin)   # bayi miktarı yazmadı, düğmeyle seçti
     for satir in _YAZ_IFADESI.sub("", metin).split("\n"):
         parcalar = re.split(r"(?<=[.!?:])\s+", satir)
         kalan = " ".join(p for p in parcalar if not _YAZ_CUMLESI.search(p))
