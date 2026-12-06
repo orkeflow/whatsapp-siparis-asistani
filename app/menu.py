@@ -27,7 +27,8 @@ _YAZ_CUMLESI = re.compile(r"yazabilirsiniz|yazın\b|yazınız|rakamla (?:seçin|
 def yazisiz(metin: str) -> str:
     """Yazmaya yönlendiren cümleleri çıkarır (satır yapısı korunur)."""
     satirlar = []
-    for satir in _YAZ_IFADESI.sub("", metin or "").split("\n"):
+    metin = re.sub(r"ONAY yazarsanız", "\"Onayla\"ya basarsanız", metin or "")
+    for satir in _YAZ_IFADESI.sub("", metin).split("\n"):
         parcalar = re.split(r"(?<=[.!?:])\s+", satir)
         kalan = " ".join(p for p in parcalar if not _YAZ_CUMLESI.search(p))
         if kalan.strip() or not satir.strip():
