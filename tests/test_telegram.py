@@ -55,8 +55,9 @@ def sistem(monkeypatch):
     assert yon.post("/yonetim/firmalar/gunes/deneme-baslat").status_code == 200
     d = main.kok_depo.firma("gunes")
     d.bayi_kaydet({"telefon": BAYI, "bayi_adi": "Yıldız Market", "iskonto_orani": 0, "aktif": True})
-    d.urun_kaydet({"kod": "YAG5", "ad": "Ayçiçek Yağı 5 L", "birim": "koli", "fiyat": 100, "stok": 50, "aktif": True})
-    d.ayar_kaydet({"toptanci_telefon": RAPOR, "gonderim_modu": "otomatik"})
+    d.urun_kaydet({"kod": "YAG5", "ad": "Ayçiçek Yağı 5 L", "birim": "koli", "fiyat": 100, "stok": 50, "grup": "Yağ", "aktif": True})
+    d.urun_kaydet({"kod": "MAK1", "ad": "Spagetti 500 g", "birim": "koli", "fiyat": 40, "stok": 100, "grup": "Makarna", "aktif": True})
+    d.ayar_kaydet({"toptanci_telefon": RAPOR, "gonderim_modu": "onay"})
     s = type("S", (), {})()
     s.main, s.yon, s.tg, s.depo = main, yon, tg, d
     return s
@@ -166,7 +167,20 @@ def test_grup_mesaji_yok_sayilir(sistem):
 
 
 # ------------------------------------------------------------------ bayi akışı
-def test_baslat_numara_iste_bagla_ve_siparis(sistem):
+def _dugmeler(mesaj):
+    return [b for satir in (mesaj.get("reply_markup") or {}).get("inline_keyboard", []) for b in satir]
+
+
+def _veri(mesaj, on_ek):
+    return next(b["callback_data"] for b in _dugmeler(mesaj) if b["callback_data"].startswith(on_ek))
+
+
+def _son_ekran(s):
+    """Son gönderilen ya da yerine yazılan ekran."""
+    return [g for _, y, g in s.tg.cagrilar if y in ("sendMessage", "editMessageText")][-1]
+
+
+def test_baslat_numara_iste_bagla_ve_dugmeyle_siparis(sistem):
     _bagla(sistem)
     _metin(sistem, 77, "/start")
     ilk = sistem.tg.mesajlar()[-1]
@@ -174,24 +188,105 @@ def test_baslat_numara_iste_bagla_ve_siparis(sistem):
 
     _kisi(sistem, 77, "+" + BAYI)
     assert sistem.depo.telegram_telefonu("77") == BAYI
-    hos = sistem.tg.mesajlar()[-1]
+    hos, menu = sistem.tg.mesajlar()[-2:]
     assert "Yıldız Market" in hos["text"] and hos["reply_markup"] == {"remove_keyboard": True}
+    assert _veri(menu, "m:siparis") == "m:siparis"
 
-    once = len(sistem.tg.mesajlar())
-    _metin(sistem, 77, "5 koli ayçiçek yağı")
-    yeni = sistem.tg.mesajlar()[once:]
-    assert yeni and all(m["chat_id"] == "77" for m in yeni)
-    son = yeni[-1]
-    dugmeler = [b for satir in son["reply_markup"]["inline_keyboard"] for b in satir]
-    onay = next(b for b in dugmeler if b["callback_data"].startswith("onay:"))
+    _dugme(sistem, 77, "m:siparis")
+    gruplar = _son_ekran(sistem)
+    assert {b["text"] for b in _dugmeler(gruplar)} >= {"Makarna", "Yağ"}
+    _dugme(sistem, 77, next(b["callback_data"] for b in _dugmeler(gruplar) if b["text"] == "Yağ"))
+    urunler = _son_ekran(sistem)
+    assert any("Ayçiçek Yağı 5 L" in b["text"] and "100 TL" in b["text"] for b in _dugmeler(urunler))
+    _dugme(sistem, 77, _veri(urunler, "m:u:YAG5"))
+    miktar = _son_ekran(sistem)
+    assert [b["text"] for b in _dugmeler(miktar)][:6] == ["1", "2", "3", "5", "10", "20"]
+    _dugme(sistem, 77, "m:a:YAG5:5")
+    eklendi = _son_ekran(sistem)
+    assert "sepete eklendi" in eklendi["text"] and "5 koli" in eklendi["text"]
+    # gezinme ekranları basılan mesajın yerine yazılır
+    assert any(y == "editMessageText" for _, y, _ in sistem.tg.cagrilar)
 
-    once = len(sistem.tg.mesajlar())
-    _dugme(sistem, 77, onay["callback_data"])
+    _dugme(sistem, 77, "m:bitir")
+    ozet = sistem.tg.mesajlar()[-1]
+    assert "Toplam" in ozet["text"] and "yazabilirsiniz" not in ozet["text"] and "Onayla\" düğmesine" in ozet["text"]
+    assert _veri(ozet, "m:siparis") == "m:siparis"   # özetin altında "Ürün ekle"
+    # onay modunda da düğmeli akışın cevabı taslakta beklemez
+    assert not [t for t in sistem.depo._calistir("SELECT * FROM taslaklar WHERE firma_id = 'gunes'", getir="hepsi") if t["durum"] == "bekliyor"]
+
+    _dugme(sistem, 77, _veri(ozet, "onay:"))
     assert any(y == "answerCallbackQuery" for _, y, _ in sistem.tg.cagrilar)
-    assert sistem.depo.siparisler(limit=10), "düğmeyle onaylanan sipariş kaydedilmeli"
+    siparisler = sistem.depo.siparisler(limit=10)
+    assert siparisler and siparisler[0]["kalemler"][0]["miktar"] == 5
+    assert _veri(sistem.tg.mesajlar()[-1], "m:ana") == "m:ana"
     # rapor alıcısı botu başlatmadığı için "yeni sipariş" bildirimi gönderilemez, firma eksiği olarak taslakta durur
     hatali = [t for t in sistem.depo._calistir("SELECT * FROM taslaklar WHERE firma_id = 'gunes'", getir="hepsi") if t["durum"] == "hata"]
     assert hatali and all("botunu henüz başlatmadı" in t["hata"] for t in hatali)
+
+
+def test_yazi_islenmez_menu_gelir(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _metin(sistem, 77, "5 koli ayçiçek yağı")
+    m = sistem.tg.mesajlar()[-1]
+    assert "düğmelerle" in m["text"] and _veri(m, "m:siparis")
+    assert sistem.depo.konusma_al(BAYI)[0] == "BOS"
+
+
+def test_tus_takimiyla_baska_miktar(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:k:MAK1:")
+    _dugme(sistem, 77, "m:k:MAK1:1")
+    _dugme(sistem, 77, "m:k:MAK1:12")
+    e = _son_ekran(sistem)
+    assert "Miktar: 12 koli" in e["text"] and _veri(e, "m:a:MAK1:") == "m:a:MAK1:12"
+    _dugme(sistem, 77, "m:a:MAK1:12")
+    assert "12 koli" in _son_ekran(sistem)["text"]
+
+
+def test_sepetten_cikar_ve_bosalt(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:YAG5:2")
+    _dugme(sistem, 77, "m:a:MAK1:3")
+    _dugme(sistem, 77, "m:sepet")
+    assert {b["callback_data"] for b in _dugmeler(_son_ekran(sistem))} >= {"m:c:YAG5", "m:c:MAK1"}
+    _dugme(sistem, 77, "m:c:YAG5")
+    assert [k["kod"] for k in sistem.depo.konusma_al(BAYI)[1]["sepet"]] == ["MAK1"]
+    _dugme(sistem, 77, "m:bosalt")
+    assert sistem.depo.konusma_al(BAYI)[0] == "BOS"
+
+
+def test_stoktan_fazlasi_secenekli_soru_olur(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:YAG5:60")
+    soru = sistem.tg.mesajlar()[-1]
+    assert "stok" in soru["text"].lower()
+    secim = [b for b in _dugmeler(soru) if b["callback_data"] == "1"]
+    assert secim, soru
+    _dugme(sistem, 77, "1")   # stoktaki 50'yi ekle
+    ozet = sistem.tg.mesajlar()[-1]
+    assert "50" in ozet["text"] and _veri(ozet, "onay:")
+
+
+def test_son_siparisi_tekrarla(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:MAK1:4")
+    _dugme(sistem, 77, "m:bitir")
+    _dugme(sistem, 77, _veri(sistem.tg.mesajlar()[-1], "onay:"))
+    _dugme(sistem, 77, "m:tekrar")
+    ozet = sistem.tg.mesajlar()[-1]
+    assert "Spagetti" in ozet["text"] and _veri(ozet, "onay:")
+
+
+def test_bilinmeyen_urun_kodu(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:YOK1:3")
+    assert "listede yok" in _son_ekran(sistem)["text"]
 
 
 def test_rapor_alicisi_baglaninca_bildirim_gelir(sistem):
@@ -214,11 +309,11 @@ def test_ayni_guncelleme_iki_kez_islenmez(sistem):
     assert len(sistem.tg.mesajlar()) == n
 
 
-def test_fotograf_icin_yazili_mesaj_istenir(sistem):
+def test_fotograf_islenmez_menu_gelir(sistem):
     _bagla(sistem)
     _kisi(sistem, 77, "+" + BAYI)
     _yolla(sistem, {"update_id": 9001, "message": {"message_id": 1, "from": {"id": 77}, "chat": {"id": 77, "type": "private"}, "photo": [{}]}})
-    assert "yazılı" in sistem.tg.mesajlar()[-1]["text"]
+    assert "düğmelerle" in sistem.tg.mesajlar()[-1]["text"]
 
 
 def test_whatsapp_kanalindaki_firmaya_telegram_mesaji_islenmez(sistem):
@@ -268,7 +363,7 @@ def test_sema_8_gocu_whatsapp_firmasini_korur(tmp_path):
     Depo(f"sqlite:///{yol}", firma_id=None).firma_ekle("wa", "WA")
     con = sqlite3.connect(yol)
     con.execute("UPDATE firmalar SET kapso_numara_id = '111'")
-    con.execute("DELETE FROM sema_surumu WHERE surum = 8")
+    con.execute("DELETE FROM sema_surumu WHERE surum >= 8")
     con.execute("INSERT INTO sema_surumu (surum, uygulandi) VALUES (7, 'x') ON CONFLICT DO NOTHING")
     con.execute("UPDATE firmalar SET kanal = 'telegram'")
     con.commit()
@@ -289,3 +384,13 @@ def test_teknisyen_rapor_botu_ve_bot_baslatilmadi_uyarisi(sistem):
     assert "Telegram botunu henüz başlatmadığı" in tk._pencere_kapali(sistem.main.teknisyen, b, an)
     _kisi(sistem, 88, "+" + RAPOR)
     assert tk._rapor_botu(sistem.main.teknisyen, b, an) is None
+
+
+def test_urun_grubu_kaydedilir_ve_eski_excel_grubu_silmez(sistem):
+    d = sistem.depo
+    assert d.urun_al("YAG5")["grup"] == "Yağ"
+    d.urun_kaydet({"kod": "YAG5", "ad": "Ayçiçek Yağı 5 L", "birim": "koli", "fiyat": 110, "stok": 50, "aktif": True})
+    assert d.urun_al("YAG5")["grup"] == "Yağ" and d.urun_al("YAG5")["fiyat"] == 110
+    from app.yonetim import urun_dogrula
+    assert "grup" not in urun_dogrula({"kod": "X1", "ad": "Xx", "birim": "koli"})
+    assert urun_dogrula({"kod": "X1", "ad": "Xx", "birim": "koli", "grup": "  Bakliyat  "})["grup"] == "Bakliyat"

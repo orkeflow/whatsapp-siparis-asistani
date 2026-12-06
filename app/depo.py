@@ -23,7 +23,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 8
+SEMA_SURUMU = 9
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -156,6 +156,7 @@ CREATE TABLE IF NOT EXISTS urunler (
     stok {PARA},
     es_anlamlilar TEXT NOT NULL DEFAULT '',
     alternatif_kod TEXT NOT NULL DEFAULT '',
+    grup TEXT NOT NULL DEFAULT '',
     aktif INTEGER NOT NULL DEFAULT 1,
     guncellendi TEXT NOT NULL,
     PRIMARY KEY (firma_id, kod)
@@ -527,6 +528,13 @@ def _goc_7_8(con, pg: bool) -> None:
     _toplu(con, pg, k)
 
 
+# sürüm 9: ürün grubu (Telegram'da bayi önce grubu, sonra ürünü düğmeyle seçer). Boş grup "Diğer" sayılır.
+def _goc_8_9(con, pg: bool) -> None:
+    var = _sutunlar(con, pg, "urunler")
+    if var and "grup" not in var:   # yeni kurulumda tablo henüz yok; birazdan grup sütunuyla kurulur
+        _toplu(con, pg, ["ALTER TABLE urunler ADD COLUMN grup TEXT NOT NULL DEFAULT ''"])
+
+
 KORUNAN_FIRMA = "orkeflow-test"   # telefon testlerinin firması; veritabanı da silinmesine izin vermez
 
 
@@ -606,6 +614,8 @@ def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None,
         _goc_4_5(con, pg)
     if (surum or 0) < 8:
         _goc_7_8(con, pg)
+    if (surum or 0) < 9:
+        _goc_8_9(con, pg)
     _toplu(con, pg, _komutlar(_SEMA, pg))
     if (surum or 0) < SEMA_SURUMU:
         _toplu(con, pg, [f"INSERT INTO sema_surumu (surum, uygulandi) VALUES ({SEMA_SURUMU}, '{_simdi()}') ON CONFLICT (surum) DO NOTHING"])
@@ -1193,13 +1203,15 @@ class Depo:
         f = self._f()
         with self._kilit:
             vardi = self._calistir("SELECT 1 AS v FROM urunler WHERE firma_id = ? AND kod = ?", (f, u["kod"]), getir="bir") is not None
+            # grup verilmezse (ör. grup sütunu olmayan eski Excel) mevcut grup korunur
+            grup_guncelle = ", grup = EXCLUDED.grup" if "grup" in u else ""
             self._calistir(
-                "INSERT INTO urunler (firma_id, kod, ad, birim, fiyat, stok, es_anlamlilar, alternatif_kod, aktif, guncellendi) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (firma_id, kod) DO UPDATE SET ad = EXCLUDED.ad, birim = EXCLUDED.birim, "
+                "INSERT INTO urunler (firma_id, kod, ad, birim, fiyat, stok, es_anlamlilar, alternatif_kod, grup, aktif, guncellendi) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (firma_id, kod) DO UPDATE SET ad = EXCLUDED.ad, birim = EXCLUDED.birim, "
                 "fiyat = EXCLUDED.fiyat, stok = EXCLUDED.stok, es_anlamlilar = EXCLUDED.es_anlamlilar, "
-                "alternatif_kod = EXCLUDED.alternatif_kod, aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi",
+                f"alternatif_kod = EXCLUDED.alternatif_kod, aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi{grup_guncelle}",
                 (f, u["kod"], u["ad"], u["birim"], u.get("fiyat"), u.get("stok"), u.get("es_anlamlilar", ""),
-                 u.get("alternatif_kod", ""), 1 if u.get("aktif", True) else 0, _simdi()))
+                 u.get("alternatif_kod", ""), u.get("grup", ""), 1 if u.get("aktif", True) else 0, _simdi()))
             return not vardi
 
     # --- ürün araması vektörleri ---

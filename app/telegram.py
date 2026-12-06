@@ -69,10 +69,14 @@ def parcala(metin: str, sinir: int = METIN_SINIRI) -> list[str]:
 def klavye(butonlar: dict | None) -> dict | None:
     """Asistanın düğmelerini (WhatsApp'taki düğme/liste) Telegram'ın mesaj altı düğmelerine çevirir.
     Düğmenin kimliği aynen geri gelir; sipariş akışı aynı cevabı alır."""
-    secenekler = [s for s in (butonlar or {}).get("secenekler") or []
-                  if len(str(s.get("id", "")).encode()) <= DUGME_VERISI_SINIRI]
+    sigar = lambda s: len(str(s.get("id", "")).encode()) <= DUGME_VERISI_SINIRI
+    secenekler = [s for s in (butonlar or {}).get("secenekler") or [] if sigar(s)]
+    # menü satırları (yalnız Telegram): [[{"id", "baslik"}, ...], ...] seçeneklerin altına eklenir
+    ek = [[{"text": d["baslik"][:64], "callback_data": str(d["id"])} for d in satir if sigar(d)]
+          for satir in (butonlar or {}).get("satirlar") or []]
+    ek = [satir for satir in ek if satir]
     if not secenekler:
-        return None
+        return {"inline_keyboard": ek} if ek else None
     def yazi(s):
         # WhatsApp listesinde başlık 24 harfe kısaltılır, tam ad açıklamadadır; Telegram'da tam ad gösterilir
         a = (s.get("aciklama") or "").strip()
@@ -81,7 +85,7 @@ def klavye(butonlar: dict | None) -> dict | None:
         satirlar = [[{"text": yazi(s), "callback_data": str(s["id"])}] for s in secenekler]
     else:
         satirlar = [[{"text": yazi(s), "callback_data": str(s["id"])} for s in secenekler]]
-    return {"inline_keyboard": satirlar}
+    return {"inline_keyboard": satirlar + ek}
 
 
 def paylas_klavyesi() -> dict:
@@ -114,6 +118,18 @@ class TelegramGonderici:
                 govde["reply_markup"] = isaret
             kimlikler.append(self._dene("sendMessage", govde))
         return kimlikler[0]
+
+    def duzenle(self, sohbet: str, mesaj_no: str, metin: str, isaret: dict | None = None) -> None:
+        """Düğmeye basılan mesajın yerine yeni ekranı yazar (sohbet menüyle dolmaz). Yazılamazsa yeni mesaj gönderilir."""
+        govde = {"chat_id": sohbet, "message_id": int(mesaj_no), "text": parcala(metin)[0], "disable_web_page_preview": True}
+        if isaret:
+            govde["reply_markup"] = isaret
+        try:
+            self._gonder("editMessageText", govde)
+        except GonderimHatasi as e:
+            if "not modified" in str(e):
+                return   # aynı ekran: değişecek bir şey yok
+            self.sohbete_gonder(sohbet, metin, isaret)
 
     def sablon_gonder(self, alici: str, tur: str, ozet: dict, yuk: str) -> str:
         raise GonderimHatasi("Telegram'da onaylı şablon yoktur")
@@ -173,7 +189,8 @@ def gelen_guncelleme(u: dict) -> dict | None:
         if sohbet.get("type") != "private" or not cq.get("data"):
             return None
         return {"tur": "interactive", "metin": str(cq["data"]), "telegram_id": str((cq.get("from") or {}).get("id", "")),
-                "sohbet_id": str(sohbet.get("id", "")), "mesaj_id": mesaj_id, "geri_cagri_id": str(cq.get("id", ""))}
+                "sohbet_id": str(sohbet.get("id", "")), "mesaj_id": mesaj_id, "geri_cagri_id": str(cq.get("id", "")),
+                "mesaj_no": str(m.get("message_id", ""))}
     m = u.get("message")
     if not isinstance(m, dict):
         return None

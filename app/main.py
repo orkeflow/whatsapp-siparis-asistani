@@ -34,6 +34,7 @@ from .baglam import Baglam, Baglamlar
 from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, Depo
 from .katalog import gelen_numara, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
 from . import kapso, kimlik, telegram, yonetim
+from .menu import Menu
 from .eposta import Postane, giris_bilgisi_metni
 from .yonetim import DogrulamaHatasi
 from .oturum import CEREZ, SURE_SN, Oturum
@@ -775,6 +776,15 @@ def _telegram_karsilama(b: Baglam) -> str:
     return f"{selam}\n\nSizi tanıyabilmemiz için aşağıdaki \"{telegram.PAYLAS_DUGMESI}\" düğmesine bir kez basın."
 
 
+def _ekrani_gonder(g, sohbet: str, ekran: dict, mesaj_no: str | None = None) -> None:
+    """Menü ekranı: basılan mesajın yerine yazılır (mesaj_no varsa), yoksa yeni mesaj olarak gider."""
+    isaret = telegram.klavye({"satirlar": ekran.get("satirlar") or []})
+    if mesaj_no:
+        g.duzenle(sohbet, mesaj_no, ekran["metin"], isaret)
+    else:
+        g.sohbete_gonder(sohbet, ekran["metin"], isaret)
+
+
 def _telegram_isle(firma_id: str, m: dict) -> None:
     """Bağlı olmayan kullanıcıdan numara istenir; numara bayi listesindeyse (ya da rapor numarasıysa) Telegram hesabı
     o telefona bağlanır. Bağlı kullanıcının mesajı WhatsApp'takiyle aynı sipariş akışına girer."""
@@ -803,20 +813,38 @@ def _telegram_isle(firma_id: str, m: dict) -> None:
                 return
             b.depo.telegram_bagla(m["telegram_id"], m["sohbet_id"], numara)
             b.depo.log("telegram_baglandi", {"telegram_id": m["telegram_id"], "telefon": numara}, "bayi" if bayi else "rapor")
-            metin = (f"Teşekkürler, {bayi['bayi_adi']}. Numaranız eşleşti.\n\nSiparişinizi buraya yazabilirsiniz. "
-                     "Örnek: 5 koli ayçiçek yağı, 10 paket makarna" if bayi else
-                     "Teşekkürler, numaranız eşleşti. Gün sonu raporu ve yeni sipariş bildirimleri buraya gelecek.")
-            g.sohbete_gonder(m["sohbet_id"], metin, telegram.KLAVYEYI_KALDIR)
+            if not bayi:
+                g.sohbete_gonder(m["sohbet_id"], "Teşekkürler, numaranız eşleşti. Gün sonu raporu ve yeni sipariş bildirimleri "
+                                                 "buraya gelecek.", telegram.KLAVYEYI_KALDIR)
+                return
+            g.sohbete_gonder(m["sohbet_id"], f"Teşekkürler, {bayi['bayi_adi']}. Numaranız eşleşti.", telegram.KLAVYEYI_KALDIR)
+            _ekrani_gonder(g, m["sohbet_id"], Menu(b.asistan).ana(numara, "Siparişlerinizi buradan düğmelerle verebilirsiniz."))
             return
         if not tel:
             if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
                 g.sohbete_gonder(m["sohbet_id"], _telegram_karsilama(b), telegram.paylas_klavyesi())
             return
-        if m["tur"] == "baslat":
-            if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
-                g.sohbete_gonder(m["sohbet_id"], "Merhaba, siparişinizi buraya yazabilirsiniz.")
+        if not b.katalog.gelen_bayi(tel):   # rapor alıcısı (bayi değil): yalnız bildirim alır
+            if m["tur"] != "interactive" and b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+                g.sohbete_gonder(m["sohbet_id"], "Bu hat gün sonu raporu ve yeni sipariş bildirimleri içindir.")
             return
-        _mesaji_isle({"telefon": tel, "metin": m["metin"], "mesaj_id": m["mesaj_id"], "tur": m["tur"]}, b)
+        menu = Menu(b.asistan)
+        if m["tur"] != "interactive":
+            # düğmeli akış: yazı, fotoğraf ya da ses işlenmez, menü yeniden gösterilir
+            if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+                onek = "" if m["tur"] == "baslat" else "Siparişleri düğmelerle alıyoruz. Lütfen aşağıdan seçin."
+                _ekrani_gonder(g, m["sohbet_id"], menu.ana(tel, onek))
+            return
+        if m["metin"].startswith("m:"):
+            if not b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+                return
+            ekranlar, cevaplar = menu.isle(tel, m["metin"])
+        else:   # sipariş akışının kendi düğmeleri: onay, iptal, seçim
+            ekranlar, cevaplar = [], b.asistan.mesaj_isle(tel, m["metin"], m["mesaj_id"])
+        for i, e in enumerate(ekranlar):
+            _ekrani_gonder(g, m["sohbet_id"], e, m.get("mesaj_no") if i == 0 else None)
+        if cevaplar:
+            b.postaci.ilet(menu.dugme_ekle(tel, cevaplar), dogrudan=True)
     except Exception as e:  # sunucu ayakta kalır; hata teknisyene düşer
         (b.depo if b else kok_depo).log("telegram_isle", {"firma": firma_id, "tur": m.get("tur")}, None, hata=f"{type(e).__name__}: {e}")
         if b:

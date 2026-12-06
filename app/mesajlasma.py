@@ -212,7 +212,9 @@ class Postaci:
         m = (self.k.ayar_degeri("gonderim_modu", "onay") or "onay").lower()
         return "otomatik" if m.startswith("oto") else "onay"
 
-    def ilet(self, cevaplar: list[dict]) -> list[dict]:
+    def ilet(self, cevaplar: list[dict], dogrudan: bool = False) -> list[dict]:
+        """dogrudan=True: bayiye giden cevaplar onay modunda da taslak beklemeden gider (Telegram'da düğmeli akış:
+        bayi her adımı kendisi seçti, cevaplar yazılı yorum içermez)."""
         sonuc = []
         for c in cevaplar:
             tur = c["tur"]
@@ -242,7 +244,7 @@ class Postaci:
             elif not alici:
                 tid = self.depo.taslak_ekle("eksik", c["metin"], tur, "alici_eksik", butonlar)
                 sonuc.append({"id": tid, "durum": "alici_eksik"})
-            elif self.mod() == "otomatik":
+            elif dogrudan or self.mod() == "otomatik":
                 sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, butonlar))
             else:
                 tid = self.depo.taslak_ekle(alici, c["metin"], tur, "bekliyor", butonlar)

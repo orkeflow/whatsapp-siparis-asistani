@@ -103,7 +103,7 @@ def _xlsx(satirlar):
 def test_urun_excel_indir_yukle(ist):
     indirilen = ist.get("/panel/urunler.xlsx").content
     ws = load_workbook(io.BytesIO(indirilen)).active
-    assert [c.value for c in ws[1]][:3] == ["Kod", "Ürün adı", "Birim"] and ws.max_row == 31
+    assert [c.value for c in ws[1]][:3] == ["Kod", "Ürün adı", "Grup"] and ws.max_row == 31
     # aynı dosyayı geri yüklemek hiçbir şeyi bozmaz
     assert ist.post("/panel/urunler/yukle", content=indirilen).json() == {"eklenen": 0, "guncellenen": 30}
     yeni = _xlsx([["Kod", "Ürün adı", "Birim", "Fiyat (TL)", "Stok", "Kısa isimler"],

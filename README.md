@@ -15,6 +15,7 @@ Her onaylanan siparişi toptancıya anında bildirir, gün sonunda icmal hazırl
 - Bayi botu bir kez başlatır ve **Numaramı paylaş** düğmesine basar. Telegram'ın verdiği numara (yalnız kişinin kendi numarası
   kabul edilir) bayi listesindeyse ya da gün sonu raporunun numarasıysa Telegram hesabı o telefona bağlanır (`telegram_baglar`).
   Sipariş akışı bayiyi yine telefon numarasıyla tanır; `akis.py`, siparişler ve panel değişmedi.
+- **Telegram'da sipariş yalnız düğmelerle verilir** (`app/menu.py`): ana menü → ürün grubu → ürün → miktar (hazır miktarlar ya da tuş takımı) → sepet → özet → Onayla. Bayi yazı yazarsa işlenmez, menü yeniden gösterilir. Ürünler panelin Ürünler bölümünden (elle ya da Excel) gelir; "Grup" sütunu bayinin gördüğü grupları belirler, boş grup "Diğer" olur. Stok, alışılmadık miktar ve personel kontrolü WhatsApp'taki sipariş akışının aynısıdır. Düğmeli akışın cevapları onay modunda da taslak beklemez.
 - Gün sonu raporu ve "yeni sipariş" bildirimi de rapor numarasının Telegram'ına gider; o kişi de botu bir kez başlatmalıdır.
   Başlatmamışsa mesaj panelde "botu başlatmadı" diye bekler, teknisyen firma panelinde uyarır.
 - WhatsApp (Kapso) kodu silinmedi. Firma bazında `kanal` alanı vardır (`telegram` | `whatsapp`); `/yonetim` → "Eski kanal:

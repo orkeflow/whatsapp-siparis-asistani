@@ -20,8 +20,9 @@ EXCEL_SINIRI = 5 * 1024 * 1024
 EXCEL_ACIK_SINIRI = 50 * 1024 * 1024  # dosyanın açılmış (sıkıştırılmamış) hali; şişirilmiş dosya belleği doldurmasın
 SATIR_SINIRI = 5000
 
-URUN_SUTUNLARI = [("kod", "Kod"), ("ad", "Ürün adı"), ("birim", "Birim"), ("fiyat", "Fiyat (TL)"), ("stok", "Stok"),
+URUN_SUTUNLARI = [("kod", "Kod"), ("ad", "Ürün adı"), ("grup", "Grup"), ("birim", "Birim"), ("fiyat", "Fiyat (TL)"), ("stok", "Stok"),
                   ("es_anlamlilar", "Kısa isimler"), ("alternatif_kod", "Alternatif kod"), ("aktif", "Aktif")]
+GRUP_SINIRI = 40
 BAYI_SUTUNLARI = [("telefon", "Telefon"), ("bayi_adi", "Bayi adı"), ("iskonto_orani", "İskonto (%)"), ("aktif", "Aktif")]
 
 MESAJ_ACIKLAMALARI = {
@@ -124,6 +125,10 @@ def urun_dogrula(g: dict) -> dict:
     u["alternatif_kod"] = str(g.get("alternatif_kod") or "").strip().upper()
     if u["alternatif_kod"] == u["kod"] and u["kod"]:
         h["alternatif_kod"] = "Ürün kendisinin alternatifi olamaz."
+    if "grup" in g:   # verilmezse kaydedilirken mevcut grup korunur
+        u["grup"] = " ".join(str(g.get("grup") or "").split())
+        if len(u["grup"]) > GRUP_SINIRI:
+            h["grup"] = f"Grup adı en fazla {GRUP_SINIRI} karakter olabilir."
     u["aktif"] = _evet(g.get("aktif"))
     if h:
         raise DogrulamaHatasi(h)
@@ -171,9 +176,9 @@ def _excel(baslik: str, sutunlar: list[tuple[str, str]], satirlar: list[list], g
 
 
 def urunler_excel(urunler: list[dict]) -> bytes:
-    satirlar = [[u["kod"], u["ad"], u["birim"], u["fiyat"], u["stok"], u["es_anlamlilar"], u["alternatif_kod"],
+    satirlar = [[u["kod"], u["ad"], u.get("grup", ""), u["birim"], u["fiyat"], u["stok"], u["es_anlamlilar"], u["alternatif_kod"],
                  "evet" if u["aktif"] else "hayır"] for u in urunler]
-    return _excel("Urunler", URUN_SUTUNLARI, satirlar, {2: 34, 6: 48})
+    return _excel("Urunler", URUN_SUTUNLARI, satirlar, {2: 34, 3: 18, 7: 48})
 
 
 def bayiler_excel(bayiler: list[dict]) -> bytes:
@@ -216,7 +221,7 @@ def _excel_oku(veri: bytes, sutunlar: list[tuple[str, str]]) -> list[tuple[int, 
     eslesme = {}
     adlar = {normalize(t): a for a, t in sutunlar} | {normalize(a): a for a, _ in sutunlar}
     adlar |= {"kisa isimler": "es_anlamlilar", "es anlamlilar": "es_anlamlilar", "fiyat": "fiyat", "iskonto": "iskonto_orani",
-              "urun": "ad", "urun adi": "ad", "bayi": "bayi_adi", "tel": "telefon"}
+              "urun": "ad", "urun adi": "ad", "bayi": "bayi_adi", "tel": "telefon", "kategori": "grup", "urun grubu": "grup"}
     for i, b in enumerate(basliklar):
         anahtar = adlar.get(normalize(str(b or "")).replace(" tl", "").strip())
         if anahtar:

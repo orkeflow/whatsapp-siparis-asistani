@@ -302,6 +302,7 @@
       <div class="alan" data-alan="kod"><label for="u-kod">Kod *</label><input id="u-kod" maxlength="30" autocomplete="off"><small>Sonradan değiştirilemez</small><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="birim"><label for="u-birim">Birim *</label><select id="u-birim"></select><div class="hata-yazi"></div></div>
       <div class="alan tam" data-alan="ad"><label for="u-ad">Ürün adı *</label><input id="u-ad" maxlength="120"><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="grup"><label for="u-grup">Grup</label><input id="u-grup" maxlength="40" list="u-gruplar" autocomplete="off" placeholder="Örnek: Yağ, Makarna, Bakliyat"><datalist id="u-gruplar"></datalist><small>Bayi Telegram'da önce grubu, sonra ürünü seçer. Boş bırakılırsa "Diğer" grubunda görünür.</small><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="fiyat"><label for="u-fiyat">Fiyat (TL)</label><input id="u-fiyat" inputmode="decimal" placeholder="eksik"><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="stok"><label for="u-stok">Stok</label><input id="u-stok" inputmode="decimal" placeholder="eksik"><div class="hata-yazi"></div></div>
       <div class="alan tam" data-alan="es_anlamlilar"><label for="u-es">Kısa isimler</label><textarea id="u-es" rows="2" maxlength="500"></textarea><small>Bayilerin bu ürün için kullandığı isimler, virgülle ayırın. Örnek: ay yağı 5, ayçiçek 5lt</small><div class="hata-yazi"></div></div>
@@ -555,7 +556,7 @@ function telegramGoster(t) {
   const davet = `Siparişlerinizi artık Telegram'dan verebilirsiniz.
 1) Şu bağlantıyı açın: ${t.link}
 2) "Başlat" düğmesine basın.
-3) "Numaramı paylaş" düğmesine basın. Sonra siparişinizi yazmanız yeterli.`;
+3) "Numaramı paylaş" düğmesine basın. Sonra siparişinizi düğmelerle verebilirsiniz, yazı yazmanız gerekmez.`;
   yazi.innerHTML = `Bayileriniz siparişi <a href="${esc(t.link)}" target="_blank" rel="noopener">@${esc(t.bot)}</a> botuna yazar. ` +
     `Botu başlatan bayi: <b>${t.bagli_bayi ?? 0} / ${t.bayi ?? 0}</b>. ` +
     (t.rapor_bagli ? "Gün sonu raporunun alıcısı bağlı." : "<b>Gün sonu raporunun alıcısı botu henüz başlatmadı.</b>") +
@@ -795,11 +796,11 @@ async function urunYukle() {
 }
 function urunCiz() {
   const q = document.getElementById("u-ara").value.trim(), pasif = document.getElementById("u-pasif").checked;
-  const liste = URUNLER.filter(u => (pasif || u.aktif) && (!q || ara(u.kod + " " + u.ad + " " + u.es_anlamlilar, q)));
+  const liste = URUNLER.filter(u => (pasif || u.aktif) && (!q || ara(u.kod + " " + u.ad + " " + (u.grup || "") + " " + u.es_anlamlilar, q)));
   document.getElementById("y-urunler").innerHTML = tablo(
     [{a: "Kod"}, {a: "Ürün"}, {a: "Birim"}, {a: "Fiyat (TL)", s: 1}, {a: "Stok", s: 1}, {a: ""}],
     liste.map(u => `<tr class="${u.aktif ? "" : "pasif"}"><td>${esc(u.kod)}</td>
-      <td>${esc(u.ad)}${u.aktif ? "" : ' <span class="rozet kirmizi">pasif</span>'}${u.es_anlamlilar ? `<div class="kalem">${esc(u.es_anlamlilar)}</div>` : ""}</td>
+      <td>${esc(u.ad)}${u.aktif ? "" : ' <span class="rozet kirmizi">pasif</span>'}${u.grup ? ` <span class="rozet">${esc(u.grup)}</span>` : ""}${u.es_anlamlilar ? `<div class="kalem">${esc(u.es_anlamlilar)}</div>` : ""}</td>
       <td>${esc(u.birim)}</td>
       <td class="sayi"><input class="hucre ${u.fiyat == null ? "eksik" : ""}" data-kod="${esc(u.kod)}" data-alan="fiyat" value="${sayiYaz(u.fiyat)}" placeholder="eksik" inputmode="decimal" aria-label="${esc(u.ad)} fiyatı"></td>
       <td class="sayi"><input class="hucre ${u.stok == null ? "eksik" : ""}" data-kod="${esc(u.kod)}" data-alan="stok" value="${sayiYaz(u.stok)}" placeholder="eksik" inputmode="decimal" aria-label="${esc(u.ad)} stoğu"></td>
@@ -837,6 +838,9 @@ function urunAc(u) {
   document.getElementById("u-fiyat").value = sayiYaz(u?.fiyat);
   document.getElementById("u-stok").value = sayiYaz(u?.stok);
   document.getElementById("u-es").value = u?.es_anlamlilar || "";
+  document.getElementById("u-grup").value = u?.grup || "";
+  document.getElementById("u-gruplar").innerHTML = [...new Set(URUNLER.map(x => x.grup).filter(Boolean))].sort((a, b) => a.localeCompare(b, "tr"))
+    .map(g => `<option value="${esc(g)}"></option>`).join("");
   document.getElementById("u-alt").innerHTML = `<option value="">Yok</option>` + URUNLER.filter(x => x.kod !== u?.kod)
     .map(x => `<option value="${esc(x.kod)}" ${u?.alternatif_kod === x.kod ? "selected" : ""}>${esc(x.ad)} (${esc(x.kod)})</option>`).join("");
   document.getElementById("u-aktif").value = u && !u.aktif ? "hayir" : "evet";
@@ -850,7 +854,7 @@ document.getElementById("y-urunler").addEventListener("click", e => {
 urunForm.addEventListener("submit", async e => {
   e.preventDefault();
   const g = {kod: document.getElementById("u-kod").value, ad: document.getElementById("u-ad").value, birim: document.getElementById("u-birim").value,
-    fiyat: document.getElementById("u-fiyat").value, stok: document.getElementById("u-stok").value, es_anlamlilar: document.getElementById("u-es").value,
+    fiyat: document.getElementById("u-fiyat").value, stok: document.getElementById("u-stok").value, es_anlamlilar: document.getElementById("u-es").value, grup: document.getElementById("u-grup").value,
     alternatif_kod: document.getElementById("u-alt").value, aktif: document.getElementById("u-aktif").value, eski_kod: duzenlenenKod};
   const {ok, v} = await jsonGonder("/panel/urunler", g);
   if (!ok) { formHatalari(urunForm, v?.hatalar || {genel: hataMetni(v)}); bildir(hataMetni(v), "hata"); return; }
