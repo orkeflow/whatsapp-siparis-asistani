@@ -189,7 +189,8 @@ def test_baslat_numara_iste_bagla_ve_dugmeyle_siparis(sistem):
     _kisi(sistem, 77, "+" + BAYI)
     assert sistem.depo.telegram_telefonu("77") == BAYI
     hos, menu = sistem.tg.mesajlar()[-2:]
-    assert "Yıldız Market" in hos["text"] and hos["reply_markup"] == {"remove_keyboard": True}
+    assert "Yıldız Market" in hos["text"] and hos["reply_markup"]["keyboard"] == [[{"text": "🏠 Menü"}]]
+    assert hos["reply_markup"]["is_persistent"] is True
     assert _veri(menu, "m:siparis") == "m:siparis"
 
     _dugme(sistem, 77, "m:siparis")
@@ -508,3 +509,19 @@ def test_rapor_eposta_dogrulama(sistem):
     assert "rapor_eposta" not in hata and temiz["rapor_kanali"] == "ikisi"
     temiz, _ = sistem.main.firma_dogrula({"rapor_kanali": "baska"})
     assert temiz["rapor_kanali"] == "telegram"
+
+
+def test_kalici_menu_dugmesi_ve_karar_mesajinda_yeni_siparis(bagli):
+    _metin(bagli, 77, "🏠 Menü")
+    m = bagli.tg.mesajlar()[-1]
+    assert m["text"].startswith("Yıldız Market") and _veri(m, "m:siparis")
+    s = _siparis_ver(bagli)
+    _personel_bas(bagli, 88, f"p:o:{s['siparis_no']}")
+    bayiye = [x for x in bagli.tg.mesajlar() if x["chat_id"] == "77"][-1]
+    assert s["siparis_no"] in bayiye["text"] and _veri(bayiye, "m:siparis") == "m:siparis"
+
+
+def test_baslat_kalici_klavyeyi_yeniden_kurar(bagli):
+    _metin(bagli, 77, "/start")
+    once, son = bagli.tg.mesajlar()[-2:]
+    assert once["reply_markup"].get("is_persistent") is True and _veri(son, "m:siparis")

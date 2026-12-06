@@ -97,6 +97,9 @@ def paylas_klavyesi() -> dict:
 
 
 KLAVYEYI_KALDIR = {"remove_keyboard": True}
+MENU_YAZISI = "🏠 Menü"
+# ekranın altında hep duran tek düğme: bayi hangi mesajın altında olursa olsun menüye döner
+KALICI_KLAVYE = {"keyboard": [[{"text": MENU_YAZISI}]], "resize_keyboard": True, "is_persistent": True}
 
 
 class TelegramGonderici:
@@ -169,6 +172,11 @@ def bot_bilgisi(anahtar: str) -> dict:
 def webhook_kur(anahtar: str, adres: str, gizli: str) -> None:
     _istek(anahtar, "setWebhook", {"url": adres, "secret_token": gizli, "allowed_updates": GUNCELLEME_TURLERI,
                                    "drop_pending_updates": True}, zaman=15)
+
+
+def komutlari_kur(anahtar: str) -> None:
+    """Telegram'ın "Menü" listesinde /start = Ana menü görünür."""
+    _istek(anahtar, "setMyCommands", {"commands": [{"command": "start", "description": "Ana menü"}]}, zaman=10)
 
 
 def webhook_kaldir(anahtar: str) -> None:

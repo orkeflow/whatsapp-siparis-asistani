@@ -240,7 +240,7 @@ class Postaci:
             if alici and tur in TOPTANCIYA:
                 sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, butonlar, ek=c.get("ozet")))
             elif alici and tur in DOGRUDAN:
-                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur))
+                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, butonlar))
             elif not alici:
                 tid = self.depo.taslak_ekle("eksik", c["metin"], tur, "alici_eksik", butonlar)
                 sonuc.append({"id": tid, "durum": "alici_eksik"})

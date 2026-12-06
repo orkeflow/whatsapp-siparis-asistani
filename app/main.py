@@ -903,7 +903,9 @@ def _telegram_isle(firma_id: str, m: dict) -> None:
                 g.sohbete_gonder(m["sohbet_id"], "Teşekkürler, numaranız eşleşti. Gün sonu raporu ve yeni sipariş bildirimleri "
                                                  "buraya gelecek.", telegram.KLAVYEYI_KALDIR)
                 return
-            g.sohbete_gonder(m["sohbet_id"], f"Teşekkürler, {bayi['bayi_adi']}. Numaranız eşleşti.", telegram.KLAVYEYI_KALDIR)
+            g.sohbete_gonder(m["sohbet_id"], f"Teşekkürler, {bayi['bayi_adi']}. Numaranız eşleşti.\n\n"
+                                             f"Ekranın altındaki \"{telegram.MENU_YAZISI}\" düğmesi her zaman sizi menüye getirir.",
+                             telegram.KALICI_KLAVYE)
             _ekrani_gonder(g, m["sohbet_id"], Menu(b.asistan).ana(numara, "Siparişlerinizi buradan düğmelerle verebilirsiniz."))
             return
         if not tel:
@@ -921,7 +923,11 @@ def _telegram_isle(firma_id: str, m: dict) -> None:
         if m["tur"] != "interactive":
             # düğmeli akış: yazı, fotoğraf ya da ses işlenmez, menü yeniden gösterilir
             if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
-                onek = "" if m["tur"] == "baslat" else "Siparişleri düğmelerle alıyoruz. Lütfen aşağıdan seçin."
+                if m["tur"] == "baslat":   # alttaki kalıcı menü düğmesi yeniden kurulur
+                    g.sohbete_gonder(m["sohbet_id"], f"Menüye her zaman alttaki \"{telegram.MENU_YAZISI}\" düğmesiyle dönebilirsiniz.",
+                                     telegram.KALICI_KLAVYE)
+                menu_dugmesi = m["tur"] == "baslat" or (m.get("metin") or "").strip() == telegram.MENU_YAZISI
+                onek = "" if menu_dugmesi else "Siparişleri düğmelerle alıyoruz. Lütfen aşağıdan seçin."
                 _ekrani_gonder(g, m["sohbet_id"], menu.ana(tel, onek))
             return
         if m["metin"].startswith("m:"):
@@ -1428,7 +1434,9 @@ def _karar_ver(depo, katalog, postaci, siparis_no: str, karar: str, sebep: str, 
         metin = katalog.mesaj("personel_onayladi", siparis_no=siparis_no, kalemler=kalemler, toplam=para(s["toplam"]))
     else:
         metin = katalog.mesaj("personel_reddetti", siparis_no=siparis_no, sebep=sebep)
-    gonderim = postaci.ilet([{"alici": s["telefon"], "metin": metin, "tur": "personel_karari"}])
+    # Telegram'da mesajın altında yeni sipariş ve menü düğmeleri (WhatsApp'ta satır düğmeleri yok sayılır)
+    menu = {"satirlar": [[{"id": "m:siparis", "baslik": "🛒 Yeni sipariş"}, {"id": "m:ana", "baslik": "🏠 Ana menü"}]]}
+    gonderim = postaci.ilet([{"alici": s["telefon"], "metin": metin, "tur": "personel_karari", "butonlar": menu}])
     depo.log("siparis_karar", {"siparis_no": siparis_no, "rol": kim}, {"karar": karar, "sebep": sebep, "gonderim": gonderim})
     return {"siparis_no": siparis_no, "durum": "hazirlaniyor" if karar == "onay" else "iptal", "gonderim": gonderim}, None, 200
 
@@ -1992,6 +2000,10 @@ async def yonetim_telegram_bagla(firma_id: str, request: Request, kul: dict = De
     except Exception as e:
         kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"webhook kurulamadı: {type(e).__name__}: {e}")
         return JSONResponse({"hata": "Botun mesaj adresi kurulamadı. Biraz sonra tekrar deneyin."}, status_code=502)
+    try:
+        telegram.komutlari_kur(anahtar)
+    except Exception as e:  # yalnız Telegram'ın menü listesi; bağlantıyı engellemez
+        kok_depo.log("telegram_bagla", {"firma": f["id"]}, None, hata=f"komutlar kurulamadı: {type(e).__name__}")
     kok_depo.firma_guncelle(f["id"], kanal="telegram", telegram_bot_adi=ad, telegram_bot_gizli=kasa.sifrele({"t": anahtar}),
                             telegram_anahtar=gizli)
     baglamlar.unut(f["id"])
