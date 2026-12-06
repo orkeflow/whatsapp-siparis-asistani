@@ -3,7 +3,7 @@
 Beş dakikada bir (ve açılışta) kontrol eder, basit sorunları kendisi düzeltir, gerisini Telegram'dan sade dille
 haber verir. Programın koduna dokunmaz, yapay zeka çağırmaz, GitHub'a gitmez.
 
-- Kontroller: veritabanı, firmaların WhatsApp bağlantısı, firma eksikleri (boş fiyat/stok, geçersiz rapor numarası,
+- Kontroller: veritabanı, firmaların mesaj hattı (Telegram botu ya da WhatsApp), firma eksikleri (boş fiyat/stok, geçersiz rapor numarası,
   24 saat penceresi kapalı alıcıya gidemeyen mesaj, onay modunda uzun bekleyen taslak), kaçan gün sonu raporu,
   sistem kaydına düşen hatalar, hata yüzünden cevapsız kalan bayi mesajları.
 - Sınıflar (kuralla): gecici_dis (dış servis/bağlantı), firma_eksigi (firmanın düzelteceği), kod_hatasi (geri kalan),
@@ -88,7 +88,7 @@ NEREDE = {"mesaj_isle": "bayi mesajını işlerken", "icmal": "gün sonu raporun
 def _sade(sinif: str, nerede: str) -> str:
     yer = NEREDE.get(nerede) or (f"'{nerede}' adımında" if nerede else "sunucuda")
     if sinif == "gecici_dis":
-        return f"WhatsApp ya da yapay zeka servisi üç denemede de cevap vermedi ({yer})."
+        return f"Mesaj (Telegram/WhatsApp) ya da yapay zeka servisi üç denemede de cevap vermedi ({yer})."
     if sinif == "firma_eksigi":
         return f"Alıcı son 24 saatte yazmadığı için mesaj gönderilemedi ({yer})."
     return f"Programda beklenmeyen bir hata oldu ({yer})."

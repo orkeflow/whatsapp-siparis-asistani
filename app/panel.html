@@ -145,6 +145,7 @@
   .bant.uyari { background: var(--uyari-acik); color: var(--uyari); }
   .wa-hat { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
   .wa-hat p { margin: 0; color: var(--soluk); font-size: 13.5px; max-width: 640px; }
+  .wa-hat p a { color: var(--vurgu); font-weight: 600; }
   /* kaydetme sonucu: sağ altta bilgi kutusu (açık pencere varsa onun içine taşınır, arkada kalmaz) */
   #bildirimler { position: fixed; right: 20px; bottom: 20px; z-index: 100; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
     width: min(380px, calc(100vw - 32px)); pointer-events: none; margin: 0; }
@@ -183,7 +184,7 @@
       <div class="alan tam" data-alan="firma_adi"><label for="f-firma_adi">Firma adı *</label><input id="f-firma_adi" name="firma_adi" maxlength="80" autocomplete="organization" required><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="yetkili_adi"><label for="f-yetkili_adi">Yetkili adı</label><input id="f-yetkili_adi" name="yetkili_adi" maxlength="80" autocomplete="name"><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="firma_telefon"><label for="f-firma_telefon">İletişim telefonu</label><input id="f-firma_telefon" name="firma_telefon" type="tel" inputmode="tel" placeholder="05XX XXX XX XX"><small>Bayilere gerektiğinde verilecek numara</small><div class="hata-yazi"></div></div>
-      <div class="alan tam" data-alan="toptanci_telefon"><label for="f-toptanci_telefon">Gün sonu raporunun gideceği WhatsApp numarası *</label><input id="f-toptanci_telefon" name="toptanci_telefon" type="tel" inputmode="tel" placeholder="05XX XXX XX XX" required><small>Her akşam gün sonu raporu bu numaraya gider</small><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="toptanci_telefon"><label for="f-toptanci_telefon">Gün sonu raporunun gideceği telefon numarası *</label><input id="f-toptanci_telefon" name="toptanci_telefon" type="tel" inputmode="tel" placeholder="05XX XXX XX XX" required><small>Her akşam gün sonu raporu bu kişiye gider. Kişi sipariş botunu bir kez açıp numarasını paylaşmalı.</small><div class="hata-yazi"></div></div>
       <div class="alan tam" data-alan="calisma_gunleri"><label>Çalışma günleri *</label>
         <div class="gunler" id="f-gunler"></div><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="calisma_baslangic"><label for="f-calisma_baslangic">Mesai başlangıcı *</label><input id="f-calisma_baslangic" name="calisma_baslangic" type="time" required><div class="hata-yazi"></div></div>
@@ -209,7 +210,7 @@
   </section>
 
   <section id="wa-kutu" hidden>
-    <h2>WhatsApp hattınız</h2>
+    <h2 id="wa-baslik">Telegram botunuz</h2>
     <div class="wa-hat"><p id="wa-yazi"></p><span class="eylem" id="wa-dugmeler"></span></div>
   </section>
 
@@ -317,7 +318,7 @@
     <h2 id="bayi-baslik">Bayi</h2>
     <div class="alanlar">
       <div class="alan tam" data-alan="bayi_adi"><label for="b-ad">Bayi adı *</label><input id="b-ad" maxlength="100"><div class="hata-yazi"></div></div>
-      <div class="alan" data-alan="telefon"><label for="b-tel">WhatsApp numarası *</label><input id="b-tel" type="tel" inputmode="tel" placeholder="05XX XXX XX XX"><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="telefon"><label for="b-tel">Telefon numarası *</label><input id="b-tel" type="tel" inputmode="tel" placeholder="05XX XXX XX XX"><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="iskonto_orani"><label for="b-isk">İskonto (%)</label><input id="b-isk" inputmode="decimal" placeholder="0"><div class="hata-yazi"></div></div>
       <div class="alan tam" data-alan="aktif"><label for="b-aktif">Durum</label><select id="b-aktif"><option value="evet">Aktif, sipariş verebilir</option><option value="hayir">Pasif, sipariş veremez</option></select><div class="hata-yazi"></div></div>
     </div>
@@ -345,7 +346,7 @@
 <dialog id="duzelt-penceresi" aria-labelledby="duzelt-baslik">
   <form id="duzelt-formu" novalidate>
     <h2 id="duzelt-baslik">Miktarı düzelt: <span id="duzelt-no"></span></h2>
-    <p class="aciklama">Yeni miktarları yazın. 0 yazdığınız kalem siparişten çıkar. Toplam ve stok kendiliğinden güncellenir. Siparişi onayladığınızda bayi yaptığınız değişikliği WhatsApp'tan görür.</p>
+    <p class="aciklama">Yeni miktarları yazın. 0 yazdığınız kalem siparişten çıkar. Toplam ve stok kendiliğinden güncellenir. Siparişi onayladığınızda bayi yaptığınız değişikliği mesajla görür.</p>
     <div class="alanlar" id="duzelt-kalemler"></div>
     <div class="genel-hata" data-genel role="alert"></div>
     <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Kaydet</button></div>
@@ -355,7 +356,7 @@
 <dialog id="ret-penceresi" aria-labelledby="ret-baslik">
   <form id="ret-formu" novalidate>
     <h2 id="ret-baslik">Siparişi reddet: <span id="ret-no"></span></h2>
-    <p class="aciklama">Sipariş iptal edilir, ürünler stoğa geri eklenir. Yazdığınız sebep bayiye WhatsApp'tan gider.</p>
+    <p class="aciklama">Sipariş iptal edilir, ürünler stoğa geri eklenir. Yazdığınız sebep bayiye mesajla gider.</p>
     <div class="alanlar">
       <div class="alan tam" data-alan="sebep"><label for="ret-sebep">Bayiye gidecek sebep *</label><textarea id="ret-sebep" rows="3" maxlength="300" placeholder="Örnek: 500 koli yazılmış, 50 koli mi olacaktı? Düzeltip yeniden gönderebilirsiniz."></textarea><div class="hata-yazi"></div></div>
     </div>
@@ -437,7 +438,7 @@ async function yukle() {
       `<span>${esc(v.zaman)}</span>` +
       `<span class="rozet ${v.mesai ? "" : "uyari"}">${v.mesai ? "Çalışma saatinde" : "Çalışma saati dışında"}</span>` +
       `<span class="rozet ${v.gonderim_modu === "onay" ? "uyari" : ""}">${v.gonderim_modu === "onay" ? "Mesajlar onayla gider" : "Mesajlar otomatik gider"}</span>` +
-      `<span class="rozet ${v.whatsapp ? "" : "kirmizi"}">${v.whatsapp ? "WhatsApp bağlı" : "WhatsApp bağlı değil"}</span>`;
+      `<span class="rozet ${v.whatsapp ? "" : "kirmizi"}">${v.whatsapp ? "Mesaj hattı bağlı" : "Mesaj hattı bağlı değil"}</span>`;
     document.getElementById("k-siparis").textContent = v.ozet.siparis;
     document.getElementById("k-tutar").textContent = TL(v.ozet.tutar);
     document.getElementById("k-bekleyen").textContent = v.ozet.bekleyen;
@@ -477,7 +478,7 @@ async function yukle() {
       : `<div class="bos">Gönderilmeyi bekleyen mesaj yok.</div>`;
 
     abonelikGoster(v.abonelik);
-    whatsappGoster(v.whatsapp_hat);
+    if (v.kanal === "telegram") telegramGoster(v.telegram_hat); else whatsappGoster(v.whatsapp_hat);
     uyarilariGoster(v.uyarilar || []);
 
     document.getElementById("hatalar").innerHTML = tablo(
@@ -540,10 +541,37 @@ document.getElementById("uyarilar").addEventListener("click", e => {
   if (hedef) hedef.scrollIntoView({behavior: "smooth", block: "start"});
 });
 
+function telegramGoster(t) {
+  const kutu = document.getElementById("wa-kutu");
+  if (!t) { kutu.hidden = true; return; }
+  kutu.hidden = false;
+  document.getElementById("wa-baslik").textContent = "Telegram botunuz";
+  const yazi = document.getElementById("wa-yazi"), dugmeler = document.getElementById("wa-dugmeler");
+  if (!t.bagli) {
+    yazi.textContent = "Sipariş botunuz henüz kurulmadı. Kurulumu Orkeflow ekibi yapar; hazır olunca burada botunuzun bağlantısı görünür.";
+    dugmeler.innerHTML = '<span class="rozet uyari">Kurulum bekleniyor</span>';
+    return;
+  }
+  const davet = `Siparişlerinizi artık Telegram'dan verebilirsiniz.
+1) Şu bağlantıyı açın: ${t.link}
+2) "Başlat" düğmesine basın.
+3) "Numaramı paylaş" düğmesine basın. Sonra siparişinizi yazmanız yeterli.`;
+  yazi.innerHTML = `Bayileriniz siparişi <a href="${esc(t.link)}" target="_blank" rel="noopener">@${esc(t.bot)}</a> botuna yazar. ` +
+    `Botu başlatan bayi: <b>${t.bagli_bayi ?? 0} / ${t.bayi ?? 0}</b>. ` +
+    (t.rapor_bagli ? "Gün sonu raporunun alıcısı bağlı." : "<b>Gün sonu raporunun alıcısı botu henüz başlatmadı.</b>") +
+    ` Bayilerinize göndermek için hazır mesajı kopyalayın.`;
+  dugmeler.innerHTML = '<button class="ana" id="tg-kopyala">Bayilere gönderilecek mesajı kopyala</button>';
+  document.getElementById("tg-kopyala").onclick = async e => {
+    try { await navigator.clipboard.writeText(davet); e.target.textContent = "Kopyalandı"; }
+    catch { prompt("Mesajı kopyalayın:", davet); }
+  };
+}
+
 function whatsappGoster(w) {
   const kutu = document.getElementById("wa-kutu");
   if (!w) { kutu.hidden = true; return; }
   kutu.hidden = false;
+  document.getElementById("wa-baslik").textContent = "WhatsApp hattınız";
   const yazi = document.getElementById("wa-yazi"), dugmeler = document.getElementById("wa-dugmeler");
   if (w.bagli && w.baglanti === "koptu" && !w.test_firmasi) {
     yazi.textContent = WA_NOT || `${w.numara ? w.numara + " numaranızın" : "Numaranızın"} bağlantısı koptu. Asistan şu an mesajlara cevap veremiyor. "Yeniden bağla" düğmesine basıp aynı numarayla bağlantıyı yenileyin.`;
@@ -836,8 +864,9 @@ async function bayiYukle() { const {v} = await istek("/panel/bayiler"); BAYILER 
 function bayiCiz() {
   const q = document.getElementById("b-ara").value.trim();
   const liste = BAYILER.filter(b => !q || ara(b.bayi_adi + " " + b.telefon + " " + telGoster(b.telefon), q));
-  document.getElementById("y-bayiler").innerHTML = tablo([{a: "Bayi"}, {a: "WhatsApp"}, {a: "İskonto", s: 1}, {a: "Durum"}, {a: ""}],
+  document.getElementById("y-bayiler").innerHTML = tablo([{a: "Bayi"}, {a: "Telefon"}, {a: "Telegram"}, {a: "İskonto", s: 1}, {a: "Durum"}, {a: ""}],
     liste.map(b => `<tr class="${b.aktif ? "" : "pasif"}"><td>${esc(b.bayi_adi)}</td><td>${esc(telGoster(b.telefon))}</td>
+      <td>${b.telegram ? '<span class="rozet">Bağlandı</span>' : '<span class="kucuk">Henüz başlatmadı</span>'}</td>
       <td class="sayi">%${esc(sayiYaz(b.iskonto_orani))}</td><td>${b.aktif ? "Aktif" : '<span class="rozet kirmizi">Pasif</span>'}</td>
       <td><button data-bayi-duzenle="${esc(b.telefon)}">Düzenle</button></td></tr>`),
     q ? "Aramaya uyan bayi yok." : "Henüz bayi yok. \"Yeni bayi\" ya da \"Excel'den yükle\" ile başlayın.");

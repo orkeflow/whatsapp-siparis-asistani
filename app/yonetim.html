@@ -136,9 +136,11 @@
   </section>
   <section>
     <h2>Sistem</h2>
+    <details><summary>Eski kanal: WhatsApp (Kapso)</summary>
     <p class="kucuk">Kapso bağlantı haberleri: müşteri numarasını bağlayınca, numara kopunca ya da yeniden bağlanınca Kapso sisteme haber verir ve numara firmaya kendiliğinden bağlanır.
       Bir kez açılır; yeniden basmak yeni kayıt açmaz.</p>
     <div class="eylemler"><button type="button" id="kapso-olay">Kapso bağlantı haberlerini aç</button></div>
+    </details>
   </section>
   <section>
     <h2>Teknisyen <span class="kucuk" id="tk-durum"></span></h2>
@@ -173,6 +175,24 @@
     <div class="alan" data-alan="eposta"><label for="kp-eposta">E-posta</label><input id="kp-eposta" type="email" maxlength="254" required autocomplete="off"><div class="hata-yazi"></div></div>
     <div class="genel-hata" role="alert"></div>
     <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana">Ekle</button></div>
+  </form>
+</dialog>
+
+<dialog id="telegram-penceresi" aria-labelledby="tp-baslik">
+  <form id="telegram-formu" method="dialog" novalidate>
+    <h2 id="tp-baslik">Telegram Botu</h2>
+    <div id="tp-durum"></div>
+    <ol class="kucuk" id="tp-adimlar">
+      <li>Telegram'da <b>@BotFather</b> ile konuşma açın, <code>/newbot</code> yazın.</li>
+      <li>Bota firmanın adını verin (ör. Güneş Gıda Sipariş), sonra <code>_bot</code> ile biten bir kullanıcı adı seçin.</li>
+      <li>BotFather'ın verdiği anahtarı (123456789:AA... biçiminde) aşağıya yapıştırın.</li>
+    </ol>
+    <div class="alan" data-alan="anahtar"><label for="tp-anahtar">Bot anahtarı</label>
+      <input id="tp-anahtar" type="password" autocomplete="off" spellcheck="false" maxlength="80">
+      <small>Anahtar şifreli saklanır, bir daha ekranda görünmez.</small><div class="hata-yazi"></div></div>
+    <div class="genel-hata" role="alert"></div>
+    <div class="dugmeler"><button type="button" class="tehlike" id="tp-kaldir">Botu Kaldır</button>
+      <button type="button" data-kapat>Kapat</button><button type="submit" class="ana">Botu Bağla</button></div>
   </form>
 </dialog>
 
@@ -249,7 +269,7 @@ async function yukle() {
   document.getElementById("yonetici").textContent = v.yonetici + (v.eposta_hazir ? "" : " · e-posta gönderimi kapalı");
   const aktif = FIRMALAR.filter(f => f.durum === "aktif"), plan = p => FIRMALAR.filter(f => f.abonelik && f.abonelik.plan === p);
   document.getElementById("kpi").innerHTML = [
-    ["Firma", FIRMALAR.length], ["Aktif", aktif.length], ["Numarası bağlı", FIRMALAR.filter(f => f.kapso_numara_id).length],
+    ["Firma", FIRMALAR.length], ["Aktif", aktif.length], ["Hattı bağlı", FIRMALAR.filter(f => (f.kanal || "telegram") === "telegram" ? (f.telegram || {}).bagli : f.kapso_numara_id).length],
     ["Denemede", plan("deneme").filter(f => f.abonelik.aktif).length], ["Deneme bekleyen", plan("baslamadi").length],
     ["Süresi biten", FIRMALAR.filter(f => f.abonelik && f.abonelik.plan !== "baslamadi" && !f.abonelik.aktif).length],
     ["Bugünkü sipariş", FIRMALAR.reduce((t, f) => t + (f.bugun_siparis || 0), 0)]
@@ -310,7 +330,7 @@ function planBilgisi(f) {
 }
 
 function firmaKarti(f) {
-  const w = f.whatsapp || {}, a = f.abonelik || {};
+  const w = f.whatsapp || {}, a = f.abonelik || {}, t = f.telegram || {}, tg = (f.kanal || "telegram") === "telegram";
   const tur = {coexistence: "uygulamayla birlikte", dedicated: "ayrı numara", sandbox: "deneme hattı"}[w.tur] || "";
   const [wa, waRenk] = !f.kapso_numara_id ? [w.link_uretildi ? "Bağlı değil · link açıldı" : "Bağlı değil", "uyari"]
     : w.baglanti === "koptu" ? ["Bağlantı koptu", "kirmizi"] : ["Bağlı" + (tur ? " · " + tur : ""), "iyi"];
@@ -331,8 +351,10 @@ function firmaKarti(f) {
     <div class="bas"><span><button type="button" class="firma-adi" data-eylem="gec" title="Bu firmanın paneline geç">${esc(f.ad)}</button> <code>${esc(f.id)}</code></span>
       <span class="bilgiler">${durum}</span></div>
     <dl class="ozet">
-      ${bilgi("WhatsApp", esc(wa), waRenk)}
-      ${bilgi("Numara", esc(w.numara || "-"), w.numara ? "" : "soluk")}
+      ${tg ? bilgi("Telegram botu", t.bagli ? esc("@" + t.bot) : "Bağlı değil", t.bagli ? "iyi" : "uyari")
+           : bilgi("WhatsApp (eski kanal)", esc(wa), waRenk)}
+      ${tg ? (t.bagli ? bilgi("Botu başlatan", `${t.bagli_bayi ?? "?"} / ${t.bayi ?? "?"} bayi${t.rapor_bagli ? " · rapor alıcısı ✓" : ""}`) : "")
+           : bilgi("Numara", esc(w.numara || "-"), w.numara ? "" : "soluk")}
       ${bilgi("Deneme", esc(deneme), denemeRenk)}
       ${aralik ? bilgi(a.plan === "deneme" ? "Başlangıç → bitiş" : "Süre", esc(aralik)) : ""}
       ${kalan ? bilgi("Kalan", esc(kalan)) : ""}
@@ -340,7 +362,8 @@ function firmaKarti(f) {
       ${bilgi("Bugün", `${f.bugun_siparis ?? "?"} sipariş`)}
     </dl>
     <div class="eylemler">
-      <button type="button" class="ana" data-eylem="whatsapp">WhatsApp Bağlantısını Yönet</button>
+      ${tg ? `<button type="button" class="ana" data-eylem="telegram">${t.bagli ? "Telegram Botunu Yönet" : "Telegram Botu Bağla"}</button>`
+           : `<button type="button" class="ana" data-eylem="whatsapp">WhatsApp Bağlantısını Yönet</button>`}
       <button type="button" data-eylem="deneme"${neden ? ` disabled title="${esc(neden)}"` : ""}>14 Günlük Denemeyi Başlat</button>
       <button type="button" data-eylem="kullanici">Kullanıcı Ekle</button>
       ${neden && a.plan === "deneme" ? `<span class="neden">${esc(neden)}</span>` : ""}
@@ -349,6 +372,11 @@ function firmaKarti(f) {
     <div class="ek">
       ${w.test_firmasi ? "" : `<details><summary>Diğer</summary><div class="eylemler">
         <button type="button" data-eylem="abonelik">Ücretli üyelik başlat</button></div></details>`}
+      <details><summary>Eski kanal: WhatsApp (kenarda)</summary><div class="eylemler">
+        <span class="kucuk">${tg ? "Firma Telegram kullanıyor. WhatsApp kodu kenarda duruyor; gerekirse geri açılır." : "Firma şu an WhatsApp kullanıyor."}</span>
+        ${tg ? `<button type="button" data-eylem="kanal" data-kanal="whatsapp">WhatsApp'a geç</button>`
+             : `<button type="button" data-eylem="kanal" data-kanal="telegram">Telegram'a geç</button>`}
+        ${tg ? `<button type="button" data-eylem="whatsapp">WhatsApp Bağlantısını Yönet</button>` : ""}</div></details>
       <details class="tehlikeli"><summary>Tehlikeli işlemler</summary><div class="eylemler">
         <button type="button" data-eylem="durum" class="${f.durum === "aktif" ? "tehlike" : ""}">${f.durum === "aktif" ? "Firmayı Durdur" : "Firmayı Aç"}</button>
         ${w.test_firmasi ? "" : `<button type="button" class="sil" data-eylem="sil">${COP}Firma Sil</button>`}
@@ -610,6 +638,31 @@ document.getElementById("kapso-olay").addEventListener("click", async e => {
   finally { e.target.disabled = false; }
 });
 
+// Telegram botu
+const tp = document.getElementById("telegram-penceresi"), tf = document.getElementById("telegram-formu");
+function telegramAc(f) {
+  tf.reset(); formHatalari(tf);
+  const t = f.telegram || {};
+  document.getElementById("tp-baslik").textContent = f.ad + " · Telegram botu";
+  document.getElementById("tp-durum").innerHTML = t.bagli
+    ? `<p>Bağlı bot: <a href="${esc(t.link)}" target="_blank" rel="noopener">@${esc(t.bot)}</a>. Yeni anahtar yapıştırırsanız bot değişir.</p>`
+    : "<p>Firmanın henüz botu yok. Bayiler siparişi bu bota yazacak.</p>";
+  document.getElementById("tp-kaldir").style.display = t.bagli ? "" : "none";
+  tp.showModal();
+}
+tf.addEventListener("submit", async e => {
+  e.preventDefault();
+  const dugme = tf.querySelector("button[type=submit]"); dugme.disabled = true;
+  try {
+    await istek(yol("/telegram"), {anahtar: document.getElementById("tp-anahtar").value});
+    tf.reset(); tp.close(); await yukle();
+  } catch (h) { formHatalari(tf, h); } finally { dugme.disabled = false; }
+});
+document.getElementById("tp-kaldir").addEventListener("click", async () => {
+  if (!confirm("Bot kaldırılınca bayilerin mesajları sisteme gelmez. Emin misiniz?")) return;
+  try { await istek(yol("/telegram/kaldir"), {}); tp.close(); await yukle(); } catch (h) { formHatalari(tf, h); }
+});
+
 // firma kartındaki düğmeler
 document.getElementById("liste").addEventListener("click", async e => {
   const b = e.target.closest("button[data-eylem]");
@@ -621,6 +674,11 @@ document.getElementById("liste").addEventListener("click", async e => {
     if (eylem === "gec") {
       const v = await istek(yol("/gec"), {});
       location.href = v.git;
+    } else if (eylem === "telegram") {
+      telegramAc(f);
+    } else if (eylem === "kanal") {
+      if (!confirm(`${f.ad} firmasının mesaj kanalı ${b.dataset.kanal === "telegram" ? "Telegram" : "WhatsApp"} olacak. Emin misiniz?`)) return;
+      await istek(yol("/kanal"), {kanal: b.dataset.kanal}); await yukle();
     } else if (eylem === "whatsapp") {
       document.getElementById("wp-baslik").textContent = f.ad + " · WhatsApp bağlantısı";
       document.getElementById("wp-govde").innerHTML = "<p>Yükleniyor...</p>";

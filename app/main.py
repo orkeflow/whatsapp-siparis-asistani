@@ -1,4 +1,4 @@
-"""Sunucu: WhatsApp webhook'u, test ucu, panel, yönetim ve gün sonu icmali zamanlayıcısı.
+"""Sunucu: Telegram ve (kenardaki) WhatsApp webhook'ları, test ucu, panel, yönetim ve gün sonu icmali zamanlayıcısı.
 
 İki modda çalışır:
 - tek firma (COK_FIRMA boş; demo ve deneme): bütün veri 'varsayilan' firmasında, giriş iki ortak şifreyle.
@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
 import json
 import os
@@ -176,7 +178,7 @@ async def omur(app: FastAPI):
     zamanlayici.shutdown(wait=False)
 
 
-app = FastAPI(title="WhatsApp Sipariş Asistanı", lifespan=omur, docs_url=None, redoc_url=None)
+app = FastAPI(title="Tezgah Yazılı Sipariş", lifespan=omur, docs_url=None, redoc_url=None)
 guvenlik = HTTPBasic(auto_error=False)
 
 
@@ -741,6 +743,12 @@ async def kapso_webhook(request: Request, arka: BackgroundTasks):
 TELEGRAM_ANAHTARI = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
 
 
+def _telegram_basligi(anahtar: str) -> str:
+    """Telegram'ın her istekte yolladığı gizli başlık. Adresteki anahtardan sunucunun şifreleme anahtarıyla türetilir:
+    adres bir logda görünse bile başlık tahmin edilemez. Veritabanında saklanmaz."""
+    return hmac.new(ayar.SIFRELEME_ANAHTARI.encode(), f"telegram:{anahtar}".encode(), hashlib.sha256).hexdigest()
+
+
 @app.post("/webhook/telegram/{anahtar}")
 async def telegram_webhook(anahtar: str, request: Request, arka: BackgroundTasks):
     """Firmanın botuna gelen güncelleme. Adres firmaya özel gizli anahtarı taşır; Telegram aynı anahtarı başlıkta da yollar."""
@@ -748,7 +756,7 @@ async def telegram_webhook(anahtar: str, request: Request, arka: BackgroundTasks
         raise HTTPException(404)
     f = kok_depo.firma_telegramdan(anahtar) if TELEGRAM_ANAHTARI.match(anahtar) else None
     baslik = request.headers.get("x-telegram-bot-api-secret-token") or ""
-    if not f or not secrets.compare_digest(baslik.encode(), anahtar.encode()):
+    if not f or not secrets.compare_digest(baslik.encode(), _telegram_basligi(anahtar).encode()):
         kok_depo.log("telegram_imza", None, None, hata="bilinmeyen adres ya da gizli başlık tutmadı")
         raise HTTPException(403, "geçersiz")
     try:
@@ -962,6 +970,8 @@ def panel_veri(er: Erisim = Depends(panel_yetki)):
         "cok_firma": COK, "yonetim": er.orkeflow, "kullanici": (er.kullanici or {}).get("eposta", ""),
         "abonelik": _abonelik(_er_firmasi(er)) if COK else None,
         "whatsapp_hat": _whatsapp_durumu(_er_firmasi(er)) if COK else None,
+        "kanal": (_er_firmasi(er).get("kanal") or "telegram") if COK else "whatsapp",
+        "telegram_hat": _telegram_durumu(_er_firmasi(er)) if COK else None,
         "ozet": {"siparis": len(bugun), "tutar": round(sum(s["toplam"] for s in bugun if not s["durum"].startswith("iptal")), 2),
                  "bekleyen": len(bekleyen), "stok_yok": len(stok_yok)},
         "siparisler": bugun, "bekleyen": bekleyen, "stok_yok": stok_yok,
@@ -1400,7 +1410,8 @@ async def urun_excel_yukle(request: Request, er: Erisim = Depends(panel_yetki)):
 
 @app.get("/panel/bayiler")
 def bayi_listesi(er: Erisim = Depends(panel_yetki)):
-    return {"bayiler": er.depo.bayiler()}
+    bagli = er.depo.telegram_telefonlari()
+    return {"bayiler": [{**b, "telegram": b["telefon"] in bagli} for b in er.depo.bayiler()]}
 
 
 @app.post("/panel/bayiler")
@@ -1842,7 +1853,7 @@ async def yonetim_telegram_bagla(firma_id: str, request: Request, kul: dict = De
     gizli = f.get("telegram_anahtar") or secrets.token_urlsafe(32)
     adres = f"{ayar.PANEL_ADRESI or str(request.base_url).rstrip('/')}/webhook/telegram/{gizli}"
     try:
-        telegram.webhook_kur(anahtar, adres, gizli)
+        telegram.webhook_kur(anahtar, adres, _telegram_basligi(gizli))
     except Exception as e:
         kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"webhook kurulamadı: {type(e).__name__}: {e}")
         return JSONResponse({"hata": "Botun mesaj adresi kurulamadı. Biraz sonra tekrar deneyin."}, status_code=502)

@@ -75,7 +75,7 @@ def _gizli(s):
 def _yolla(s, guncelleme, gizli=None):
     g = gizli or _gizli(s)
     c = TestClient(s.main.app, base_url="https://test")
-    return c.post(f"/webhook/telegram/{g}", json=guncelleme, headers={"X-Telegram-Bot-Api-Secret-Token": g})
+    return c.post(f"/webhook/telegram/{g}", json=guncelleme, headers={"X-Telegram-Bot-Api-Secret-Token": s.main._telegram_basligi(g)})
 
 
 _uid = iter(range(1, 10_000))
@@ -107,7 +107,8 @@ def test_bot_baglanir_anahtar_sifreli_saklanir_ve_cevapta_yok(sistem):
     assert ANAHTAR not in (f["telegram_bot_gizli"] or "") and f["telegram_anahtar"]
     kur = [g for _, y, g in sistem.tg.cagrilar if y == "setWebhook"][0]
     assert kur["url"] == f"https://test/webhook/telegram/{f['telegram_anahtar']}"
-    assert kur["secret_token"] == f["telegram_anahtar"]
+    assert kur["secret_token"] == sistem.main._telegram_basligi(f["telegram_anahtar"])
+    assert kur["secret_token"] != f["telegram_anahtar"]   # adres bilinse de başlık bilinmez
     loglar = json.dumps(sistem.main.kok_depo._calistir("SELECT * FROM islem_log", getir="hepsi"), default=str)
     assert ANAHTAR not in loglar
 
@@ -139,6 +140,8 @@ def test_yanlis_gizli_baslik_403(sistem):
     c = TestClient(sistem.main.app, base_url="https://test")
     assert c.post(f"/webhook/telegram/{g}", json={}, headers={"X-Telegram-Bot-Api-Secret-Token": "baska"}).status_code == 403
     assert c.post(f"/webhook/telegram/{g}", json={}).status_code == 403
+    # adresteki anahtarı başlık olarak yollamak yetmez
+    assert c.post(f"/webhook/telegram/{g}", json={}, headers={"X-Telegram-Bot-Api-Secret-Token": g}).status_code == 403
     assert c.post("/webhook/telegram/" + "a" * 43, json={}, headers={"X-Telegram-Bot-Api-Secret-Token": "a" * 43}).status_code == 403
 
 
@@ -238,8 +241,9 @@ def test_klavye_ve_bolme():
     from app import telegram
     k = telegram.klavye({"tur": "dugme", "secenekler": [{"id": "onay:ab", "baslik": "Onayla"}, {"id": "iptal:ab", "baslik": "İptal"}]})
     assert k == {"inline_keyboard": [[{"text": "Onayla", "callback_data": "onay:ab"}, {"text": "İptal", "callback_data": "iptal:ab"}]]}
-    l = telegram.klavye({"tur": "liste", "secenekler": [{"id": "1", "baslik": "Yağ 5 L", "aciklama": "koli"}, {"id": "2", "baslik": "Yağ 1 L"}]})
-    assert l["inline_keyboard"] == [[{"text": "Yağ 5 L · koli", "callback_data": "1"}], [{"text": "Yağ 1 L", "callback_data": "2"}]]
+    l = telegram.klavye({"tur": "liste", "secenekler": [{"id": "1", "baslik": "1) Ayçiçek Yağı 1 L (ko…", "aciklama": "Ayçiçek Yağı 1 L (koli)"},
+                                                       {"id": "0", "baslik": "0) Bu kalemi çıkar"}]})
+    assert l["inline_keyboard"] == [[{"text": "1) Ayçiçek Yağı 1 L (koli)", "callback_data": "1"}], [{"text": "0) Bu kalemi çıkar", "callback_data": "0"}]]
     assert telegram.klavye({"secenekler": [{"id": "x" * 65, "baslik": "uzun"}]}) is None
     parcalar = telegram.parcala(("satır\n" * 2000))
     assert len(parcalar) > 1 and all(len(p) <= telegram.METIN_SINIRI for p in parcalar)

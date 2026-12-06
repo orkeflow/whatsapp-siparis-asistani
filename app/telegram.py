@@ -74,8 +74,9 @@ def klavye(butonlar: dict | None) -> dict | None:
     if not secenekler:
         return None
     def yazi(s):
+        # WhatsApp listesinde başlık 24 harfe kısaltılır, tam ad açıklamadadır; Telegram'da tam ad gösterilir
         a = (s.get("aciklama") or "").strip()
-        return (f"{s['baslik']} · {a}" if a else s["baslik"])[:60]
+        return (f"{s['id']}) {a}" if a and str(s["id"]).isdigit() else s["baslik"])[:64]
     if butonlar.get("tur") == "liste" or len(secenekler) > 3:
         satirlar = [[{"text": yazi(s), "callback_data": str(s["id"])}] for s in secenekler]
     else:

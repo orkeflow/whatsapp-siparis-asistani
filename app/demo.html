@@ -9,12 +9,12 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=DM+Serif+Display:ital@0;1&family=Space+Mono:wght@400;700&display=swap">
 <style>
-  /* Üç kolon: denemeler | telefon | canlı panel. Orkeflow turuncu + grafit; telefonun içi WhatsApp koyu teması. */
+  /* Üç kolon: denemeler | telefon | canlı panel. Orkeflow turuncu + grafit; telefonun içi Telegram koyu teması. */
   :root {
     --zemin: #f5f3ee; --kart: #ffffff; --yazi: #141416; --soluk: #5f5a53; --cizgi: rgba(17,17,17,.12); --izgara: rgba(17,17,17,.045);
     --turuncu: #ff6a00; --turuncu-acik: #fff0e3; --vurgu: #c24100; --ana: #c94400; --ana-yazi: #ffffff; --grafit: #1b1b1e; --ic: #f5f3ee;
     --egri: cubic-bezier(0.25, 0.46, 0.45, 0.94);
-    --wa-bg: #0b141a; --wa-ust: #1f2c34; --wa-giden: #005c4b; --wa-gelen: #1f2c34; --wa-yesil: #00a884; --wa-yazi: #e9edef;
+    --wa-bg: #0e1621; --wa-ust: #17212b; --wa-giden: #2b5278; --wa-gelen: #182533; --wa-yesil: #5288c1; --wa-yazi: #f5f5f5;
   }
   @media (prefers-color-scheme: dark) {
     :root { --zemin: #111113; --kart: #1a1a1d; --yazi: #f2efea; --soluk: #a39e97; --cizgi: rgba(255,255,255,.1); --izgara: rgba(255,255,255,.035);
@@ -82,7 +82,7 @@
   .bilgi { align-self: center; font-size: 12.5px; color: #c9d3d7; background: #182229; padding: 5px 10px; border-radius: 8px; text-align: center; max-width: 92%; }
   .yaziyor { align-self: flex-start; font-size: 13px; color: #aebac1; padding: 4px 8px; }
   .wa-dugmeler { align-self: flex-start; width: min(86%, 320px); display: grid; gap: 2px; margin-top: -4px; }
-  .wa-dugmeler button { font: inherit; font-size: 14px; background: var(--wa-gelen); border: 0; border-radius: 8px; color: #53bdeb; padding: 9px 8px; cursor: pointer; transition: filter .3s var(--egri); }
+  .wa-dugmeler button { font: inherit; font-size: 14px; background: rgba(82,136,193,.28); border: 0; border-radius: 8px; color: #f5f5f5; padding: 9px 8px; cursor: pointer; transition: filter .3s var(--egri); }
   .wa-dugmeler button:hover { filter: brightness(1.15); }
   .hizli { display: flex; gap: 6px; padding: 6px 10px 0; flex-wrap: wrap; }
   .hizli button { font: 700 12.5px/1.4 "Space Mono", ui-monospace, monospace; background: #1f2c34; color: var(--wa-yazi); border: 1px solid #2a3942; border-radius: 999px; padding: 4px 12px; cursor: pointer;
@@ -129,13 +129,13 @@
 <body>
 <header>
   <div class="marka"><img alt="" src="{{AMBLEM}}">Orkeflow</div>
-  <span class="rozet">Demo · gerçek WhatsApp'a mesaj gitmez</span>
+  <span class="rozet">Demo · gerçek Telegram'a mesaj gitmez</span>
 </header>
 
 <main>
   <section class="sol" aria-labelledby="demo-baslik">
     <div>
-      <h1 id="demo-baslik">WhatsApp Sipariş Asistanı'nı <em>deneyin</em></h1>
+      <h1 id="demo-baslik">Tezgah Yazılı Sipariş'i <em>deneyin</em></h1>
       <p>Bir bayi gibi sipariş yazın. Asistan kısaltmaları ve yazım hatalarını anlar, emin olmadığında sorar, stoğu ve iskontoyu hesaplar, "ONAY" gelince siparişi numarayla kaydeder. Sağdaki panel toptancının gördüğü ekrandır.</p>
     </div>
     <div class="kart">
@@ -155,12 +155,12 @@
     </div>
   </section>
 
-  <section class="telefon-kolon" aria-label="WhatsApp sohbet benzetimi">
+  <section class="telefon-kolon" aria-label="Telegram sohbet benzetimi">
     <div class="telefon">
       <div class="ekran">
         <div class="wa-ust">
           <div class="wa-avatar"><img alt="" src="{{AMBLEM}}"></div>
-          <div><div class="wa-ad" id="wa-ad">Akdeniz Gıda Sipariş Hattı</div><div class="wa-alt" id="wa-alt">Demo bayi hazırlanıyor…</div></div>
+          <div><div class="wa-ad" id="wa-ad">Akdeniz Gıda Sipariş</div><div class="wa-alt" id="wa-alt">Demo bayi hazırlanıyor…</div></div>
         </div>
         <div class="sohbet" id="sohbet" aria-live="polite"></div>
         <div class="hizli" aria-label="Hızlı cevaplar">
@@ -214,7 +214,7 @@
     if (butonlar && butonlar.secenekler) {
       var k = document.createElement("div"); k.className = "wa-dugmeler";
       butonlar.secenekler.forEach(function (s) {
-        var b = document.createElement("button"); b.type = "button"; b.textContent = s.baslik;
+        var b = document.createElement("button"); b.type = "button"; b.textContent = s.aciklama && /^\d+$/.test(s.id) ? s.id + ") " + s.aciklama : s.baslik;
         if (s.aciklama) b.title = s.aciklama;
         b.addEventListener("click", function () { gonder(s.id, false, s.baslik); });
         k.appendChild(b);
@@ -240,7 +240,7 @@
       try { sessionStorage.setItem("demo_oturum", JSON.stringify(v)); } catch (e) {}
     }
     document.getElementById("wa-alt").textContent = "Siz: " + oturum.bayi + " · %" + oturum.iskonto + " iskonto";
-    if (!sohbet.children.length) bilgi("Bu bir demo. " + oturum.bayi + " olarak yazıyorsunuz. Mesajlar gerçek WhatsApp'a gitmez.");
+    if (!sohbet.children.length) bilgi("Bu bir demo. " + oturum.bayi + " olarak yazıyorsunuz. Mesajlar gerçek Telegram'a gitmez.");
   }
 
   async function gonder(metin, kayitsiz, gorunen) {
@@ -269,7 +269,7 @@
     try {
       var r = await fetch("/demo/ozet", {cache: "no-store"});
       var v = await r.json();
-      document.getElementById("wa-ad").textContent = v.firma.replace(" (Demo)", "") + " Sipariş Hattı";
+      document.getElementById("wa-ad").textContent = v.firma.replace(" (Demo)", "") + " Sipariş";
       document.getElementById("k-sayi").textContent = v.siparis_sayisi;
       document.getElementById("k-tutar").textContent = TL(v.tutar);
       var ilk = v.siparisler[0] ? v.siparisler[0].siparis_no : null;

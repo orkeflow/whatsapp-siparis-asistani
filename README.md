@@ -1,10 +1,24 @@
-# WhatsApp Sipariş Asistanı
+# Tezgah Yazılı Sipariş (eski adı: WhatsApp Sipariş Asistanı)
 
-Bayiler WhatsApp'tan serbest metinle sipariş yazar ("5 koli spagetti, 2 çuval şeker").
+Bayiler firmanın **Telegram botuna** serbest metinle sipariş yazar ("5 koli spagetti, 2 çuval şeker").
 Asistan ürünleri eşleştirir, belirsiz kalemi numaralı seçenekle sorar, stok ve iskonto
 hesaplar, özet gönderir; bayi **Onayla** düğmesine basınca (ya da ONAY yazınca) siparişi numaralı olarak
-kaydeder. Seçim soruları WhatsApp düğmesi ya da listesiyle cevaplanır.
+kaydeder. Seçim soruları mesajın altındaki düğmelerle cevaplanır.
 Her onaylanan siparişi toptancıya anında bildirir, gün sonunda icmal hazırlar (iptal edilen siparişler sayılmaz). Müşteri her şeyi tek sayfalık panelden görür.
+
+## Kanal: Telegram (2026-12-07'den beri), WhatsApp kenarda
+
+- Her firmanın kendi botu vardır (BotFather'dan, firmanın adıyla). Yönetici `/yonetim` → firma kartı → **Telegram Botu Bağla**
+  penceresine BotFather'ın verdiği anahtarı yapıştırır. Sunucu botu doğrular (`getMe`), mesaj adresini kurar
+  (`setWebhook`, adres `/webhook/telegram/<firmaya özel anahtar>`), bot anahtarını `SIFRELEME_ANAHTARI` ile şifreli saklar.
+  Telegram'ın yolladığı gizli başlık adresteki anahtardan `SIFRELEME_ANAHTARI` ile türetilir; adres görünse bile tahmin edilemez.
+- Bayi botu bir kez başlatır ve **Numaramı paylaş** düğmesine basar. Telegram'ın verdiği numara (yalnız kişinin kendi numarası
+  kabul edilir) bayi listesindeyse ya da gün sonu raporunun numarasıysa Telegram hesabı o telefona bağlanır (`telegram_baglar`).
+  Sipariş akışı bayiyi yine telefon numarasıyla tanır; `akis.py`, siparişler ve panel değişmedi.
+- Gün sonu raporu ve "yeni sipariş" bildirimi de rapor numarasının Telegram'ına gider; o kişi de botu bir kez başlatmalıdır.
+  Başlatmamışsa mesaj panelde "botu başlatmadı" diye bekler, teknisyen firma panelinde uyarır.
+- WhatsApp (Kapso) kodu silinmedi. Firma bazında `kanal` alanı vardır (`telegram` | `whatsapp`); `/yonetim` → "Eski kanal:
+  WhatsApp (kenarda)" altından geri açılır. Geri dönüş tarifi: `TELEGRAM_GECIS.md`.
 
 ## Mimari
 
@@ -20,7 +34,8 @@ Canlıda (2026-11-15'ten beri) bu yapı çalışır; eski deneme verisi yedeklen
 |---|---|
 | Railway | Sunucu (FastAPI) + Postgres: ürünler, bayiler, mesaj metinleri, ayarlar, siparişler, konuşma durumu, taslaklar, log |
 | OpenAI | Bayi mesajını anlar (`gpt-5.4-mini`): kalemler, "geçen seferki" atfı, fiyat talebi, yazılı seçim, sohbet ve durum sorusu |
-| Kapso | WhatsApp (Meta resmi altyapısı üzerinde): gelen mesaj `/webhook/kapso`, giden mesaj, müşteri bağlantı linki |
+| Telegram | Firma başına bot: gelen `/webhook/telegram/<anahtar>`, giden mesaj ve mesaj altı düğmeler (`app/telegram.py`) |
+| Kapso | (kenarda) WhatsApp: gelen mesaj `/webhook/kapso`, giden mesaj, müşteri bağlantı linki |
 | Panel | Müşteri her şeyi buradan yönetir: Özet, Siparişler, Ürünler, Bayiler, Mesaj metinleri, Firma bilgileri; Excel ile toplu yükleme/indirme |
 
 ```
@@ -32,7 +47,8 @@ app/
   depo.py         Postgres/SQLite: bütün tablolar, stok düşme/iade, mükerrer engeli
   yonetim.py      ürün/bayi doğrulama, Excel içe/dışa aktarma, mesaj açıklamaları
   oturum.py       panel girişi (çok firmada e-posta, tek firmada ortak şifre; imzalı çerez)
-  mesajlasma.py   Kapso/Meta gönderimi, webhook çözme, taslak/otomatik gönderim
+  telegram.py     Telegram botu: gönderim, mesaj altı düğmeler, gelen güncellemeyi çözme, bot kurulumu
+  mesajlasma.py   Kapso/Meta gönderimi (kenarda), webhook çözme, taslak/otomatik gönderim
   teknisyen.py    5 dakikada bir kontrol, basit onarım (yeniden deneme, takılan mesajı yeniden işleme, kaçan icmal),
                   firma eksikleri panelde uyarı, hata haberi Telegram'a (23:00-08:00 sessiz, sabah özeti)
   main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu ve teknisyen zamanlayıcısı
