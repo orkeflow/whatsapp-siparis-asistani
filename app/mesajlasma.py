@@ -238,7 +238,7 @@ class Postaci:
                     continue  # sipariş zaten panelde
             butonlar = c.get("butonlar")
             if alici and tur in TOPTANCIYA:
-                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, ek=c.get("ozet")))
+                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, butonlar, ek=c.get("ozet")))
             elif alici and tur in DOGRUDAN:
                 sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur))
             elif not alici:

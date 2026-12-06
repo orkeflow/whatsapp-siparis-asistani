@@ -394,3 +394,117 @@ def test_urun_grubu_kaydedilir_ve_eski_excel_grubu_silmez(sistem):
     from app.yonetim import urun_dogrula
     assert "grup" not in urun_dogrula({"kod": "X1", "ad": "Xx", "birim": "koli"})
     assert urun_dogrula({"kod": "X1", "ad": "Xx", "birim": "koli", "grup": "  Bakliyat  "})["grup"] == "Bakliyat"
+
+
+# ------------------------------------------------------------------ yeni sipariş bildirimi düğmeleri
+def _siparis_ver(s, miktar=5):
+    _dugme(s, 77, f"m:a:YAG5:{miktar}")
+    _dugme(s, 77, "m:bitir")
+    _dugme(s, 77, _veri(s.tg.mesajlar()[-1], "onay:"))
+    return s.depo.siparisler(limit=1)[0]
+
+
+def _bildirim(s):
+    return [m for m in s.tg.mesajlar() if m["chat_id"] == "88"][-1]
+
+
+def _personel_bas(s, kullanici, veri, metin="Yeni sipariş"):
+    return _yolla(s, {"update_id": next(_uid), "callback_query": {
+        "id": "cb2", "from": {"id": kullanici}, "data": veri,
+        "message": {"message_id": 9, "text": metin, "chat": {"id": kullanici, "type": "private"}}}})
+
+
+@pytest.fixture
+def bagli(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _kisi(sistem, 88, "+" + RAPOR)
+    return sistem
+
+
+def test_bildirimde_onayla_reddet_ve_panel_dugmesi(bagli):
+    s = _siparis_ver(bagli)
+    b = _bildirim(bagli)
+    veriler = {d.get("callback_data") for d in _dugmeler(b)}
+    assert f"p:o:{s['siparis_no']}" in veriler and f"p:r:{s['siparis_no']}" in veriler
+    assert any(d.get("url") == "https://test/panel#siparisler" for d in _dugmeler(b))
+
+
+def test_telegramdan_onay(bagli):
+    s = _siparis_ver(bagli)
+    _personel_bas(bagli, 88, f"p:o:{s['siparis_no']}")
+    assert bagli.depo.siparis_al(s["siparis_no"])["durum"].startswith("hazirlaniyor")
+    assert "Onaylandı" in _son_ekran(bagli)["text"]
+    assert any(m["chat_id"] == "77" and s["siparis_no"] in m["text"] for m in bagli.tg.mesajlar()[-3:])
+
+
+def test_telegramdan_ret_sebep_dugmesiyle(bagli):
+    stok_once = bagli.depo.urun_al("YAG5")["stok"]
+    s = _siparis_ver(bagli)
+    _personel_bas(bagli, 88, f"p:r:{s['siparis_no']}")
+    sebepler = _son_ekran(bagli)
+    assert "Ret sebebi" in sebepler["text"] and _veri(sebepler, f"p:s:{s['siparis_no']}:0")
+    _personel_bas(bagli, 88, f"p:s:{s['siparis_no']}:0")
+    assert bagli.depo.siparis_al(s["siparis_no"])["durum"].startswith("iptal")
+    assert bagli.depo.urun_al("YAG5")["stok"] == stok_once
+    assert any(m["chat_id"] == "77" and "Stokta yok" in m["text"] for m in bagli.tg.mesajlar())
+
+
+def test_bayi_personel_dugmesine_basamaz(bagli):
+    s = _siparis_ver(bagli)
+    _personel_bas(bagli, 77, f"p:o:{s['siparis_no']}")
+    assert bagli.depo.siparis_al(s["siparis_no"])["durum"].startswith("kontrol_bekliyor")
+
+
+def test_iki_kez_karar_verilemez(bagli):
+    s = _siparis_ver(bagli)
+    _personel_bas(bagli, 88, f"p:o:{s['siparis_no']}")
+    _personel_bas(bagli, 88, f"p:s:{s['siparis_no']}:1")
+    assert bagli.depo.siparis_al(s["siparis_no"])["durum"].startswith("hazirlaniyor")
+    assert "karar zaten verilmiş" in _son_ekran(bagli)["text"]
+
+
+# ------------------------------------------------------------------ gün sonu raporu kanalı
+def _rapor(s, monkeypatch, kanal, patlat=False):
+    giden = []
+    def gonder(alici, konu, metin):
+        if patlat:
+            raise RuntimeError("gmail yok")
+        giden.append((alici, konu, metin))
+    monkeypatch.setattr(s.main.postane, "gonder", gonder)
+    s.depo.ayar_kaydet({"rapor_kanali": kanal, "rapor_eposta": "rapor@gunes.test"})
+    b = s.main.baglamlar.al("gunes")
+    b.katalog.yenile()
+    once = len([m for m in s.tg.mesajlar() if m["chat_id"] == "88"])
+    s.main.icmal_kontrol(b, zorla=True)
+    telegram_giden = len([m for m in s.tg.mesajlar() if m["chat_id"] == "88"]) - once
+    return giden, telegram_giden
+
+
+def test_rapor_epostaya(bagli, monkeypatch):
+    giden, tg = _rapor(bagli, monkeypatch, "eposta")
+    assert giden and giden[0][0] == "rapor@gunes.test" and "gün sonu raporu" in giden[0][1] and tg == 0
+
+
+def test_rapor_ikisine(bagli, monkeypatch):
+    giden, tg = _rapor(bagli, monkeypatch, "ikisi")
+    assert giden and tg == 1
+
+
+def test_rapor_telegrama(bagli, monkeypatch):
+    giden, tg = _rapor(bagli, monkeypatch, "telegram")
+    assert not giden and tg == 1
+
+
+def test_eposta_gidemezse_telegrama_duser(bagli, monkeypatch):
+    giden, tg = _rapor(bagli, monkeypatch, "eposta", patlat=True)
+    assert not giden and tg == 1
+
+
+def test_rapor_eposta_dogrulama(sistem):
+    temiz, hata = sistem.main.firma_dogrula({"rapor_kanali": "eposta", "rapor_eposta": ""})
+    assert "rapor_eposta" in hata
+    temiz, hata = sistem.main.firma_dogrula({"rapor_kanali": "ikisi", "rapor_eposta": "x@y.test"})
+    assert "rapor_eposta" not in hata and temiz["rapor_kanali"] == "ikisi"
+    temiz, _ = sistem.main.firma_dogrula({"rapor_kanali": "baska"})
+    assert temiz["rapor_kanali"] == "telegram"

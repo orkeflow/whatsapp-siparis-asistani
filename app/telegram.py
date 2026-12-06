@@ -72,7 +72,11 @@ def klavye(butonlar: dict | None) -> dict | None:
     sigar = lambda s: len(str(s.get("id", "")).encode()) <= DUGME_VERISI_SINIRI
     secenekler = [s for s in (butonlar or {}).get("secenekler") or [] if sigar(s)]
     # menü satırları (yalnız Telegram): [[{"id", "baslik"}, ...], ...] seçeneklerin altına eklenir
-    ek = [[{"text": d["baslik"][:64], "callback_data": str(d["id"])} for d in satir if sigar(d)]
+    def menu_dugmesi(d):
+        if d.get("url"):   # bağlantı düğmesi (ör. "Panelde aç")
+            return {"text": d["baslik"][:64], "url": d["url"]}
+        return {"text": d["baslik"][:64], "callback_data": str(d["id"])}
+    ek = [[menu_dugmesi(d) for d in satir if d.get("url") or sigar(d)]
           for satir in (butonlar or {}).get("satirlar") or []]
     ek = [satir for satir in ek if satir]
     if not secenekler:
@@ -190,7 +194,7 @@ def gelen_guncelleme(u: dict) -> dict | None:
             return None
         return {"tur": "interactive", "metin": str(cq["data"]), "telegram_id": str((cq.get("from") or {}).get("id", "")),
                 "sohbet_id": str(sohbet.get("id", "")), "mesaj_id": mesaj_id, "geri_cagri_id": str(cq.get("id", "")),
-                "mesaj_no": str(m.get("message_id", ""))}
+                "mesaj_no": str(m.get("message_id", "")), "mesaj_metni": str(m.get("text") or "")}
     m = u.get("message")
     if not isinstance(m, dict):
         return None

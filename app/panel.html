@@ -184,7 +184,10 @@
       <div class="alan tam" data-alan="firma_adi"><label for="f-firma_adi">Firma adı *</label><input id="f-firma_adi" name="firma_adi" maxlength="80" autocomplete="organization" required><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="yetkili_adi"><label for="f-yetkili_adi">Yetkili adı</label><input id="f-yetkili_adi" name="yetkili_adi" maxlength="80" autocomplete="name"><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="firma_telefon"><label for="f-firma_telefon">İletişim telefonu</label><input id="f-firma_telefon" name="firma_telefon" type="tel" inputmode="tel" placeholder="05XX XXX XX XX"><small>Bayilere gerektiğinde verilecek numara</small><div class="hata-yazi"></div></div>
-      <div class="alan tam" data-alan="toptanci_telefon"><label for="f-toptanci_telefon">Gün sonu raporunun gideceği telefon numarası *</label><input id="f-toptanci_telefon" name="toptanci_telefon" type="tel" inputmode="tel" placeholder="05XX XXX XX XX" required><small>Her akşam gün sonu raporu bu kişiye gider. Kişi sipariş botunu bir kez açıp numarasını paylaşmalı.</small><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="toptanci_telefon"><label for="f-toptanci_telefon">Rapor ve yeni sipariş bildiriminin gideceği telefon *</label><input id="f-toptanci_telefon" name="toptanci_telefon" type="tel" inputmode="tel" placeholder="05XX XXX XX XX" required><small>Yeni sipariş bildirimi (Onayla / Reddet düğmeleriyle) bu kişiye Telegram'dan gider. Kişi sipariş botunu bir kez açıp numarasını paylaşmalı.</small><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="rapor_kanali"><label for="f-rapor_kanali">Gün sonu raporu nereye gitsin?</label>
+        <select id="f-rapor_kanali" name="rapor_kanali"><option value="telegram">Telegram'a (bota)</option><option value="eposta">E-postaya</option><option value="ikisi">İkisine de</option></select><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="rapor_eposta"><label for="f-rapor_eposta">Rapor e-postası</label><input id="f-rapor_eposta" name="rapor_eposta" type="email" maxlength="254" autocomplete="email" placeholder="ornek@firma.com"><small>Rapor e-postayla gidecekse gerekli</small><div class="hata-yazi"></div></div>
       <div class="alan tam" data-alan="calisma_gunleri"><label>Çalışma günleri *</label>
         <div class="gunler" id="f-gunler"></div><div class="hata-yazi"></div></div>
       <div class="alan" data-alan="calisma_baslangic"><label for="f-calisma_baslangic">Mesai başlangıcı *</label><input id="f-calisma_baslangic" name="calisma_baslangic" type="time" required><div class="hata-yazi"></div></div>
@@ -631,6 +634,8 @@ async function firmaAc(ilkKurulum) {
     ? "Hoş geldiniz. Başlamadan önce firma bilgilerinizi kontrol edip kaydedin. Bu bilgiler panelde, bayilere giden mesajlarda ve gün sonu raporunda kullanılır."
     : "Bu bilgiler paneldeki başlıkta, bayilere giden mesajlarda ve gün sonu raporunda kullanılır.";
   document.getElementById("f-personel_kontrolu").value = v.personel_kontrolu || "acik";
+  document.getElementById("f-rapor_kanali").value = v.rapor_kanali || "telegram";
+  document.getElementById("f-rapor_eposta").value = v.rapor_eposta || "";
   document.getElementById("f-mod-kutu").hidden = ROL !== "yonetici";
   document.getElementById("f-gonderim_modu").value = GONDERIM_MODU;
   hatalariTemizle();
@@ -650,7 +655,7 @@ document.getElementById("firma-formu").addEventListener("submit", async e => {
   const f = e.target, dugme = document.getElementById("firma-kaydet");
   dugme.disabled = true; dugme.textContent = "Kaydediliyor...";
   try {
-    const govde = Object.fromEntries(["firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon", "calisma_baslangic", "calisma_bitis", "icmal_saati", "personel_kontrolu"]
+    const govde = Object.fromEntries(["firma_adi", "yetkili_adi", "firma_telefon", "toptanci_telefon", "calisma_baslangic", "calisma_bitis", "icmal_saati", "personel_kontrolu", "rapor_kanali", "rapor_eposta"]
       .map(a => [a, (f.elements[a]?.value || "").trim()]));
     govde.calisma_gunleri = [...document.querySelectorAll("#f-gunler input:checked")].map(i => Number(i.value));
     const r = await fetch("/panel/firma", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(govde)});
