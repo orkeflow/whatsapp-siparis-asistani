@@ -1710,7 +1710,7 @@ def _bilgi_tamamla(f: dict, ipucu: str | None) -> None:
     aynıysa ve Kapso'da o firmanın müşterisine (ya da hiçbir müşteriye) aitse yeniden 'bagli' sayılır. Hata yutulur."""
     eksik = not f.get("kapso_waba_id") or not f.get("baglanti_turu")
     yeniden = f.get("baglanti_durumu") == "koptu" and ipucu == f["kapso_numara_id"]
-    if not (eksik or yeniden) or not ayar.KAPSO_API_KEY:
+    if not (eksik or yeniden) or not ayar.KAPSO_API_KEY or f.get("kanal") != "whatsapp":  # Telegram firmasında WhatsApp kenarda
         return
     try:
         n = kapso.numara_bul(ayar.KAPSO_API_KEY, f["kapso_numara_id"])

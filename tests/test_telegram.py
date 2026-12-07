@@ -525,3 +525,27 @@ def test_baslat_kalici_klavyeyi_yeniden_kurar(bagli):
     _metin(bagli, 77, "/start")
     once, son = bagli.tg.mesajlar()[-2:]
     assert once["reply_markup"].get("is_persistent") is True and _veri(son, "m:siparis")
+
+
+def test_reddedilen_telegram_istegi_kod_hatasi_sayilmaz(sistem):
+    from datetime import datetime
+    from app import teknisyen as tk
+    c = TestClient(sistem.main.app, base_url="https://test")
+    assert c.post("/webhook/telegram/" + "a" * 43, json={}, headers={"X-Telegram-Bot-Api-Secret-Token": "x"}).status_code == 403
+    sistem.main.teknisyen._log_tara(sistem.main.kok_depo, datetime.now(tk.ZoneInfo("Europe/Istanbul")))
+    bulgular = sistem.main.kok_depo.bulgular()
+    assert not [b for b in bulgular if "telegram_imza" in (b["ornek_iz"] or "")]
+
+
+def test_telegram_firmasinda_whatsapp_kontrolu_kapsoya_gitmez(sistem, monkeypatch):
+    from app import kapso
+    cagri = []
+    monkeypatch.setattr(sistem.main.ayar, "KAPSO_API_KEY", "k")
+    monkeypatch.setattr(kapso, "numara_bul", lambda anahtar, pid: cagri.append(pid) or None)
+    sistem.main.kok_depo.firma_guncelle("gunes", kapso_numara_id="111", kanal="telegram")
+    f = sistem.main.kok_depo.firma_al("gunes")
+    assert sistem.main._numara_esle(f, "https://test", "t")["durum"] == "bagli"
+    assert cagri == []
+    sistem.main.kok_depo.firma_guncelle("gunes", kanal="whatsapp")
+    sistem.main._numara_esle(sistem.main.kok_depo.firma_al("gunes"), "https://test", "t")
+    assert cagri == ["111"]

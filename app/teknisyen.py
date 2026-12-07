@@ -252,7 +252,7 @@ BILINEN_ADIMLAR = {
     # kendi yolundan bulguya yazılanlar (çift sayılmasın)
     "mesaj_isle", "mesaj_yeniden_isle", "sunucu_hatasi", "icmal", "mesaj_gonder", "teknisyen", "teknisyen_telegram",
     # hata sayılmayan, akışın bildiği durumlar
-    "panel_giris", "iki_asama", "webhook_imza", "kapso_imza", "bilinmeyen_numara",
+    "panel_giris", "iki_asama", "webhook_imza", "kapso_imza", "telegram_imza", "bilinmeyen_numara",
 }
 BILDIRILEN_SISTEM = {"icmal_gonderilemedi", "takilan_onarilamadi"}
 
