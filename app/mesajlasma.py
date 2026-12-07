@@ -188,7 +188,7 @@ def gelen_mesajlar(govde: dict) -> list[dict]:
 
 # --- giden mesaj yönetimi -----------------------------------------------------
 
-TOPTANCIYA = ("icmal", "yeni_siparis")
+TOPTANCIYA = ("icmal", "yeni_siparis", "abonelik_hatirlatma")
 # personelin bilinçli kararı (sipariş onay/ret) bayiye taslak beklemeden gider
 DOGRUDAN = ("personel_karari",)
 

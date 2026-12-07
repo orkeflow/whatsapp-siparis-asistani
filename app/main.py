@@ -158,6 +158,84 @@ def icmal_hepsi() -> None:
             kok_depo.log("icmal_hepsi", fid, None, hata=f"{type(e).__name__}: {e}")
 
 
+HATIRLATMA_SAATLERI = (9, 21)   # gece haber gitmez; saatlik iş gündüz ilk fırsatta yollar
+
+
+def _tarih_tr(metin: str) -> str:
+    an = _bitis_ani(metin)
+    return an.strftime("%d.%m.%Y %H:%M") if an else str(metin)
+
+
+def abonelik_hatirlatma_hepsi(an: datetime | None = None) -> None:
+    """Deneme/abonelik bitişi haberi: bitime 3 günden az kalınca ve bitince firma sahibine (rapor numarası) ve
+    Orkeflow'a birer kez. Eskiden süre sessizce bitiyor, bayi mesajları kimse fark etmeden düşüyordu (2026-12-07)."""
+    an = an or _tr_simdi()
+    if not (HATIRLATMA_SAATLERI[0] <= an.hour < HATIRLATMA_SAATLERI[1]):
+        return
+    try:
+        firmalar = kok_depo.firmalar()
+    except Exception as e:
+        kok_depo.log("abonelik_hatirlatma", None, None, hata=f"{type(e).__name__}: {e}")
+        return
+    for f in firmalar:
+        try:
+            if f["durum"] != "aktif" or f["id"] == TEST_FIRMASI:
+                continue
+            ab = _abonelik(f)
+            if ab["plan"] not in ("deneme", "aktif") or ab["kalan_gun"] is None:
+                continue
+            if ab["aktif"] and ab["kalan_gun"] >= 3:
+                continue
+            tur = "yaklasiyor" if ab["aktif"] else "bitti"
+            anahtar = f"{f['id']}:{tur}:{ab['bitis']}"
+            if kok_depo.log_var_mi("abonelik_hatirlatma", anahtar):
+                continue
+            ne = "Deneme süreniz" if ab["plan"] == "deneme" else "Aboneliğiniz"
+            tarih = _tarih_tr(ab["bitis"])
+            if tur == "yaklasiyor":
+                firmaya = (f"Tezgah Yazılı Sipariş: {ne} {tarih} tarihinde bitiyor. Bayilerinizin siparişleri "
+                           "kesilmesin diye devam etmek için bize yazın: info@orkeflow.com")
+            else:
+                firmaya = (f"Tezgah Yazılı Sipariş: {ne} bitti. Bayilerinizden gelen siparişler artık alınmıyor, "
+                           "yazan bayiye hattın kapalı olduğu söyleniyor. Paneliniz ve bilgileriniz yerinde. "
+                           "Devam etmek için bize yazın: info@orkeflow.com")
+            sonuc = baglamlar.al(f["id"]).postaci.ilet([{"alici": None, "metin": firmaya, "tur": "abonelik_hatirlatma"}])
+            neyi = "deneme süresi" if ab["plan"] == "deneme" else "aboneliği"
+            durum = ", ".join(str(x.get("durum")) for x in sonuc) or "gönderilemedi"
+            orkeflowa = (f"{f['ad']}: {neyi} {'bitiyor' if tur == 'yaklasiyor' else 'bitti'} ({tarih}). "
+                         f"Firmaya haber: {durum}.")
+            if teknisyen.telegram and teknisyen.telegram.hazir:
+                try:
+                    teknisyen.telegram.gonder(orkeflowa)
+                except Exception as e:
+                    kok_depo.log("abonelik_hatirlatma_orkeflow", anahtar, None, hata=f"{type(e).__name__}")
+            kok_depo.log("abonelik_hatirlatma", anahtar, {"firma": sonuc})
+        except Exception as e:
+            kok_depo.log("abonelik_hatirlatma", f.get("id"), None, hata=f"{type(e).__name__}: {e}")
+
+
+def _hat_kapali_bildir(f: dict, m: dict) -> None:
+    """Süresi bitmiş firmaya Telegram'dan yazan bayiye günde bir kez 'hat kapalı' der; mesaj sessizce kaybolmasın."""
+    try:
+        if f["durum"] != "aktif" or _abonelik(f)["plan"] not in ("deneme", "aktif") or _abonelik(f)["aktif"]:
+            return
+        b = baglamlar.al(f["id"])
+        g = b.postaci.gonderici
+        if not isinstance(g, telegram.TelegramGonderici) or not m.get("sohbet_id"):
+            return
+        if m.get("geri_cagri_id"):
+            g.geri_cagri_onayla(m["geri_cagri_id"])
+        anahtar = f"{m.get('telegram_id')}:{_tr_simdi():%Y-%m-%d}"
+        if b.depo.log_var_mi("hat_kapali", anahtar):
+            return
+        firma = b.katalog.ayar_degeri("firma_adi", "") or f["ad"]
+        g.sohbete_gonder(m["sohbet_id"], f"{firma} sipariş hattı şu an kapalı. Siparişiniz için lütfen firmayla "
+                                         "doğrudan iletişime geçin.", telegram.KLAVYEYI_KALDIR)
+        b.depo.log("hat_kapali", anahtar, "bildirildi")
+    except Exception as e:
+        kok_depo.log("hat_kapali", f.get("id"), None, hata=f"{type(e).__name__}: {e}")
+
+
 def urun_vektorleri_hepsi() -> None:
     """Her firmanın ürün araması vektörlerini günceller (yalnız adı değişen, yeni ya da silinen ürünler)."""
     try:
@@ -190,6 +268,9 @@ def teknisyen_kur(z) -> None:
 @asynccontextmanager
 async def omur(app: FastAPI):
     zamanlayici.add_job(icmal_hepsi, "cron", minute="*", id="icmal", max_instances=1, coalesce=True)
+    if not ayar.DEMO_MODU:
+        zamanlayici.add_job(abonelik_hatirlatma_hepsi, "cron", minute=5, id="abonelik_hatirlatma",
+                            max_instances=1, coalesce=True)
     teknisyen_kur(zamanlayici)
     if baglamlar.gomucu and not ayar.DEMO_MODU:
         zamanlayici.add_job(urun_vektorleri_hepsi, "interval", minutes=2, id="urun_vektorleri", max_instances=1,
@@ -878,6 +959,9 @@ def _telegram_isle(firma_id: str, m: dict) -> None:
     try:
         f = kok_depo.firma_al(firma_id)
         b = _firma_baglami(f, m["mesaj_id"]) if f else None
+        if f and b is None:
+            _hat_kapali_bildir(f, m)
+            return
         g = b.postaci.gonderici if b else None
         if not isinstance(g, telegram.TelegramGonderici):
             return
