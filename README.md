@@ -1,10 +1,11 @@
 # Tezgah Yazılı Sipariş (eski adı: WhatsApp Sipariş Asistanı)
 
-Bayiler firmanın **Telegram botuna** serbest metinle sipariş yazar ("5 koli spagetti, 2 çuval şeker").
-Asistan ürünleri eşleştirir, belirsiz kalemi numaralı seçenekle sorar, stok ve iskonto
-hesaplar, özet gönderir; bayi **Onayla** düğmesine basınca (ya da ONAY yazınca) siparişi numaralı olarak
-kaydeder. Seçim soruları mesajın altındaki düğmelerle cevaplanır.
+Bayiler siparişi firmanın **Telegram botunda yalnız düğmelerle** verir: ürün grubu → ürün → miktar → sepet → özet.
+Yazıyla sipariş alınmaz, yapay zeka sipariş almaz; bayi yazı yazarsa menü yeniden gösterilir. Asistan stok ve
+iskontoyu hesaplar, özet gönderir; bayi **Onayla** düğmesine basınca siparişi numaralı olarak kaydeder.
 Her onaylanan siparişi toptancıya anında bildirir, gün sonunda icmal hazırlar (iptal edilen siparişler sayılmaz). Müşteri her şeyi tek sayfalık panelden görür.
+Deneme ya da abonelik bitimine 3 günden az kalınca ve süre bitince firma sahibine ve Orkeflow'a birer kez haber gider;
+süresi bitmiş firmaya yazan bayiye günde bir kez "sipariş hattı şu an kapalı" cevabı döner.
 
 ## Kanal: Telegram (2026-12-07'den beri), WhatsApp kenarda
 
@@ -23,7 +24,7 @@ Her onaylanan siparişi toptancıya anında bildirir, gün sonunda icmal hazırl
 
 ## Mimari
 
-Çok firmalı yapı tek Railway `Postgres` ve mevcut `siparis-asistani` servisidir (`COK_FIRMA=evet`). Tek Orkeflow Kapso projesinde her müşterinin kendi numarası bulunur; webhook `phone_number_id` ile firmayı seçer. Telefon testleri aynı veritabanındaki "Orkeflow Test" firmasında yapılır.
+Çok firmalı yapı tek Railway `Postgres` ve mevcut `siparis-asistani` servisidir (`COK_FIRMA=evet`). Etkin kanal Telegram: her firmanın kendi botu vardır, mesaj adresindeki firmaya özel anahtar firmayı seçer. (Kenardaki WhatsApp yolunda tek Orkeflow Kapso projesinde her müşterinin kendi numarası bulunur; webhook `phone_number_id` ile firmayı seçer.) Testler aynı veritabanındaki "Orkeflow Test" firmasında yapılır.
 
 Firma verileri `firma_id` ve Postgres RLS (`app.firma_id`) ile ayrılır. `DATABASE_URL`, süper kullanıcı olmayan ve RLS'i atlayamayan `siparis_uygulama` rolünü kullanır; `DATABASE_ADMIN_URL` yalnız şema ve göç içindir. E-posta ve şifreyle `/giris`, firma için `/panel`, Orkeflow için `/yonetim` kullanılır. Yeni müşteri bu ekrandan eklenir; yeni proje, servis veya veritabanı açılmaz.
 
@@ -67,19 +68,20 @@ tests/                  otomatik denemeler
 - **Mükerrer yok:** Meta mesaj kimliği bir kez işlenir; her sepetin tekil kimliği ikinci onayı
   engeller; aynı gün aynı içerikli sipariş özetinde uyarı çıkar. Özetteki "Onayla" düğmesi sepetin o anki
   içeriğine bağlıdır: eski özetin düğmesi sipariş açmaz, güncel özet yeniden gönderilir.
-- **Tahmin yok:** Eşleşme kesin değilse numaralı seçenek sorulur. Fiyat/stok boşsa "eksik" yazılır.
-- **Yapay zeka yalnız anlar:** OpenAI mesajı yorumlar; ürünü listeden seçmek, fiyat, stok, özet ve onay kuralla
+- **Tahmin yok:** Telegram'da bayi ürünü listeden düğmeyle seçer. Kenardaki WhatsApp yazılı akışında eşleşme kesin
+  değilse numaralı seçenek sorulur. Fiyat/stok boşsa "eksik" yazılır.
+- **Yapay zeka yalnız anlar (yalnız kenardaki WhatsApp yazılı akışı; Telegram düğmeli akışta kullanılmaz):** OpenAI mesajı yorumlar; ürünü listeden seçmek, fiyat, stok, özet ve onay kuralla
   yapılır. Yapay zekanın serbest cevabı yalnız sohbet ve konu dışı sorularda gider, rakam içeriyorsa gönderilmez
   (fiyat, saat, teslim sözü veremez). Onay niyeti sipariş açmaz, özet düğmeyle yeniden gelir. OpenAI hata verir ya
   da anahtar yoksa kural yolu çalışır; her çağrı `islem_log`'a `yapay_zeka` adımıyla (token, önbellek oranı) yazılır.
   Kapatmak için `YAPAY_ZEKA=kapali`. Demoda varsayılan kapalı.
 - **Son kontrol personelde:** bayi bir üründe daha önce aldığı en büyük miktarın 3 katından fazlasını (ve en az 5
-  fazlasını) yazarsa özetten önce sorulur ("500 koli yazdınız, daha önce en fazla 50 alındı"); bayi teyit eder, yeni
+  fazlasını) girerse özetten önce sorulur ("500 koli yazdınız, daha önce en fazla 50 alındı"); bayi teyit eder, yeni
   miktarı yazar (eskisinin yerine geçer) ya da kalemi çıkarır. Bayinin o üründe geçmişi yoksa bütün bayilerinki ölçü
   alınır. `personel_kontrolu` açıkken (Firma bilgileri, varsayılan açık) onaylanan sipariş "Kontrol bekliyor" olur;
   personel panelden miktarı Düzelt (0 kalemi çıkarır; tutar ve stok yeniden hesaplanır, bayinin yazdığı miktar kalemde kalır), Onayla (hazırlanıyor; düzeltilen kalem bayiye "siz X yazmıştınız" notuyla gider) ya da sebep yazarak Reddet (iptal, stok geri) der, sonuç bayiye taslak
   beklemeden gider. Teyit edilen kalem panelde ve toptancı bildiriminde "olağan dışı miktar" olarak işaretlidir.
-- **"Geçen seferki":** "geçen seferki yağdan 10 koli" bayinin son 10 siparişinde (180 gün, iptaller hariç) aranır;
+- **"Geçen seferki" (kenardaki WhatsApp yazılı akışı):** "geçen seferki yağdan 10 koli" bayinin son 10 siparişinde (180 gün, iptaller hariç) aranır;
   ürünü içeren en son siparişte tek ürün varsa sepete "geçen siparişinizden: SP-…" notuyla girer, birden çoksa
   yalnız onlar sorulur, yoksa söylenir ve yalnız tarife uyan ürünler sorulur. "Eski fiyattan" talebinde fiyat
   değişmez: özete eski/yeni fiyat notu, toptancı bildirimine "bayi eski fiyatı istedi" notu düşer.
