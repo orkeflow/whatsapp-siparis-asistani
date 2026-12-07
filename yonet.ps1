@@ -12,7 +12,7 @@ param([Parameter(Mandatory = $true)][ValidateSet("guncelle", "durdur", "baslat",
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $PROJE = "b6432d0f-00fb-47c9-a724-2c5c02dd3819"
-$SERVIS = "siparis-asistani"
+$SERVIS = "tezgah-yazili-siparis"
 $ADRES = "https://siparis-asistani-production.up.railway.app"
 $master = Join-Path $PSScriptRoot "..\..\_knowledge\credentials\master.env"
 $env:RAILWAY_API_TOKEN = ((Get-Content $master | Where-Object { $_ -match '^RAILWAY_TOKEN=' }) -replace '^RAILWAY_TOKEN=', '').Trim()
