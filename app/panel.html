@@ -10,21 +10,19 @@
 <style>
   /* Orkeflow turuncu + grafit. Çalışma ekranı: süs az, okunaklılık önde. Turuncu düğmede beyaz yazı için #c94400. */
   :root {
-    --zemin: #f5f3ee; --kart: #ffffff; --ic: #f5f3ee; --yazi: #141416; --soluk: #5f5a53; --cizgi: rgba(17,17,17,.11); --satir: rgba(17,17,17,.035);
+    --zemin: #f5f6f8; --kart: #ffffff; --ic: #f5f3ee; --yazi: #141416; --soluk: #5f5a53; --cizgi: rgba(17,17,17,.11); --satir: rgba(17,17,17,.035);
     --turuncu: #ff6a00; --vurgu: #c24100; --ana: #c94400; --ana-yazi: #ffffff; --ana-acik: #fff0e3; --grafit: #1b1b1e;
     --iyi: #1e6b3a; --iyi-acik: #e5f3e9; --uyari: #8a5a00; --uyari-acik: #fcf0d4; --kirmizi: #b42318; --kirmizi-acik: #fde8e7;
     --egri: cubic-bezier(0.25, 0.46, 0.45, 0.94); --mono: "Space Mono", ui-monospace, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --zemin: #111113; --kart: #1a1a1d; --ic: #232327; --yazi: #f2efea; --soluk: #a39e97; --cizgi: rgba(255,255,255,.09); --satir: rgba(255,255,255,.03);
+    :root { --zemin: #11151c; --kart: #1a1a1d; --ic: #232327; --yazi: #f2efea; --soluk: #a39e97; --cizgi: rgba(255,255,255,.09); --satir: rgba(255,255,255,.03);
       --vurgu: #ff8a3d; --ana: #ff6a00; --ana-yazi: #141416; --ana-acik: #2a1d12; --grafit: #f2efea;
       --iyi: #6fd08f; --iyi-acik: #15291c; --uyari: #f0b54a; --uyari-acik: #33280f; --kirmizi: #f07167; --kirmizi-acik: #3a1d1c; color-scheme: dark; }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: radial-gradient(60rem 22rem at 50% -8rem, rgba(255,106,0,.10), transparent 70%), var(--zemin); color: var(--yazi);
+  body { margin: 0; background: var(--zemin); color: var(--yazi);
     font: 14px/1.5 "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif; }
-  body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 50; opacity: .03;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E"); }
   header { padding: 22px 16px 10px; max-width: 1240px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
   h1 { font-size: 22px; margin: 0; letter-spacing: -0.025em; font-weight: 700; display: flex; align-items: center; gap: 10px; }
   h1::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--turuncu); flex: none; box-shadow: 0 0 0 4px var(--ana-acik); }
