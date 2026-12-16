@@ -73,7 +73,7 @@ class Ayar:
     TEKNISYEN_TELEGRAM_TOKEN: str = field(default_factory=lambda: _e("TEKNISYEN_TELEGRAM_TOKEN"))
     TEKNISYEN_TELEGRAM_SOHBET: str = field(default_factory=lambda: _e("TEKNISYEN_TELEGRAM_SOHBET"))
 
-    # Muhasebe programı anahtarlarını veritabanında şifreler. En az 32 karakter, rastgele; değişirse eski kayıtlar okunamaz.
+    # Telegram bot anahtarlarını veritabanında şifreler. En az 32 karakter, rastgele; değişirse eski kayıtlar okunamaz.
     SIFRELEME_ANAHTARI: str = field(default_factory=lambda: _e("SIFRELEME_ANAHTARI"))
 
     @property

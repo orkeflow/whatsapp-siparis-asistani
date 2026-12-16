@@ -49,7 +49,6 @@ def test_her_kaydetme_sonucunu_kutuyla_soyler():
         'getElementById("firma-formu").addEventListener("submit"',   # firma bilgileri
         "urunForm.addEventListener(\"submit\"",                          # ürün
         "bayiForm.addEventListener(\"submit\"",                          # bayi
-        "muhForm.addEventListener(\"submit\"",                           # muhasebe
         "duzForm.addEventListener(\"submit\"",                           # sipariş düzelt
         "retForm.addEventListener(\"submit\"",                           # sipariş reddet
         'getElementById("y-mesajlar").addEventListener("click"',        # mesaj metni

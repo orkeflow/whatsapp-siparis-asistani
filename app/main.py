@@ -40,7 +40,7 @@ from .yonetim import DogrulamaHatasi
 from .oturum import CEREZ, SURE_SN, Oturum
 from .urun_arama import Gomucu
 from .yapay_zeka import YapayZeka
-from .muhasebe import PROGRAMLAR, Kasa, baglanti_dogrula, maskele
+from .kasa import Kasa
 from .mesajlasma import gelen_mesajlar, imza_dogru, kapso_gelen_mesajlar, kapso_imza_dogru
 from .teknisyen import Telegram, Teknisyen, hata_kaydet
 
@@ -1344,51 +1344,6 @@ async def whatsapp_kontrol(request: Request, er: Erisim = Depends(panel_yetki)):
     sonuc = _numara_esle(f, str(request.base_url).rstrip("/"), (er.kullanici or {}).get("eposta", ""),
                          ipucu=ipucu if re.fullmatch(r"\d{6,25}", ipucu) else None)
     return {**sonuc, **_whatsapp_durumu(kok_depo.firma_al(f["id"]))}
-
-
-# ------------------------------------------------- muhasebe bağlantıları
-def _muhasebe_listesi(er: Erisim) -> dict:
-    liste = []
-    for b in er.depo.muhasebe_baglantilari():
-        gizli = kasa.coz(b["gizli"]) if kasa.hazir else {}
-        liste.append({"program": b["program"], "program_adi": PROGRAMLAR.get(b["program"], b["program"]),
-                      "adres": b["adres"], "kullanici": b["kullanici"], "firma_kodu": b["firma_kodu"],
-                      "api_anahtari": maskele(gizli.get("api_anahtari", "")), "sifre": "••••" if gizli.get("sifre") else "",
-                      "okunamadi": kasa.hazir and not gizli, "guncellendi": b["guncellendi"]})
-    return {"hazir": kasa.hazir, "programlar": PROGRAMLAR, "baglantilar": liste}
-
-
-@app.get("/panel/muhasebe")
-def muhasebe_getir(er: Erisim = Depends(panel_yetki)):
-    return _muhasebe_listesi(er)
-
-
-@app.post("/panel/muhasebe")
-async def muhasebe_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
-    if not kasa.hazir:
-        return JSONResponse({"hatalar": {"genel": "Sunucuda şifreleme anahtarı tanımlı değil, bilgiler kaydedilemez."}}, status_code=503)
-    try:
-        gelen = await request.json()
-    except ValueError:
-        return JSONResponse({"hatalar": {"genel": "Form okunamadı."}}, status_code=400)
-    gelen = gelen if isinstance(gelen, dict) else {}
-    eski = next((b for b in er.depo.muhasebe_baglantilari() if b["program"] == gelen.get("program")), None)
-    eski_gizli = kasa.coz(eski["gizli"]) if eski else {}
-    temiz, hatalar = baglanti_dogrula(gelen, yeni=not eski_gizli)
-    if hatalar:
-        return JSONResponse({"hatalar": hatalar}, status_code=422)
-    # boş bırakılan gizli alan eskisini korur
-    gizli = {a: temiz[a] or eski_gizli.get(a, "") for a in ("api_anahtari", "sifre")}
-    er.depo.muhasebe_kaydet({**{a: temiz[a] for a in ("program", "adres", "kullanici", "firma_kodu")}, "gizli": kasa.sifrele(gizli)})
-    er.depo.log("muhasebe_kaydet", {"rol": er.rol, "program": temiz["program"]}, "kaydedildi")  # değerler loglanmaz
-    return _muhasebe_listesi(er)
-
-
-@app.post("/panel/muhasebe/{program}/sil")
-def muhasebe_sil(program: str, er: Erisim = Depends(panel_yetki)):
-    er.depo.muhasebe_sil(program)
-    er.depo.log("muhasebe_sil", {"rol": er.rol, "program": program}, "silindi")
-    return _muhasebe_listesi(er)
 
 
 @app.post("/panel/taslak/{taslak_id}/gonder")
