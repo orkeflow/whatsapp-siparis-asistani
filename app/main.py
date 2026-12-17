@@ -2009,7 +2009,29 @@ async def yonetim_hata_bildirimi_isle(firma_id: str, bildirim_id: int, request: 
     r = d.hata_bildirimi_guncelle(bildirim_id, an, **alanlar)
     d.log("hata_bildirimi_islem", {"id": bildirim_id, "yonetici": kul["eposta"], "eski": eski["durum"]},
           {"durum": r["durum"], "cevap": "firmaya_cevap" in alanlar, "not": "yonetici_notu" in alanlar})
-    return {"bildirim": _yonetim_bildirimi(f, r)}
+    mesaj = None
+    if alanlar.get("durum") in ("cozuldu", "reddedildi") and r["firmaya_cevap"]:
+        mesaj = await run_in_threadpool(_hata_cevabini_gonder, f["id"], r)
+    return {"bildirim": _yonetim_bildirimi(f, r), "firmaya_mesaj": mesaj}
+
+
+def _hata_cevabini_gonder(firma_id: str, r: dict) -> str:
+    """Kapanan bildirimin cevabı firmanın kendi botundan (WhatsApp firmasında kendi numarasından) rapor kişisine gider.
+    Onay modunu beklemez. Rapor kişisi yoksa gitmez; cevap yine panelde. Gidemezse panelde gönderilemeyen mesaj olur."""
+    if ayar.DEMO_MODU:
+        return "demo"
+    try:
+        b = baglamlar.al(firma_id)
+        alici = telefon_normalize(b.katalog.ayar_degeri("toptanci_telefon", "") or "")
+        if not alici:
+            return "rapor_kisisi_yok"
+        s = b.postaci.ilet([{"alici": alici, "metin": hata_bildirimi.firmaya_mesaj(r), "tur": "hata_cevabi"}])
+        durum = (s[0] if s else {}).get("durum", "hata")
+        b.depo.log("hata_cevabi_gonder", {"id": r["id"]}, durum)
+        return durum
+    except Exception as e:
+        hata_kaydet(kok_depo, exc=e, nerede="taslak_gonder")
+        return "hata"
 
 
 @app.post("/yonetim/firmalar")

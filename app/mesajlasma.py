@@ -190,7 +190,7 @@ def gelen_mesajlar(govde: dict) -> list[dict]:
 
 TOPTANCIYA = ("icmal", "yeni_siparis", "abonelik_hatirlatma")
 # personelin bilinçli kararı (sipariş onay/ret) bayiye taslak beklemeden gider
-DOGRUDAN = ("personel_karari",)
+DOGRUDAN = ("personel_karari", "hata_cevabi")   # hata_cevabi: Orkeflow'un hata bildirimine cevabı, rapor kişisine
 
 
 class Postaci:

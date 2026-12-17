@@ -855,7 +855,12 @@ document.getElementById("hb-dugmeler").addEventListener("click", async e => {
     b.disabled = true;
     const v = await istek(`/yonetim/hata-bildirimleri/${encodeURIComponent(HB_ACIK.firma_id)}/${HB_ACIK.id}`, govde);
     hbp.close(); await hataBildirimleriYukle();
-    sonucGoster("Kaydedildi", `<p>Bildirim durumu: <b>${esc(v.bildirim.durum_adi)}</b>.${v.bildirim.firmaya_cevap ? " Firma cevabı kendi panelinde görecek." : ""}</p>`);
+    const MESAJ = {gonderildi: "Cevap firmanın rapor kişisine Telegram'dan da gitti.",
+      rapor_kisisi_yok: "Firmanın rapor kişisi kayıtlı olmadığı için Telegram'dan gitmedi.",
+      hata: "Telegram'dan gönderilemedi; firmanın panelinde gönderilemeyen mesaj olarak duruyor.",
+      bekliyor: "Telegram'dan gönderilemedi; firmanın panelinde gönderilmeyi bekliyor."};
+    sonucGoster("Kaydedildi", `<p>Bildirim durumu: <b>${esc(v.bildirim.durum_adi)}</b>.${v.bildirim.firmaya_cevap ? " Firma cevabı kendi panelinde görecek." : ""}</p>`
+      + (v.firmaya_mesaj && MESAJ[v.firmaya_mesaj] ? `<p>${esc(MESAJ[v.firmaya_mesaj])}</p>` : ""));
   } catch (h) { formHatalari(hbf, h); b.disabled = false; }
 });
 

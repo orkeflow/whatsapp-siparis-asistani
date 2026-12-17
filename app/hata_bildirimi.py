@@ -142,6 +142,14 @@ def firmaya_gorunen(r: dict) -> dict:
             "guncelleme": r["guncelleme"], "cozum_tarihi": r["cozum_tarihi"]}
 
 
+def firmaya_mesaj(r: dict) -> str:
+    """Çözülen ya da reddedilen bildirimin cevabı: firmanın kendi botundan rapor kişisine gider."""
+    ozet = r["aciklama"] if len(r["aciklama"]) <= 120 else r["aciklama"][:119] + "…"
+    bas = "✅ Hata bildiriminiz çözüldü." if r["durum"] == "cozuldu" else "Hata bildiriminiz kapatıldı."
+    return "\n".join([bas, f"Konu: {KONULAR.get(r['konu'], r['konu'])}", f"Bildiriminiz: {ozet}", "",
+                      f"Orkeflow'un cevabı: {r['firmaya_cevap']}", "", "Ayrıntı panelinizde, \"Hata bildir\" bölümünde."])
+
+
 def haber_metni(ogeler: list[tuple[str, dict]], adres: str, sabah: bool = False) -> str:
     """Orkeflow'a Telegram haberi. ogeler: (firma adı, bildirim)."""
     bas = "🐞 Yeni hata bildirimi" if len(ogeler) == 1 else f"🐞 {len(ogeler)} yeni hata bildirimi"

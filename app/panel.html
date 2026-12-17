@@ -425,7 +425,7 @@ const DURUM = {kontrol_bekliyor: "Kontrol bekliyor", yeni: "Yeni", sabah_islenec
   ONAY: "Bayi onayı bekleniyor", SORU: "Bayiye soru soruldu", bekliyor: "Onayınızı bekliyor", hata: "Gönderilemedi", alici_eksik: "Alıcı numarası eksik"};
 // eski kayıtlarda WhatsApp'ın ham İngilizce cevabı durur
 const hataYazi = h => /24-hour|131047/.test(h) && !h.startsWith("Alıcı") ? "Alıcı son 24 saatte hatta yazmadığı için WhatsApp düz mesaja izin vermedi. Alıcı yazınca yeniden gönderebilirsiniz." : h;
-const TUR = {personel_karari: "Sipariş kararı", bayi_cevap: "Bayiye cevap", icmal: "Gün sonu icmali", hata_bildirimi: "Hata bildirimi"};
+const TUR = {personel_karari: "Sipariş kararı", bayi_cevap: "Bayiye cevap", icmal: "Gün sonu icmali", hata_bildirimi: "Hata bildirimi", hata_cevabi: "Hata bildirimi cevabı"};
 
 async function yukle() {
   try {

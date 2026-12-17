@@ -195,3 +195,28 @@ def test_firma_silinince_bildirimleri_de_gider(sistem):
     _bildir(a)
     sayim = sistem.main.kok_depo.firma_sayimlari("a-gida")
     assert sayim["hata_bildirimleri"] == 1
+
+
+def test_kapanan_bildirimin_cevabi_rapor_kisisine_gider(sistem):
+    _hazirla(sistem)
+    m = sistem.main
+    a = _giris(sistem, "a-gida")
+    _bildir(a)
+    rid = m.kok_depo.firma("a-gida").hata_bildirimleri()[0]["id"]
+    adres = f"/yonetim/hata-bildirimleri/a-gida/{rid}"
+    # rapor kişisi yokken gitmez, cevap yine panelde
+    m.baglamlar.al("a-gida").depo.ayar_kaydet({"toptanci_telefon": ""}); m.baglamlar.al("a-gida").katalog.yenile()
+    sistem.kayit.giden.clear()
+    v = sistem.yon.post(adres, json={"durum": "cozuldu", "firmaya_cevap": "Bağlantıyı yeniledik."}).json()
+    assert v["firmaya_mesaj"] == "rapor_kisisi_yok" and sistem.kayit.giden == []
+    # rapor kişisi varken: onay modunda da beklemeden gider, bir kez
+    m.baglamlar.al("a-gida").depo.ayar_kaydet({"toptanci_telefon": "905009998877"}); m.baglamlar.al("a-gida").katalog.yenile()
+    assert sistem.yon.post(adres, json={"durum": "inceleniyor"}).json()["firmaya_mesaj"] is None
+    v = sistem.yon.post(adres, json={"durum": "reddedildi", "firmaya_cevap": "Sorun bizde görünmüyor, bayi numarasını kontrol edin."}).json()
+    assert v["firmaya_mesaj"] == "gonderildi" and len(sistem.kayit.giden) == 1
+    govde = json.dumps(sistem.kayit.giden[0][1], ensure_ascii=False)
+    assert "905009998877" in govde and "kapatıldı" in govde and "bayi numarasını kontrol edin" in govde
+    # yalnız not ya da cevap düzeltmesi yeniden mesaj göndermez
+    assert sistem.yon.post(adres, json={"yonetici_notu": "tamam"}).json()["firmaya_mesaj"] is None
+    assert len(sistem.kayit.giden) == 1
+    assert a.get("/panel/veri").json()["taslaklar"] == []    # gönderildi, bekleyenlerde görünmez
