@@ -179,6 +179,22 @@ class YapayZeka:
             "prompt_cache_key": ONBELLEK_ANAHTARI,
             "store": False,
         }
+        return self._iste(govde, Yorum.model_validate)
+
+    def yapilandir(self, talimat: str, girdiler: list[str], ad: str, sema: dict, cozumle=None, efor: str = "low",
+                   en_cok: int = 2000) -> dict:
+        """Genel yapılandırılmış istek: talimat + geliştirici girdileri, katı JSON şeması. Sözlük döner (cozumle verilirse
+        onun sonucu). Başarısızsa YZHatasi."""
+        govde = {
+            "model": self.model, "instructions": talimat,
+            "input": [{"role": "developer", "content": g} for g in girdiler],
+            "text": {"format": {"type": "json_schema", "name": ad, "strict": True, "schema": sema}},
+            "reasoning": {"effort": efor}, "max_output_tokens": en_cok, "store": False,
+        }
+        return self._iste(govde, cozumle or (lambda x: x))
+
+    def _iste(self, govde: dict, cozumle):
+        """İsteği gönderir; geçici hatada artan beklemeyle en çok 3 kez, bozuk cevapta en çok bir kez daha dener."""
         son_hata = None
         for deneme in range(len(self.DENEME_BEKLEME_SN) + 1):
             if deneme and isinstance(son_hata, (httpx.HTTPError, YZGeciciHata)):
@@ -193,7 +209,7 @@ class YapayZeka:
                 cevap = r.json()
                 metin_json = next(c["text"] for o in cevap.get("output", []) if o.get("type") == "message"
                                   for c in o.get("content", []) if c.get("type") == "output_text")
-                yorum = Yorum.model_validate(json.loads(metin_json))
+                sonuc = cozumle(json.loads(metin_json))
                 kullanim = cevap.get("usage") or {}
                 girdi = kullanim.get("input_tokens", 0)
                 onbellek = (kullanim.get("input_tokens_details") or {}).get("cached_tokens", 0)
@@ -201,7 +217,7 @@ class YapayZeka:
                                   "onbellek_yuzde": round(100 * onbellek / girdi) if girdi else 0,
                                   "cikti": kullanim.get("output_tokens", 0), "deneme": deneme + 1,
                                   "sure_ms": int((time.perf_counter() - bas) * 1000)}
-                return yorum
+                return sonuc
             except (httpx.HTTPError, YZHatasi, ValidationError, ValueError, StopIteration, KeyError) as e:
                 son_hata = e
                 if deneme >= 1 and not isinstance(e, (httpx.HTTPError, YZGeciciHata)):

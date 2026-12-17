@@ -56,6 +56,8 @@ app/
   hata_bildirimi.py  panelden Orkeflow'a "Hata bildir": doğrulama (günde 10, 10 dk çift basış engeli), gönderim anının
                   maskeli bağlamı, yönetim ekranında durum (yeni → inceleniyor → çözüldü/reddedildi) ve firmaya cevap;
                   yeni bildirim Telegram'a (teknisyen botu, sessiz saatte sabah toplu)
+  teshis.py       teknisyen bildirimi anlar: kayıtlardan gerçekler, yapay zeka (yoksa kural) teşhisi, ön koşullu onarım
+                  (bot adresini yenile, gidemeyeni yeniden gönder, takılanı yeniden işle); tutarsa kendisi kapatıp firmaya yazar
   main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu ve teknisyen zamanlayıcısı
   panel.html, giris.html
 araclar/musteri_linki.py   yeni müşteri için Kapso WhatsApp bağlantı linki

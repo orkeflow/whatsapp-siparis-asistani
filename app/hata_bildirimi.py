@@ -28,6 +28,9 @@ GECISLER = {   # hangi durumdan hangisine geçilebilir (aynı durumda kalıp yal
 }
 CEVAP_ZORUNLU = {"cozuldu": "Çözüldü demeden önce firmaya kısa bir cevap yazın.",
                  "reddedildi": "Reddetmeden önce sebebi firmaya yazın."}
+EYLEM_ADI = {"webhook_yenile": "Botun mesaj adresini yeniledim",
+             "gonderilemeyenleri_yeniden_gonder": "Gönderilemeyen mesajları yeniden gönderdim",
+             "takilanlari_yeniden_isle": "Cevapsız kalan bayi mesajlarını yeniden işledim"}
 EN_AZ, EN_COK = 10, 2000
 NOT_SINIRI = 2000
 GUNLUK_SINIR = 10
@@ -150,13 +153,42 @@ def firmaya_mesaj(r: dict) -> str:
                       f"Orkeflow'un cevabı: {r['firmaya_cevap']}", "", "Ayrıntı panelinizde, \"Hata bildir\" bölümünde."])
 
 
+def cevabi_gonder(b, r: dict) -> str:
+    """Kapanan bildirimin cevabı firmanın kendi botundan (WhatsApp firmasında kendi numarasından) rapor kişisine gider.
+    Onay modunu beklemez. Rapor kişisi yoksa gitmez (cevap yine panelde); gidemezse panelde gönderilemeyen mesaj olur."""
+    alici = telefon_normalize(b.katalog.ayar_degeri("toptanci_telefon", "") or "")
+    if not alici:
+        return "rapor_kisisi_yok"
+    s = b.postaci.ilet([{"alici": alici, "metin": firmaya_mesaj(r), "tur": "hata_cevabi"}])
+    durum = (s[0] if s else {}).get("durum", "hata")
+    b.depo.log("hata_cevabi_gonder", {"id": r["id"]}, durum)
+    return durum
+
+
+def _inceleme_satirlari(r: dict) -> list[str]:
+    inc = r.get("inceleme") or {}
+    t = inc.get("teshis") or {}
+    if not t:
+        return ["Teknisyen: inceleyemedim, sana bıraktım."] if inc.get("hata") else []
+    satirlar = [f"Teknisyen: {t.get('ozet', '')}"]
+    for e in inc.get("eylemler") or []:
+        if e["sonuc"] != "atlandi":
+            satirlar.append(f"Yaptığım: {EYLEM_ADI.get(e['eylem'], e['eylem'])} ({'oldu' if e['sonuc'] == 'tamam' else 'olmadı'}"
+                            + (f", {e['ayrinti']}" if e.get("ayrinti") else "") + ")")
+    if inc.get("karar") == "kapatti":
+        satirlar.append("Sonuç: Kapattım, firmaya cevap yazdım.")
+    elif inc.get("karar") == "birakti":
+        satirlar.append(f"Sonuç: Sana bıraktım. Önerdiğim cevap: {inc.get('oneri', '')}")
+    return satirlar
+
+
 def haber_metni(ogeler: list[tuple[str, dict]], adres: str, sabah: bool = False) -> str:
     """Orkeflow'a Telegram haberi. ogeler: (firma adı, bildirim)."""
     bas = "🐞 Yeni hata bildirimi" if len(ogeler) == 1 else f"🐞 {len(ogeler)} yeni hata bildirimi"
     satirlar = [bas + (" (gece gelenler)" if sabah else "")]
     for firma, r in ogeler:
         ozet = r["aciklama"] if len(r["aciklama"]) <= 200 else r["aciklama"][:199] + "…"
-        satirlar += ["", f"Firma: {firma}", f"Konu: {KONULAR.get(r['konu'], r['konu'])}", ozet]
+        satirlar += ["", f"Firma: {firma}", f"Konu: {KONULAR.get(r['konu'], r['konu'])}", ozet] + _inceleme_satirlari(r)
     metin = maskele("\n".join(satirlar))
     # adres maskelenmez (uzun alan adı anahtar sanılmasın); kullanıcıdan gelmez, ayardan gelir
     return metin + (f"\n\nYönetim ekranı: {adres}/admin#hata-bildirimleri" if adres else "")

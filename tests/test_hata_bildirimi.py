@@ -13,7 +13,11 @@ from tests.test_teknisyen import SahteTelegram, Saat
 GUN = datetime(2026, 11, 5, 11, 0, tzinfo=TZ)
 
 
-def _hazirla(sistem, an=GUN):
+def _hazirla(sistem, an=GUN, incele=True):
+    """incele=False: teknisyenin bildirimi kendiliğinden incelemesi kapalı (yalnız elle yönetim akışını sınayan testler)."""
+    if not incele:
+        sistem.main.teknisyen.bildirimi_incele = lambda *a, **k: None
+        sistem.main.teknisyen.bildirimleri_incele = lambda *a, **k: 0
     saat = Saat(an)
     for fid in ("a-gida", "b-gida"):
         sistem.main.baglamlar.al(fid).asistan._simdi = saat
@@ -27,8 +31,8 @@ def _bildir(c, **ek):
     return c.post("/panel/hata-bildir", json=g)
 
 
-def test_sema_10_ve_tablo_rls_listesinde():
-    assert SEMA_SURUMU == 10 and "hata_bildirimleri" in VERI_TABLOLARI
+def test_sema_ve_tablo_rls_listesinde():
+    assert SEMA_SURUMU == 11 and "hata_bildirimleri" in VERI_TABLOLARI
     d = Depo("sqlite:///:memory:")
     r = d.hata_bildirimi_ekle("x@y.z", "diger", None, "bir şey oldu burada", None, {"a": 1}, "2026-11-05T11:00:00")
     assert r["durum"] == "yeni" and r["baglam"] == {"a": 1} and r["firma_okudu"] is True and r["bildirim_gitti"] is False
@@ -39,12 +43,12 @@ def test_dolu_veritabaninda_goc_iki_kez_guvenli(tmp_path):
     d = Depo(f"sqlite:///{yol}")
     d.bayi_kaydet({"telefon": "905551112233", "bayi_adi": "Eski Bayi", "iskonto_orani": 0, "aktif": True})
     con = sqlite3.connect(yol)   # sürüm 9 veritabanı: tablo yok, sürüm 9
-    con.execute("DROP TABLE hata_bildirimleri"); con.execute("DELETE FROM sema_surumu WHERE surum = 10"); con.commit(); con.close()
+    con.execute("DROP TABLE hata_bildirimleri"); con.execute("DELETE FROM sema_surumu WHERE surum >= 10"); con.commit(); con.close()
     for _ in range(2):
         d = Depo(f"sqlite:///{yol}")
     assert [b["bayi_adi"] for b in d.bayiler()] == ["Eski Bayi"] and d.hata_bildirimleri() == []
     con = sqlite3.connect(yol)
-    assert con.execute("SELECT MAX(surum) FROM sema_surumu").fetchone()[0] == 10
+    assert con.execute("SELECT MAX(surum) FROM sema_surumu").fetchone()[0] == 11
     con.close()
 
 
@@ -99,7 +103,7 @@ def test_dogrulama_sinir_ve_mukerrer(sistem):
 
 
 def test_firma_baskasinin_bildirimini_goremez(sistem):
-    _hazirla(sistem)
+    _hazirla(sistem, incele=False)
     a, b = _giris(sistem, "a-gida"), _giris(sistem, "b-gida", "b-sifresi-123")
     _bildir(a)
     assert b.get("/panel/hata-bildirimleri").json()["bildirimler"] == []
@@ -116,7 +120,7 @@ def test_firma_baskasinin_bildirimini_goremez(sistem):
 
 
 def test_yonetici_akisi_ve_firma_cevabi_gorur(sistem):
-    _hazirla(sistem)
+    _hazirla(sistem, incele=False)
     a = _giris(sistem, "a-gida")
     _bildir(a)
     yon = sistem.yon
@@ -198,7 +202,7 @@ def test_firma_silinince_bildirimleri_de_gider(sistem):
 
 
 def test_kapanan_bildirimin_cevabi_rapor_kisisine_gider(sistem):
-    _hazirla(sistem)
+    _hazirla(sistem, incele=False)
     m = sistem.main
     a = _giris(sistem, "a-gida")
     _bildir(a)
@@ -220,3 +224,16 @@ def test_kapanan_bildirimin_cevabi_rapor_kisisine_gider(sistem):
     assert sistem.yon.post(adres, json={"yonetici_notu": "tamam"}).json()["firmaya_mesaj"] is None
     assert len(sistem.kayit.giden) == 1
     assert a.get("/panel/veri").json()["taslaklar"] == []    # gönderildi, bekleyenlerde görünmez
+
+
+def test_sema_10_dan_11_e_sutunlar_eklenir(tmp_path):
+    yol = tmp_path / "s10.db"
+    d = Depo(f"sqlite:///{yol}")
+    d.hata_bildirimi_ekle("x@y.z", "diger", None, "eski sürümdeki bildirim", None, {}, "2026-11-05T11:00:00")
+    con = sqlite3.connect(yol)
+    for c in ("inceleme_durumu", "inceleme", "inceleme_tarihi", "inceleme_deneme"):
+        con.execute(f"ALTER TABLE hata_bildirimleri DROP COLUMN {c}")
+    con.execute("DELETE FROM sema_surumu WHERE surum = 11"); con.execute("INSERT INTO sema_surumu VALUES (10, '2026')"); con.commit(); con.close()
+    d = Depo(f"sqlite:///{yol}")
+    r = d.hata_bildirimleri()[0]
+    assert r["aciklama"] == "eski sürümdeki bildirim" and r["inceleme"] == {} and r["inceleme_deneme"] == 0

@@ -23,7 +23,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 10
+SEMA_SURUMU = 11
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -258,7 +258,11 @@ CREATE TABLE IF NOT EXISTS hata_bildirimleri (
     olusturma TEXT NOT NULL,
     guncelleme TEXT NOT NULL,
     cozum_tarihi TEXT,
-    bildirim_gitti INTEGER NOT NULL DEFAULT 0
+    bildirim_gitti INTEGER NOT NULL DEFAULT 0,
+    inceleme_durumu TEXT,
+    inceleme TEXT,
+    inceleme_tarihi TEXT,
+    inceleme_deneme INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS hata_bildirimi_firma_durum ON hata_bildirimleri (firma_id, durum);
 CREATE INDEX IF NOT EXISTS telegram_baglar_telefon ON telegram_baglar (firma_id, telefon);
@@ -556,6 +560,21 @@ def _goc_8_9(con, pg: bool) -> None:
         _toplu(con, pg, ["ALTER TABLE urunler ADD COLUMN grup TEXT NOT NULL DEFAULT ''"])
 
 
+# sürüm 11: teknisyenin hata bildirimi incelemesi (yapay zeka teşhisi, onarımlar, sonuç)
+_EK_SUTUNLAR_11 = {"hata_bildirimleri": (("inceleme_durumu", "TEXT"), ("inceleme", "TEXT"), ("inceleme_tarihi", "TEXT"),
+                                         ("inceleme_deneme", "INTEGER NOT NULL DEFAULT 0"))}
+
+
+def _goc_10_11(con, pg: bool) -> None:
+    k = []
+    for t, sutunlar in _EK_SUTUNLAR_11.items():
+        var = _sutunlar(con, pg, t)
+        if var:   # yeni kurulumda tablo henüz yok; birazdan bu sütunlarla kurulur
+            k += [f"ALTER TABLE {t} ADD COLUMN {ad} {tur}" for ad, tur in sutunlar if ad not in var]
+    if k:
+        _toplu(con, pg, k)
+
+
 KORUNAN_FIRMA = "orkeflow-test"   # telefon testlerinin firması; veritabanı da silinmesine izin vermez
 
 
@@ -637,6 +656,8 @@ def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None,
         _goc_7_8(con, pg)
     if (surum or 0) < 9:
         _goc_8_9(con, pg)
+    if (surum or 0) < 11:
+        _goc_10_11(con, pg)
     _toplu(con, pg, _komutlar(_SEMA, pg))
     if (surum or 0) < SEMA_SURUMU:
         _toplu(con, pg, [f"INSERT INTO sema_surumu (surum, uygulandi) VALUES ({SEMA_SURUMU}, '{_simdi()}') ON CONFLICT (surum) DO NOTHING"])
@@ -1146,10 +1167,11 @@ class Depo:
     @staticmethod
     def _hata_bildirimi(r: dict | None) -> dict | None:
         if r:
-            try:
-                r["baglam"] = json.loads(r["baglam"]) if r.get("baglam") else {}
-            except ValueError:
-                r["baglam"] = {}
+            for alan in ("baglam", "inceleme"):
+                try:
+                    r[alan] = json.loads(r[alan]) if r.get(alan) else {}
+                except ValueError:
+                    r[alan] = {}
             r["firma_okudu"], r["bildirim_gitti"] = bool(r["firma_okudu"]), bool(r["bildirim_gitti"])
         return r
 
@@ -1183,15 +1205,36 @@ class Depo:
         return self._hata_bildirimi(self._calistir("SELECT * FROM hata_bildirimleri WHERE firma_id = ? AND id = ?",
                                                    (self._f(), bildirim_id), getir="bir"))
 
-    def hata_bildirimi_guncelle(self, bildirim_id: int, an: str, **alanlar) -> dict | None:
-        """Bildirim bu firmada yoksa None döner."""
+    def hata_bildirimi_guncelle(self, bildirim_id: int, an: str, eski_durum: str | None = None, **alanlar) -> dict | None:
+        """Bildirim bu firmada yoksa (eski_durum verildiyse durumu o değilse) hiçbir şey yapmaz ve None döner."""
         izinli = {"durum", "yonetici_notu", "firmaya_cevap", "firma_okudu", "cozum_tarihi"}
         if not alanlar or set(alanlar) - izinli:
             raise ValueError("geçersiz bildirim alanı")
         atama = ", ".join(f"{a} = ?" for a in alanlar)
+        kosul, p = ("", ()) if eski_durum is None else (" AND durum = ?", (eski_durum,))
         return self._hata_bildirimi(self._calistir(
-            f"UPDATE hata_bildirimleri SET {atama}, guncelleme = ? WHERE firma_id = ? AND id = ? RETURNING *",
-            tuple(alanlar.values()) + (an, self._f(), bildirim_id), getir="bir"))
+            f"UPDATE hata_bildirimleri SET {atama}, guncelleme = ? WHERE firma_id = ? AND id = ?{kosul} RETURNING *",
+            tuple(alanlar.values()) + (an, self._f(), bildirim_id) + p, getir="bir"))
+
+    def incelenecek_bildirimler(self, eski: str) -> list[dict]:
+        """Teknisyenin incelemesi gereken yeni bildirimler: hiç incelenmemiş ya da incelemesi eski'den önce başlayıp takılmış."""
+        return [self._hata_bildirimi(r) for r in self._calistir(
+            "SELECT * FROM hata_bildirimleri WHERE firma_id = ? AND durum = 'yeni' AND inceleme_deneme < 2 AND "
+            "(inceleme_durumu IS NULL OR (inceleme_durumu = 'suruyor' AND inceleme_tarihi < ?)) ORDER BY id",
+            (self._f(), eski), getir="hepsi")]
+
+    def inceleme_sahiplen(self, bildirim_id: int, an: str, eski: str) -> bool:
+        """İncelemeyi bu örnek yapacak: koşullu tek sorgu, iki örnek aynı anda isterse yalnız biri alır. En çok 2 deneme."""
+        r = self._calistir(
+            "UPDATE hata_bildirimleri SET inceleme_durumu = 'suruyor', inceleme_tarihi = ?, inceleme_deneme = inceleme_deneme + 1 "
+            "WHERE firma_id = ? AND id = ? AND inceleme_deneme < 2 AND "
+            "(inceleme_durumu IS NULL OR (inceleme_durumu = 'suruyor' AND inceleme_tarihi < ?)) RETURNING id",
+            (an, self._f(), bildirim_id, eski), getir="bir")
+        return r is not None
+
+    def inceleme_yaz(self, bildirim_id: int, durum: str, inceleme: dict, an: str) -> None:
+        self._calistir("UPDATE hata_bildirimleri SET inceleme_durumu = ?, inceleme = ?, inceleme_tarihi = ? WHERE firma_id = ? AND id = ?",
+                       (durum, json.dumps(inceleme, ensure_ascii=False, default=str), an, self._f(), bildirim_id))
 
     def hata_cevabi_okunmamis(self) -> int:
         r = self._calistir("SELECT COUNT(*) AS n FROM hata_bildirimleri WHERE firma_id = ? AND firma_okudu = 0",

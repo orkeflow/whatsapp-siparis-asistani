@@ -1,7 +1,8 @@
 """Teknisyen: uygulamanın içinde, Railway'de çalışan bakım görevlisi.
 
 Beş dakikada bir (ve açılışta) kontrol eder, basit sorunları kendisi düzeltir, gerisini Telegram'dan sade dille
-haber verir. Programın koduna dokunmaz, yapay zeka çağırmaz, GitHub'a gitmez.
+haber verir. Programın koduna dokunmaz, GitHub'a gitmez. Yapay zekayı yalnız firmanın hata bildirimini anlamak için
+çağırır (bkz. teshis.py): onarımı sabit listeden seçer, her onarım kayıtlardaki gerçekle ön koşullu ve doğrulamalıdır.
 
 - Kontroller: veritabanı, firmaların mesaj hattı (Telegram botu ya da WhatsApp), firma eksikleri (boş fiyat/stok, geçersiz rapor numarası,
   24 saat penceresi kapalı alıcıya gidemeyen mesaj, onay modunda uzun bekleyen taslak), kaçan gün sonu raporu,
@@ -281,13 +282,19 @@ class Teknisyen:
     BILDIRIM_ARALIGI = timedelta(hours=6)
     SESSIZ = (23, 8)
 
+    INCELEME_TAKILMA = timedelta(minutes=10)   # bu kadar süredir "sürüyor" görünen inceleme takılmış sayılır
+    HABER_BEKLEME = timedelta(minutes=2)       # Telegram haberi incelemeyi en çok bu kadar bekler
+
     def __init__(self, kok, baglamlar, ayar, telegram: Telegram | None = None, simdi=None, icmal=None,
-                 surum: str | None = None, saat=time.monotonic):
+                 surum: str | None = None, saat=time.monotonic, yz=None):
         self.kok, self.baglamlar, self.ayar = kok, baglamlar, ayar
         self.telegram = telegram
         self.tz = ZoneInfo(ayar.SAAT_DILIMI)
         self._simdi = simdi or (lambda: datetime.now(self.tz))
         self.icmal = icmal          # gün sonu raporunu bir kez daha deneyen işlev: icmal(baglam)
+        self.yz = yz                # hata bildirimi teşhisi (yapay zeka; yoksa kural)
+        self.webhook_adresi = None  # firmanın botunun olması gereken mesaj adresi: webhook_adresi(firma)
+        self.webhook_yenile = None  # botun mesaj adresini yeniden kuran onarım: webhook_yenile(firma)
         self.surum = surum if surum is not None else surum_kimligi()
         self._saat = saat
         self._kilit = threading.Lock()
@@ -352,7 +359,8 @@ class Teknisyen:
                 gorevler += [(f"{fid}:eksikler", lambda fid=fid: self.eksikleri_denetle(self.baglamlar.al(fid), an)),
                              (f"{fid}:kayit", lambda fid=fid: self._log_tara(self.baglamlar.al(fid).depo, an)),
                              (f"{fid}:icmal", lambda fid=fid: self._icmal_denetle(self.baglamlar.al(fid), an)),
-                             (f"{fid}:takilan", lambda fid=fid: self._takilanlari_isle(self.baglamlar.al(fid), an, bas))]
+                             (f"{fid}:takilan", lambda fid=fid: self._takilanlari_isle(self.baglamlar.al(fid), an, bas)),
+                             (f"{fid}:bildirim", lambda fid=fid: self.bildirimleri_incele(self.baglamlar.al(fid), an))]
             gorevler.append(("eskiyen", lambda: self._eskiyenleri_kapat(an)))
             for ad, is_ in gorevler:
                 if self._saat() - bas > self.TUR_SINIRI_SN:
@@ -579,6 +587,9 @@ class Teknisyen:
                 if not depo.firma_id:
                     continue
                 for r in depo.hata_haberi_bekleyenler():
+                    incelendi = r.get("inceleme_durumu") not in (None, "suruyor")
+                    if not incelendi and an - self._tarih(r["olusturma"]) < self.HABER_BEKLEME:
+                        continue   # teknisyen inceliyor: haber sonucuyla birlikte gider
                     if depo.hata_haberi_sahiplen(r["id"]):
                         ogeler.append((depo, r))
             if not ogeler:
@@ -593,6 +604,123 @@ class Teknisyen:
                 self.kok.log("teknisyen_telegram", {"hata_bildirimi": len(ogeler)}, None, hata=f"{type(e).__name__}: {e}")
                 return 0
             return len(ogeler)
+
+    # ------------------------------------------------------------ hata bildirimini anla, onar, kapat
+    def bildirimleri_incele(self, b, an=None) -> int:
+        """Firmanın incelenmemiş (ya da incelemesi takılmış) yeni bildirimleri."""
+        an = an or self._simdi()
+        n = 0
+        for r in b.depo.incelenecek_bildirimler(_an_yazi(an - self.INCELEME_TAKILMA)):
+            if self.bildirimi_incele(b, r["id"], an):
+                n += 1
+        return n
+
+    def bildirimi_incele(self, b, bildirim_id: int, an=None) -> dict | None:
+        """Gerçekleri toplar, yapay zekayla (yoksa kuralla) teşhis koyar, ön koşulu tutan onarımları yapar ve doğrular.
+        Onarımlar tuttuysa ya da gerçekle doğrulanan firma tarafı sebepse bildirimi kapatır ve firmaya yazar; değilse
+        "inceleniyor"a alıp cevap önerisini yöneticiye bırakır. Sahiplenme koşulludur: iki örnekte bir kez."""
+        from . import hata_bildirimi, teshis
+        an = an or self._simdi()
+        yazi = _an_yazi(an)
+        if not b.depo.inceleme_sahiplen(bildirim_id, yazi, _an_yazi(an - self.INCELEME_TAKILMA)):
+            return None
+        bas = self._saat()
+        inc: dict = {}
+        try:
+            r = b.depo.hata_bildirimi_al(bildirim_id)
+            if not r or r["durum"] != "yeni":
+                b.depo.inceleme_yaz(bildirim_id, "atlandi", {"neden": "bildirim artık yeni değil"}, yazi)
+                return None
+            top = teshis.gercekleri_topla(self, b, r, an)
+            g, ic = top["gercekler"], top["ic"]
+            t = None
+            if self.yz is not None and getattr(self.yz, "hazir", False):
+                try:
+                    t = teshis.yz_teshisi(self.yz, r, g)
+                    inc["kaynak"] = "yapay_zeka"
+                except Exception as e:
+                    inc["yz_hatasi"] = type(e).__name__
+            if t is None:
+                t = teshis.kural_teshisi(g)
+                inc["kaynak"] = "kural"
+            inc.update(teshis=t, gercekler=g)
+            sonuclar = []
+            for e in dict.fromkeys(t.get("eylemler") or []):
+                neden = teshis.on_kosul(e, g)
+                if neden:
+                    sonuclar.append({"eylem": e, "sonuc": "atlandi", "neden": neden})
+                    continue
+                try:
+                    tamam, ayrinti = self._onar(e, b, ic, an)
+                except Exception as ex:
+                    hata_kaydet(b.depo, an, exc=ex, nerede="teknisyen")
+                    tamam, ayrinti = False, type(ex).__name__
+                sonuclar.append({"eylem": e, "sonuc": "tamam" if tamam else "olmadi", "ayrinti": ayrinti})
+            inc["eylemler"] = sonuclar
+            yapilan = [s for s in sonuclar if s["sonuc"] != "atlandi"]
+            if yapilan:
+                kapat = all(s["sonuc"] == "tamam" for s in yapilan)
+            else:
+                kapat = (t["sebep"] in teshis.FIRMA_TARAFI and t.get("guven") == "yuksek"
+                         and teshis.firma_tarafi_dogru(t["sebep"], g))
+            cevap = " ".join(str(t.get("firmaya_cevap") or "").split())[:hata_bildirimi.NOT_SINIRI] \
+                or "Bildiriminizi inceledik ve gereğini yaptık."
+            yazi2 = _an_yazi(self._simdi())
+            if kapat:
+                y = b.depo.hata_bildirimi_guncelle(bildirim_id, yazi2, eski_durum="yeni", durum="cozuldu", firmaya_cevap=cevap,
+                                                   firma_okudu=0, cozum_tarihi=yazi2)
+                inc["karar"] = "kapatti" if y else "yonetici_ilgilendi"
+                if y:
+                    b.depo.log("hata_bildirimi_islem", {"id": bildirim_id, "yonetici": "teknisyen", "eski": "yeni"},
+                               {"durum": "cozuldu", "cevap": True, "not": False})
+                    try:
+                        inc["firmaya_mesaj"] = hata_bildirimi.cevabi_gonder(b, y)
+                    except Exception as e:
+                        hata_kaydet(b.depo, an, exc=e, nerede="taslak_gonder")
+                        inc["firmaya_mesaj"] = "hata"
+            else:
+                y = b.depo.hata_bildirimi_guncelle(bildirim_id, yazi2, eski_durum="yeni", durum="inceleniyor")
+                inc["karar"] = "birakti" if y else "yonetici_ilgilendi"
+                inc["oneri"] = cevap
+                if y:
+                    b.depo.log("hata_bildirimi_islem", {"id": bildirim_id, "yonetici": "teknisyen", "eski": "yeni"},
+                               {"durum": "inceleniyor", "cevap": False, "not": False})
+            inc["sure_ms"] = int((self._saat() - bas) * 1000)
+            b.depo.inceleme_yaz(bildirim_id, "tamam", inc, yazi2)
+            return inc
+        except Exception as e:
+            hata_kaydet(b.depo, an, exc=e, nerede="teknisyen")
+            inc["hata"] = type(e).__name__
+            b.depo.inceleme_yaz(bildirim_id, "hata", inc, yazi)
+            return inc
+
+    def _onar(self, eylem: str, b, ic: dict, an) -> tuple[bool, str]:
+        """Tek onarım ve doğrulaması. (tuttu mu, kısa ayrıntı)."""
+        if eylem == "webhook_yenile":
+            if not (self.webhook_yenile and isinstance(b.postaci.gonderici, TelegramGonderici)):
+                return False, "onarım yolu yok"
+            f = self.kok.firma_al(b.firma_id) or {}
+            once = an.timestamp()
+            self.webhook_yenile(f)
+            d = telegram_webhook_durumu(b.postaci.gonderici.anahtar)
+            beklenen = self.webhook_adresi(f) if self.webhook_adresi else d.get("url")
+            son = d.get("last_error_date")
+            tuttu = bool(d.get("url")) and d.get("url") == beklenen and (not son or float(son) < once)
+            return tuttu, "adres yerinde" if tuttu else "adres yenilendi ama hata sürüyor"
+        if eylem == "gonderilemeyenleri_yeniden_gonder":
+            ids = ic.get("taslaklar") or []
+            gitti = sum(1 for i in ids if b.postaci.taslak_gonder(i).get("durum") == "gonderildi")
+            return bool(ids) and gitti == len(ids), f"{gitti}/{len(ids)} mesaj gitti"
+        if eylem == "takilanlari_yeniden_isle":
+            ids = ic.get("takilanlar") or []
+            yazi = _an_yazi(an)
+            for i in ids:
+                b.depo.takilan_guncelle(i, yazi, sonraki_deneme=yazi)
+            self._takilanlari_isle(b, an, self._saat())
+            durum = {x["id"]: x["durum"] for x in b.depo.takilanlar()}
+            tamam = sum(1 for i in ids if durum.get(i) == "yeniden_islendi")
+            return bool(ids) and tamam == len(ids), f"{tamam}/{len(ids)} mesaj işlendi"
+        return False, "bilinmeyen onarım"
 
     def _firma_adi(self, depo) -> str:
         if not depo.firma_id:

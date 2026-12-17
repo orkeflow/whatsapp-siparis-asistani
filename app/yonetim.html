@@ -775,11 +775,11 @@ async function hataBildirimleriYukle() {
   const durum = document.getElementById("hb-durum").value, firma = document.getElementById("hb-firma").value;
   try { HB = await istek(`/yonetim/hata-bildirimleri?durum=${encodeURIComponent(durum === "acik" ? "" : durum)}&firma=${encodeURIComponent(firma)}`); }
   catch (h) { kutu.innerHTML = '<div class="bos">Bildirimler alınamadı.</div>'; return; }
-  const sayi = document.getElementById("hb-sayi");
-  sayi.hidden = !HB.sayim.yeni; sayi.textContent = `${HB.sayim.yeni} yeni`;
+  const sayi = document.getElementById("hb-sayi"), acikSayi = (HB.sayim.yeni || 0) + (HB.sayim.inceleniyor || 0);
+  sayi.hidden = !acikSayi; sayi.textContent = `${acikSayi} açık`;
   const liste = durum === "acik" ? HB.bildirimler.filter(b => b.durum === "yeni" || b.durum === "inceleniyor") : HB.bildirimler;
   kutu.innerHTML = liste.length ? liste.map(b => `<div class="hb-satir">
-      <div class="ozet-yazi"><span class="rozet ${HB_RENK[b.durum] ?? "soluk"}">${esc(b.durum_adi)}</span> <b>${esc(b.firma)}</b> · ${esc(b.konu_adi)}
+      <div class="ozet-yazi"><span class="rozet ${HB_RENK[b.durum] ?? "soluk"}">${esc(b.durum_adi)}</span>${(b.inceleme || {}).karar === "kapatti" ? ' <span class="rozet">Teknisyen çözdü</span>' : ""} <b>${esc(b.firma)}</b> · ${esc(b.konu_adi)}
         <span class="kucuk">· ${esc(once(b.olusturma))}</span><p>${esc(b.aciklama.split("\n")[0].slice(0, 160))}</p></div>
       <button type="button" data-hb="${esc(b.firma_id)}|${b.id}">İncele</button></div>`).join("")
     : `<div class="bos">${durum === "acik" ? "Açık bildirim yok." : "Bildirim yok."}</div>`;
@@ -821,6 +821,24 @@ function hbBaglam(b) {
     t => `<div>${esc(t.aciklama)} <span class="kucuk">· ${esc(t.sinif)} · ${t.sayi} kez · son ${esc(tarih(t.son))}</span></div>`);
   return `<p class="alt-baslik">Gönderildiği andaki durum${g.kanal ? " · kanal: " + esc(g.kanal) : ""}</p>` + parcalar.join("");
 }
+const HB_SEBEP = {bot_baglantisi: "Botun bağlantısı", mesaj_gonderilemedi: "Gidemeyen mesaj", takilan_mesaj: "Cevapsız kalan mesaj",
+  bayi_botu_baslatmadi: "Bayi botu başlatmamış", bayi_kayitsiz_veya_pasif: "Bayi pasif", urun_eksik: "Ürün eksiği",
+  kullanim_sorusu: "Kullanım sorusu", program_hatasi: "Program hatası", belirsiz: "Belirsiz"};
+const HB_EYLEM = {webhook_yenile: "Botun mesaj adresini yeniledi", gonderilemeyenleri_yeniden_gonder: "Gönderilemeyen mesajları yeniden gönderdi",
+  takilanlari_yeniden_isle: "Cevapsız kalan mesajları yeniden işledi"};
+const HB_KARAR = {kapatti: "Kendisi kapattı, firmaya yazdı", birakti: "Size bıraktı", yonetici_ilgilendi: "Siz önce davrandınız"};
+function hbInceleme(b) {
+  const i = b.inceleme || {}, t = i.teshis;
+  if (!t) return i.hata ? `<p class="alt-baslik">Teknisyenin incelemesi</p><p>İnceleyemedi (${esc(i.hata)}).</p>`
+    : (b.inceleme_durumu === "suruyor" ? '<p class="alt-baslik">Teknisyenin incelemesi</p><p>İnceliyor...</p>' : "");
+  const eylemler = (i.eylemler || []).map(e => `<div class="${e.sonuc === "olmadi" ? "hata" : ""}">${esc(HB_EYLEM[e.eylem] || e.eylem)}:
+    <b>${e.sonuc === "tamam" ? "oldu" : e.sonuc === "olmadi" ? "olmadı" : "yapmadı"}</b>${e.ayrinti ? " · " + esc(e.ayrinti) : ""}${e.neden ? " · " + esc(e.neden) : ""}</div>`).join("");
+  return `<p class="alt-baslik">Teknisyenin incelemesi · ${i.kaynak === "yapay_zeka" ? "yapay zeka" : "kural"}${i.yz_hatasi ? " (yapay zeka hata verdi)" : ""}</p>
+    <table class="tablo"><tr><th>Teşhis</th><td>${esc(t.ozet)}</td></tr>
+    <tr><th>Sebep · güven</th><td>${esc(HB_SEBEP[t.sebep] || t.sebep)} · ${esc({yuksek: "yüksek", orta: "orta", dusuk: "düşük"}[t.guven] || t.guven)}</td></tr>
+    <tr><th>Sonuç</th><td>${esc(HB_KARAR[i.karar] || i.karar || "")}</td></tr></table>
+    ${eylemler ? `<div class="olaylar">${eylemler}</div>` : ""}`;
+}
 function hbAc(b) {
   HB_ACIK = b;
   formHatalari(hbf);
@@ -828,8 +846,8 @@ function hbAc(b) {
   document.getElementById("hb-bilgi").innerHTML = `<span class="rozet ${HB_RENK[b.durum] ?? "soluk"}">${esc(b.durum_adi)}</span>
     ${esc(trTarih(b.olusturma))} · ${esc(b.bildiren)}${b.olay_zamani ? " · olay: " + esc(trTarih(b.olay_zamani)) : ""}${b.cozum_tarihi ? " · kapandı: " + esc(trTarih(b.cozum_tarihi)) : ""}`;
   document.getElementById("hb-metin").textContent = b.aciklama;
-  document.getElementById("hb-baglam").innerHTML = hbBaglam(b.baglam);
-  document.getElementById("hb-cevap").value = b.firmaya_cevap || "";
+  document.getElementById("hb-baglam").innerHTML = hbInceleme(b) + hbBaglam(b.baglam);
+  document.getElementById("hb-cevap").value = b.firmaya_cevap || (b.inceleme || {}).oneri || "";
   document.getElementById("hb-not").value = b.yonetici_notu || "";
   const gecis = (HB.gecisler || {})[b.durum] || [];
   document.getElementById("hb-dugmeler").innerHTML = `<button type="button" data-hb-git>Firmanın paneline geç</button><button type="button" data-kapat>Kapat</button>

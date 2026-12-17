@@ -169,9 +169,11 @@ def bot_bilgisi(anahtar: str) -> dict:
     return _istek(anahtar, "getMe", zaman=10) or {}
 
 
-def webhook_kur(anahtar: str, adres: str, gizli: str) -> None:
+def webhook_kur(anahtar: str, adres: str, gizli: str, bekleyenleri_at: bool = True) -> None:
+    """Botun mesaj adresini kurar. İlk bağlamada eski bekleyen mesajlar atılır; onarımda (bekleyenleri_at=False) bayinin
+    cevapsız kalan mesajları korunur ve adres düzelince işlenir."""
     _istek(anahtar, "setWebhook", {"url": adres, "secret_token": gizli, "allowed_updates": GUNCELLEME_TURLERI,
-                                   "drop_pending_updates": True}, zaman=15)
+                                   "drop_pending_updates": bekleyenleri_at}, zaman=15)
 
 
 def komutlari_kur(anahtar: str) -> None:

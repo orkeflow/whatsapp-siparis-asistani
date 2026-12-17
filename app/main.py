@@ -254,7 +254,7 @@ def urun_vektorleri_hepsi() -> None:
 
 
 teknisyen = Teknisyen(kok_depo, baglamlar, ayar, telegram=Telegram(ayar.TEKNISYEN_TELEGRAM_TOKEN, ayar.TEKNISYEN_TELEGRAM_SOHBET),
-                      icmal=icmal_kontrol)
+                      icmal=icmal_kontrol, yz=baglamlar.yz)
 
 
 def teknisyen_kur(z) -> None:
@@ -855,6 +855,24 @@ def _telegram_basligi(anahtar: str) -> str:
     """Telegram'ın her istekte yolladığı gizli başlık. Adresteki anahtardan sunucunun şifreleme anahtarıyla türetilir:
     adres bir logda görünse bile başlık tahmin edilemez. Veritabanında saklanmaz."""
     return hmac.new(ayar.SIFRELEME_ANAHTARI.encode(), f"telegram:{anahtar}".encode(), hashlib.sha256).hexdigest()
+
+
+def _webhook_adresi(f: dict) -> str | None:
+    """Firmanın botunun olması gereken mesaj adresi."""
+    gizli = f.get("telegram_anahtar")
+    return f"{ayar.PANEL_ADRESI}/webhook/telegram/{gizli}" if gizli and ayar.PANEL_ADRESI else None
+
+
+def _webhook_yenile(f: dict) -> None:
+    """Teknisyenin onarımı: botun mesaj adresini kayıtlı anahtarla yeniden kurar. Bayinin bekleyen mesajları atılmaz."""
+    adres = _webhook_adresi(f)
+    if not (adres and kasa.hazir and f.get("telegram_bot_gizli")):
+        raise RuntimeError("bot anahtarı ya da panel adresi yok")
+    telegram.webhook_kur(kasa.coz(f["telegram_bot_gizli"])["t"], adres, _telegram_basligi(f["telegram_anahtar"]), bekleyenleri_at=False)
+    kok_depo.log("telegram_onarim", {"firma": f["id"]}, "mesaj adresi yenilendi")
+
+
+teknisyen.webhook_adresi, teknisyen.webhook_yenile = _webhook_adresi, _webhook_yenile
 
 
 @app.post("/webhook/telegram/{anahtar}")
@@ -1647,8 +1665,14 @@ def _an_yazi(an: datetime) -> str:
     return an.replace(tzinfo=None).isoformat(timespec="seconds")
 
 
-def _hata_haberi_gonder() -> None:
-    """Yeni bildirimin Telegram haberi (arka planda; sessiz saatteyse teknisyenin sonraki turu yollar)."""
+def _hata_haberi_gonder(firma_id: str | None = None, bildirim_id: int | None = None) -> None:
+    """Arka planda: teknisyen bildirimi inceler (anlar, onarır, gerekirse kapatır), sonra Telegram haberi gider
+    (sessiz saatteyse teknisyenin sonraki turu yollar)."""
+    if firma_id and bildirim_id:
+        try:
+            teknisyen.bildirimi_incele(baglamlar.al(firma_id), bildirim_id)
+        except Exception as e:
+            hata_kaydet(kok_depo, exc=e, nerede="teknisyen")
     try:
         teknisyen.hata_haberleri()
     except Exception as e:
@@ -1679,7 +1703,7 @@ async def hata_bildir(request: Request, arka: BackgroundTasks, er: Erisim = Depe
                                     temiz["aciklama"], temiz["olay_zamani"], baglam, an)
     er.depo.log("hata_bildirimi", {"id": r["id"], "konu": r["konu"], "rol": er.rol}, "alındı")
     if not ayar.DEMO_MODU:
-        arka.add_task(_hata_haberi_gonder)
+        arka.add_task(_hata_haberi_gonder, er.depo.firma_id, r["id"])
     return {"bildirim": hata_bildirimi.firmaya_gorunen(r), "mukerrer": False}
 
 
@@ -2016,19 +2040,11 @@ async def yonetim_hata_bildirimi_isle(firma_id: str, bildirim_id: int, request: 
 
 
 def _hata_cevabini_gonder(firma_id: str, r: dict) -> str:
-    """Kapanan bildirimin cevabı firmanın kendi botundan (WhatsApp firmasında kendi numarasından) rapor kişisine gider.
-    Onay modunu beklemez. Rapor kişisi yoksa gitmez; cevap yine panelde. Gidemezse panelde gönderilemeyen mesaj olur."""
+    """Kapanan bildirimin cevabı rapor kişisine (bkz. hata_bildirimi.cevabi_gonder). Demoda gitmez."""
     if ayar.DEMO_MODU:
         return "demo"
     try:
-        b = baglamlar.al(firma_id)
-        alici = telefon_normalize(b.katalog.ayar_degeri("toptanci_telefon", "") or "")
-        if not alici:
-            return "rapor_kisisi_yok"
-        s = b.postaci.ilet([{"alici": alici, "metin": hata_bildirimi.firmaya_mesaj(r), "tur": "hata_cevabi"}])
-        durum = (s[0] if s else {}).get("durum", "hata")
-        b.depo.log("hata_cevabi_gonder", {"id": r["id"]}, durum)
-        return durum
+        return hata_bildirimi.cevabi_gonder(baglamlar.al(firma_id), r)
     except Exception as e:
         hata_kaydet(kok_depo, exc=e, nerede="taslak_gonder")
         return "hata"
