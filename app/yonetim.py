@@ -5,6 +5,7 @@ import io
 import re
 import zipfile
 from datetime import datetime
+from xml.etree import ElementTree
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
@@ -19,6 +20,15 @@ SIPARIS_DURUMLARI = {"kontrol_bekliyor": "Kontrol bekliyor", "yeni": "Yeni", "sa
 EXCEL_SINIRI = 5 * 1024 * 1024
 EXCEL_ACIK_SINIRI = 50 * 1024 * 1024  # dosyanın açılmış (sıkıştırılmamış) hali; şişirilmiş dosya belleği doldurmasın
 SATIR_SINIRI = 5000
+# Bayt sınırı yetmez: openpyxl her biçim (<xf/>) için ~600, her ortak metin (<si/>) için ~90 bayt ayırır ve bu
+# bölümleri bütünüyle belleğe alır. Her bölümün etiket ("<") sayısı açılmadan önce sayılır. Gerçek 5000 satırlık
+# liste: sayfa ~260 bin, ortak metin ~180 bin, biçim birkaç yüz, diğer bölümler birkaç yüz etiket.
+SAYFA_ETIKET_SINIRI = 2_000_000       # sayfa satır satır okunur (SATIR_SINIRI'nda durur)
+ORTAK_METIN_ETIKET_SINIRI = 600_000
+BICIM_ETIKET_SINIRI = 100_000
+DIGER_ETIKET_SINIRI = 20_000
+_SAYFA_TURU = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+_ORTAK_METIN_TURU = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
 
 URUN_SUTUNLARI = [("kod", "Kod"), ("ad", "Ürün adı"), ("grup", "Grup"), ("birim", "Birim"), ("fiyat", "Fiyat (TL)"), ("stok", "Stok"),
                   ("es_anlamlilar", "Kısa isimler"), ("alternatif_kod", "Alternatif kod"), ("aktif", "Aktif")]
@@ -200,6 +210,42 @@ def durum_adi(durum: str) -> str:
     return ad + (" (fiyat eksik)" if durum.endswith("_fiyat_eksik") else "")
 
 
+def _etiket_sayisi(z: zipfile.ZipFile, bilgi: zipfile.ZipInfo) -> int:
+    n = 0
+    with z.open(bilgi) as f:
+        while parca := f.read(1 << 20):
+            n += parca.count(b"<")
+    return n
+
+
+def _parca_sayisi_asiyor_mu(z: zipfile.ZipFile) -> bool:
+    """Bölümlerden biri gerçek bir listede olamayacak kadar çok etiket taşıyorsa True. Bölümün türü, openpyxl'in
+    de baktığı içerik türü listesinden okunur; yeri değiştirilmiş ortak metin tablosu sayfa payı alamaz."""
+    turler: dict[str, str] = {}
+    try:
+        bilgi = z.getinfo("[Content_Types].xml")
+        if _etiket_sayisi(z, bilgi) <= DIGER_ETIKET_SINIRI:
+            # yerleşik okuyucu yeterli: dış varlık çözmez, expat 2.4+ iç içe varlık şişirmesini keser (openpyxl de aynısını kullanır)
+            for o in ElementTree.fromstring(z.read(bilgi)).iter():
+                if o.tag.endswith("Override"):
+                    turler[o.get("PartName", "").lstrip("/")] = o.get("ContentType", "")
+    except KeyError:
+        pass  # liste yoksa her bölüm en küçük sınırla sayılır (gerçek dosyada hep vardır)
+    for bilgi in z.infolist():
+        ad, tur = bilgi.filename, turler.get(bilgi.filename)
+        if ad == "xl/styles.xml":  # openpyxl biçimleri hep bu adresten okur
+            sinir = BICIM_ETIKET_SINIRI
+        elif tur == _ORTAK_METIN_TURU:
+            sinir = ORTAK_METIN_ETIKET_SINIRI
+        elif tur == _SAYFA_TURU and ad.startswith("xl/worksheets/"):
+            sinir = SAYFA_ETIKET_SINIRI
+        else:
+            sinir = DIGER_ETIKET_SINIRI
+        if _etiket_sayisi(z, bilgi) > sinir:
+            return True
+    return False
+
+
 def _excel_oku(veri: bytes, sutunlar: list[tuple[str, str]]) -> list[tuple[int, dict]]:
     if len(veri) > EXCEL_SINIRI:
         raise DogrulamaHatasi({"dosya": "Dosya 5 MB'tan büyük olamaz."})
@@ -211,6 +257,12 @@ def _excel_oku(veri: bytes, sutunlar: list[tuple[str, str]]) -> list[tuple[int, 
         raise okunamadi
     if acik > EXCEL_ACIK_SINIRI:
         raise DogrulamaHatasi({"dosya": "Dosya açıldığında çok büyük. Lütfen panelden indirdiğiniz Excel şablonunu kullanın."})
+    try:
+        asiyor = _parca_sayisi_asiyor_mu(zipfile.ZipFile(io.BytesIO(veri)))
+    except (zipfile.BadZipFile, ValueError, OSError, ElementTree.ParseError):
+        raise okunamadi
+    if asiyor:
+        raise DogrulamaHatasi({"dosya": "Dosyanın yapısı olağan dışı. Lütfen panelden indirdiğiniz Excel şablonunu kullanın."})
     try:
         wb = load_workbook(io.BytesIO(veri), read_only=True, data_only=True)
     except Exception:

@@ -6,6 +6,7 @@ değişiklik önbelleği hemen yeniler.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -29,6 +30,9 @@ def gelen_numara(tel: str) -> str:
     eklenir; 10 haneli yabancı numara (ör. Küba +53 5...) Türk numarasına çevrilip bir bayinin yerine geçemez."""
     rakam = "".join(c for c in str(tel or "") if c.isdigit())
     return "90" + rakam[1:] if rakam.startswith("0") and len(rakam) == 11 else rakam
+
+
+_ALAN = re.compile(r"\{(\w+)\}")  # mesaj metnindeki düz {alan}
 
 
 def varsayilan_mesajlar() -> dict[str, str]:
@@ -107,12 +111,12 @@ class Katalog:
         sablon = self.veri()["mesajlar"].get(anahtar)
         if sablon is None:
             sablon = "[eksik mesaj metni: " + anahtar + "]"
-        try:
-            # mesaj metinlerinde {firma} ve {firma_telefon} her zaman kullanılabilir
-            return sablon.format(**{"firma": self.ayar_degeri("firma_adi", ""),
-                                    "firma_telefon": self.ayar_degeri("firma_telefon", ""), **degerler})
-        except (KeyError, IndexError, ValueError):
-            return sablon
+        # mesaj metinlerinde {firma} ve {firma_telefon} her zaman kullanılabilir
+        degerler = {"firma": self.ayar_degeri("firma_adi", ""), "firma_telefon": self.ayar_degeri("firma_telefon", ""),
+                    **degerler}
+        # str.format kullanılmaz: firmanın yazdığı metindeki "{firma:{firma}}" gibi biçim ifadeleri
+        # ortak sunucuda dev metin üretip belleği bitirebilir. Yalnız düz {alan} değiştirilir, bilinmeyen kalır.
+        return _ALAN.sub(lambda m: str(degerler[m.group(1)]) if m.group(1) in degerler else m.group(0), sablon)
 
     def alternatif(self, urun: dict) -> dict | None:
         """Önce ürüne tanımlı alternatif, yoksa aynı başlıklı stoklu ürün."""

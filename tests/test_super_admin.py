@@ -110,6 +110,18 @@ def test_hatali_kod_kilide_sayilir(sistem):
     assert c.post("/iki-asama", data={"kod": totp(sistem.gizli, 1)}).status_code == 429  # kilitliyken doğru kod da geçmez
 
 
+def test_dogru_sifreyle_giris_kod_hata_sayacini_sifirlamaz(sistem):
+    """Güvenlik taraması X-22248deead: şifreyi bilen biri her 7 yanlış koddan sonra yeniden giriş yapıp
+    sayacı sıfırlayarak doğrulama kodunu sınırsız deneyemesin. Kod sayacını yalnız doğru kod siler."""
+    c = TestClient(sistem.main.app, base_url="https://test")
+    c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]})
+    assert [c.post("/iki-asama", data={"kod": "123456"}).status_code for _ in range(7)] == [401] * 7
+    assert c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]},
+                  follow_redirects=False).headers["location"] == "/iki-asama"
+    assert c.post("/iki-asama", data={"kod": "123456"}).status_code == 401
+    assert c.post("/iki-asama", data={"kod": totp(sistem.gizli, 1)}).status_code == 429
+
+
 def test_firmaya_gecis_ve_sifre_degisimi_dogrulamayi_korur(sistem):
     assert sistem.yon.post("/yonetim/firmalar/a-gida/gec").status_code == 200
     assert sistem.yon.get("/panel/veri").json()["firma"] == "A Gıda"

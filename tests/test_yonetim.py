@@ -150,6 +150,23 @@ def test_mesaj_duzenle_alan_kontrolu_ve_varsayilan(ist):
     assert m["degisti"] is False
 
 
+def test_bicim_ifadeli_mesaj_alani_kaydedilemez(ist):
+    """Güvenlik taraması F-ee4f0e8c27: yalnız düz {alan} yazılabilir; iç içe ya da biçim ifadeli alan reddedilir."""
+    for metin in ("{firma:{firma}}", "{firma:>99999}", "{firma!r}", "{firma.__class__}", "{firma[0]}", "Merhaba {"):
+        assert ist.post("/panel/mesajlar/kayitsiz", json={"metin": metin}).status_code == 422, metin
+
+
+def test_eski_bicim_ifadeli_sablon_dev_metin_uretmez(ist):
+    """Güvenlik taraması F-ee4f0e8c27: önceden kaydedilmiş '{firma:{firma}}' ve firma adı 'a>100000' sunucuda
+    100 bin karakterlik metin üretmesin (gerçek saldırıda genişlik milyarlar olur, ortak sunucu çöker)."""
+    ist.post("/panel/firma", json={"firma_adi": "a>100000", "toptanci_telefon": "05441089676", "calisma_gunleri": [1, 2, 3, 4, 5],
+                                   "calisma_baslangic": "08:30", "calisma_bitis": "18:00", "icmal_saati": "18:30"})
+    k = ist.main.asistan.k
+    k.depo.mesaj_kaydet("kayitsiz", "Merhaba {firma:{firma}} / {firma}")
+    k.yenile()
+    assert k.mesaj("kayitsiz") == "Merhaba {firma:a>100000} / a>100000"  # biçim ifadesi düz metin kalır
+
+
 def test_gonderim_modu_yalniz_yonetici(ist):
     assert ist.post("/panel/gonderim-modu", json={"mod": "otomatik"}).status_code == 403
     ist.get("/cikis"); ist.post("/giris", data={"sifre": "yonetici-sifre"})

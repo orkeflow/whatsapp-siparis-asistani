@@ -130,6 +130,78 @@ def test_normal_excel_hala_yuklenir(istemci):
     assert r.status_code == 200 and r.json()["eklenen"] == 0
 
 
+# --- 3b. Excel: az bayt ama milyonlarca minik parça (güvenlik taraması X-4981a71c50) -------------------------
+# Bayt sınırı yetmez: openpyxl her <xf/> için ~600, her <si/> için ~90 bayt bellek ayırır. 50 MB'lık sahte
+# dosya GB'larca bellek ve dakikalarca işlem demek; ortak sunucu bütün firmalar için durur.
+
+_NS = b'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+_ORTAK_METIN_TURU = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+
+
+def _parcali_xlsx(ad: str, govde: bytes, tur: str | None = None, satir: int = 1) -> bytes:
+    """Ürün şablonu başlıklı Excel; `ad` bölümü `govde` olur (tur verilirse içerik türü listesine eklenir)."""
+    wb = Workbook()
+    wb.active.append(["Kod", "Ürün adı", "Birim", "Fiyat (TL)", "Stok"])
+    for i in range(satir):
+        wb.active.append([f"URN-{i:05d}", f"Ürün adı uzun bir açıklama {i}", "koli", 12.5, 40])
+    tampon = io.BytesIO()
+    wb.save(tampon)
+    kaynak = zipfile.ZipFile(io.BytesIO(tampon.getvalue()))
+    cikti = io.BytesIO()
+    with zipfile.ZipFile(cikti, "w", zipfile.ZIP_DEFLATED) as z:
+        for bilgi in kaynak.infolist():
+            d = kaynak.read(bilgi.filename)
+            if bilgi.filename == "[Content_Types].xml" and tur:
+                d = d.replace(b"</Types>", f'<Override PartName="/{ad}" ContentType="{tur}"/></Types>'.encode())
+            if bilgi.filename != ad:
+                z.writestr(bilgi.filename, d)
+        z.writestr(ad, govde)
+    return cikti.getvalue()
+
+
+def _openpyxl_e_verilmemeli(monkeypatch) -> list:
+    """openpyxl'e verilen dosyaları sayar (okuma kodu her hatayı yakaladığı için hata fırlatmak yetmez)."""
+    cagrilar = []
+    monkeypatch.setattr(yonetim, "load_workbook", lambda *a, **k: cagrilar.append(1))
+    return cagrilar
+
+
+def test_yuz_binlerce_bos_bicim_parcasi_okunmadan_reddedilir(monkeypatch):
+    govde = b'<?xml version="1.0"?><styleSheet ' + _NS + b"><cellXfs>" + b"<xf/>" * 200_000 + b"</cellXfs></styleSheet>"
+    veri = _parcali_xlsx("xl/styles.xml", govde)
+    assert len(veri) < 50_000  # birkaç KB
+    cagrilar = _openpyxl_e_verilmemeli(monkeypatch)
+    with pytest.raises(DogrulamaHatasi):
+        yonetim.excel_urunleri_oku(veri, set())
+    assert cagrilar == []
+
+
+def test_milyonlarca_bos_ortak_metin_okunmadan_reddedilir(monkeypatch):
+    govde = b'<?xml version="1.0"?><sst ' + _NS + b">" + b"<si/>" * 1_000_000 + b"</sst>"
+    veri = _parcali_xlsx("xl/sharedStrings.xml", govde, _ORTAK_METIN_TURU)
+    cagrilar = _openpyxl_e_verilmemeli(monkeypatch)
+    with pytest.raises(DogrulamaHatasi):
+        yonetim.excel_urunleri_oku(veri, set())
+    assert cagrilar == []
+
+
+def test_ortak_metin_sayfa_klasorune_tasinsa_da_sinir_uygulanir(monkeypatch):
+    """Ortak metin tablosunun yeri içerik türü listesinden okunur; sayfa klasörüne koymak sayfa payını vermez."""
+    govde = b'<?xml version="1.0"?><sst ' + _NS + b">" + b"<si/>" * 1_000_000 + b"</sst>"
+    veri = _parcali_xlsx("xl/worksheets/sheet9.xml", govde, _ORTAK_METIN_TURU)
+    cagrilar = _openpyxl_e_verilmemeli(monkeypatch)
+    with pytest.raises(DogrulamaHatasi):
+        yonetim.excel_urunleri_oku(veri, set())
+    assert cagrilar == []
+
+
+def test_buyuk_gercek_urun_listesi_hala_okunur():
+    """5000 satırlık gerçekçi liste (Excel'in yazdığı gibi 45 bin satırlık ortak metin tablosuyla) sınıra takılmaz."""
+    govde = b'<?xml version="1.0"?><sst ' + _NS + b">" + b"<si><t>Urun adi uzun bir aciklama</t></si>" * 45_000 + b"</sst>"
+    veri = _parcali_xlsx("xl/sharedStrings.xml", govde, _ORTAK_METIN_TURU, satir=yonetim.SATIR_SINIRI)
+    assert len(yonetim.excel_urunleri_oku(veri, set())) == yonetim.SATIR_SINIRI
+
+
 # --- 4. Gelen WhatsApp numarası ülke koduyla gelir; yabancı numara Türk bayiye dönüşmez ----------------------
 
 def test_gelen_numara_turk_onekini_eklemez():

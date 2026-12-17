@@ -700,7 +700,10 @@ async def iki_asama_dogrula(request: Request):
     adres = _istemci_adresi(request)
     kurulum = not kul["iki_asama_acik"]
     gizli = _bekleyen_gizli(kul) if kurulum else kasa.coz(kul["iki_asama_gizli"] or "").get("g", "")
-    if oturum.engelli_mi(adres) or oturum.engelli_mi("e:" + kul["eposta"]):
+    # kod denemelerinin kendi sayacı: şifreyle giriş "e:" ve adres sayaçlarını siler, bunu silmez;
+    # yalnız doğru kod siler (yoksa şifreyi bilen biri her girişte sayacı sıfırlayıp kodu sınırsız dener)
+    kod_sayaci = f"iki:{kul['id']}"
+    if oturum.engelli_mi(adres) or oturum.engelli_mi("e:" + kul["eposta"]) or oturum.engelli_mi(kod_sayaci):
         kok_depo.log("iki_asama", {"adres": adres, "eposta": kul["eposta"]}, "engellendi", hata="çok fazla hatalı deneme")
         return _iki_asama_sayfasi(kul, gizli if kurulum else None,
                                   "Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
@@ -712,10 +715,10 @@ async def iki_asama_dogrula(request: Request):
         if kimlik.kurtarma_ozeti(kod) in kodlar:
             kurtarma = [k for k in kodlar if k != kimlik.kurtarma_ozeti(kod)]
     if adim is None and kurtarma is None:
-        oturum.hata_ekle(adres); oturum.hata_ekle("e:" + kul["eposta"])
+        oturum.hata_ekle(adres); oturum.hata_ekle("e:" + kul["eposta"]); oturum.hata_ekle(kod_sayaci)
         kok_depo.log("iki_asama", {"adres": adres, "eposta": kul["eposta"]}, "basarisiz")
         return _iki_asama_sayfasi(kul, gizli if kurulum else None, "Kod tutmadı. Uygulamadaki güncel kodu yazın.", 401)
-    oturum.hatalari_sil(adres); oturum.hatalari_sil("e:" + kul["eposta"])
+    oturum.hatalari_sil(adres); oturum.hatalari_sil("e:" + kul["eposta"]); oturum.hatalari_sil(kod_sayaci)
     deger = kullanici_cerezi.uret(kul["id"], v.get("f"), kul["oturum_surumu"], iki_asama=True)
     if kurulum:
         kodlar = kimlik.kurtarma_kodlari()
@@ -1740,6 +1743,8 @@ async def mesaj_kaydet(anahtar: str, request: Request, er: Erisim = Depends(pane
         bilinmeyen = sorted(set(re.findall(r"\{[^{}]*\}", metin)) - izinli)
         if bilinmeyen:
             raise DogrulamaHatasi({"metin": "Bu mesajda kullanılamayan alan: " + ", ".join(bilinmeyen)})
+        if re.search(r"[{}]", re.sub(r"\{\w+\}", "", metin)):  # iç içe ya da yarım süslü parantez
+            raise DogrulamaHatasi({"metin": "Süslü parantez yalnız {alan} biçiminde kullanılabilir."})
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
     er.depo.mesaj_kaydet(anahtar, metin)
