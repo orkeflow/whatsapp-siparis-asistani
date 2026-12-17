@@ -3,6 +3,7 @@
 Kapso'ya gerçek istek atılmaz; bağlantı linki, numara listesi ve webhook kurma taklit edilir.
 """
 import sqlite3
+import time
 from datetime import timedelta
 
 import pytest
@@ -108,6 +109,65 @@ def test_hatali_kod_kilide_sayilir(sistem):
     durumlar = [c.post("/iki-asama", data={"kod": "123456"}).status_code for _ in range(10)]
     assert 429 in durumlar
     assert c.post("/iki-asama", data={"kod": totp(sistem.gizli, 1)}).status_code == 429  # kilitliyken doğru kod da geçmez
+
+
+def test_eszamanli_kod_denemeleri_siniri_asamaz(sistem):
+    """Güvenlik taraması X-e23664ac52: sınır gövdeden önce denetlenince bekletilen 12 istek 12 kod denemesi olurdu."""
+    from tests.eszamanli import gecikmeli_istekler
+    c = TestClient(sistem.main.app, base_url="https://test")
+    c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]})
+    cerez = f"{sistem.main.CEREZ}={c.cookies.get(sistem.main.CEREZ)}"
+    kodlar = gecikmeli_istekler(sistem.main.app, "/iki-asama", [f"kod={100000 + i}".encode() for i in range(12)], cerez)
+    assert kodlar.count(401) <= 8 and kodlar.count(429) >= 4, kodlar
+
+
+def test_eszamanli_mevcut_sifre_denemeleri_siniri_asamaz(sistem):
+    """Aynı kalıp /sifre'de: oturumu ele geçiren biri mevcut şifreyi sınırın ötesinde deneyemesin."""
+    from tests.eszamanli import gecikmeli_istekler
+    c = _giris(sistem, "a-gida")
+    cerez = f"{sistem.main.CEREZ}={c.cookies.get(sistem.main.CEREZ)}"
+    govdeler = [f"mevcut=yanlis-{i}&yeni=baska-sifre-123&yeni2=baska-sifre-123".encode() for i in range(12)]
+    kodlar = gecikmeli_istekler(sistem.main.app, "/sifre", govdeler, cerez)
+    assert kodlar.count(401) <= 8 and kodlar.count(429) >= 4, kodlar
+
+
+def test_firmaya_gecis_kodsuz_oturumu_dogrulanmis_saymaz(sistem, monkeypatch):
+    """Güvenlik taraması X-d7cbf5f158 / X-2cb20935b4: doğrulama kapalıyken şifreyle açılmış oturum firmaya geçince
+    "kod girildi" işareti alıyordu; doğrulama sonradan açılınca kod hiç sorulmuyordu."""
+    monkeypatch.setattr(sistem.main.ayar, "IKI_ASAMA", False)
+    c = TestClient(sistem.main.app, base_url="https://test")
+    assert c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).status_code == 303
+    assert c.post("/yonetim/firmalar/a-gida/gec").status_code == 200
+    monkeypatch.setattr(sistem.main.ayar, "IKI_ASAMA", True)
+    assert c.get("/admin", follow_redirects=False).headers["location"] == "/iki-asama"
+
+
+def test_firmaya_gecis_oturum_suresini_uzatmaz(sistem, monkeypatch):
+    """Firmaya her geçiş yeni 7 günlük çerez veriyordu; oturum kendini sonsuza kadar uzatabiliyordu."""
+    def coz(deger):  # çerez değeri tırnaklı gelir (base64 '=' içerir)
+        return sistem.main.kullanici_cerezi.coz(deger.strip('"'))
+    once = coz(sistem.yon.cookies.get(sistem.main.CEREZ))
+    simdi = time.time()
+    monkeypatch.setattr(time, "time", lambda: simdi + 3600)  # bir saat sonra geçiş
+    r = sistem.yon.post("/yonetim/firmalar/a-gida/gec")
+    assert r.status_code == 200
+    sonra = coz(r.cookies.get(sistem.main.CEREZ))
+    assert sonra["f"] == "a-gida" and sonra["m"] == 1 and sonra["b"] == once["b"]
+
+
+def test_eposta_sonuna_bosluk_eklemek_hesap_siniri_atlatmaz(sistem):
+    """Güvenlik taraması X-57dbdbea60: e-postanın sonuna boşluk doldurup en sona bir harf koyan biri, kesme
+    işleminden sonra her denemede başka bir sayaç anahtarı elde ediyordu. Hesabın sınırı tek sayaçta sayılmalı."""
+    c = TestClient(sistem.main.app, base_url="https://test")
+    n = 254 - len(YONETICI[0])
+    for i in range(8):
+        dolgu = " " * i + "\t" + " " * (n - i - 1)  # her denemede farklı boşluk dizisi
+        r = c.post("/giris", data={"eposta": YONETICI[0] + dolgu + "x", "sifre": "yanlis-sifre"},
+                   headers={"x-forwarded-for": f"10.1.0.{i}"}, follow_redirects=False)
+        assert r.status_code == 401
+    r = c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]},
+               headers={"x-forwarded-for": "10.1.9.9"}, follow_redirects=False)
+    assert r.status_code == 429
 
 
 def test_dogru_sifreyle_giris_kod_hata_sayacini_sifirlamaz(sistem):

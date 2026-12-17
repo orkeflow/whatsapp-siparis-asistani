@@ -77,6 +77,14 @@ def test_basic_dogru_sifre_calisir(istemci):
     assert istemci.get("/panel/veri", auth=("x", "musteri-sifre")).json()["rol"] == "musteri"
 
 
+def test_eszamanli_giris_denemeleri_siniri_asamaz(istemci):
+    """Güvenlik taraması X-29c2bfbd05: tek firmalı girişte sınır gövdeden önce denetlenince bekletilen 12 istek
+    12 şifre denemesi olurdu (adres sınırı 8)."""
+    from tests.eszamanli import gecikmeli_istekler
+    kodlar = gecikmeli_istekler(istemci.app, "/giris", [f"sifre=yanlis-{i}".encode() for i in range(12)])
+    assert kodlar.count(401) <= 8 and kodlar.count(429) >= 4, kodlar
+
+
 def test_basic_sinirini_adres_basligi_degistirerek_asamaz(istemci):
     for i in range(8):
         istemci.get("/panel/veri", auth=("x", "yanlis"), headers={"x-forwarded-for": f"10.0.0.{i}"})

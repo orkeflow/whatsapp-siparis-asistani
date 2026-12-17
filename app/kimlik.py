@@ -78,9 +78,11 @@ class KullaniciCerezi:
         self._anahtar = hashlib.sha256(("kullanici-oturum|" + anahtar).encode()).digest()
         self.sure_sn = sure_sn
 
-    def uret(self, kullanici_id: int, firma_id: str | None, surum: int, iki_asama: bool = False) -> str:
-        """iki_asama: Orkeflow yöneticisi bu oturumda doğrulama kodunu girdi ("m" alanı)."""
-        v = {"u": kullanici_id, "f": firma_id, "v": surum, "b": int(time.time()) + self.sure_sn}
+    def uret(self, kullanici_id: int, firma_id: str | None, surum: int, iki_asama: bool = False,
+             bitis: int | None = None) -> str:
+        """iki_asama: Orkeflow yöneticisi bu oturumda doğrulama kodunu girdi ("m" alanı).
+        bitis: verilirse oturumun mevcut bitişi korunur (yeni çerez süreyi uzatmaz)."""
+        v = {"u": kullanici_id, "f": firma_id, "v": surum, "b": bitis or int(time.time()) + self.sure_sn}
         if iki_asama:
             v["m"] = 1
         govde = base64.urlsafe_b64encode(json.dumps(v).encode()).decode()

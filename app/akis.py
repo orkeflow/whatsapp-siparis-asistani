@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
 import traceback
@@ -21,6 +22,7 @@ from .yonetim import SIPARIS_DURUMLARI
 
 ONAY_KELIMELERI = {"onay", "onayla", "onayliyorum", "onaylandi", "onaylarim"}
 IPTAL_KELIMELERI = {"iptal", "vazgec", "vazgectim", "iptal et"}
+MIKTAR_UST_SINIRI = 999_999  # menüdeki tuş takımının 6 hanesi; sunucu da uygular (sahte düğme verisi, yazılı miktar)
 # WhatsApp düğmesinin kimliği: "onay:<jeton>" ya da "iptal:<jeton>" (eski özetin düğmesini ayırt eder)
 DUGME = re.compile(r"(onay|iptal):([0-9a-f]{1,32})")
 DETAY = re.compile(r"detay:(\d{1,12})")  # toptancı şablonundaki "Detayı göster" düğmesi
@@ -562,6 +564,8 @@ class Asistan:
             return None
         if miktar <= 0:
             return None
+        if not math.isfinite(miktar) or miktar > MIKTAR_UST_SINIRI:  # 309+ hane sonsuz sayı olur, toplam NaN çıkar
+            return f"{urun['ad']} için yazılan miktar çok büyük. Lütfen miktarı kontrol edip yeniden yazın."
         sepetteki = sum(k["miktar"] for k in veri["sepet"] if k["kod"] == urun["kod"])
         onceki, kendi = (None, False) if teyitli else self._olagan_disi_mi(tel, urun["kod"], sepetteki + miktar)
         if onceki is not None:

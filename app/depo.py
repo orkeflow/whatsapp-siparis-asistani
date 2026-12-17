@@ -312,16 +312,20 @@ def _baglanti_bilgisi(database_url: str) -> dict:
                 host=u.hostname, port=u.port or 5432, database=(u.path or "/").lstrip("/"))
 
 
+DB_KOK_SERTIFIKA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "veri", "db_kok_sertifika.pem")
+
+
 def _pg_baglan(bilgi: dict):
     import ssl as ssl_mod
     ctx = None
     # Canlıda bağlantı Railway iç ağından gider (şifreleme ağ katmanında).
-    # Yerelden Railway'in genel kapısına bağlanırken sertifika Railway'in kendi
-    # imzalı sertifikasıdır; trafik şifrelenir ama sertifika zinciri doğrulanamaz.
+    # Yerelden Railway'in genel kapısına bağlanırken Railway Postgres'in kökü (CN=root-ca, 2029-01-31'e kadar)
+    # sabitlenir ve sunucu adı denetlenir; araya giren biri kendini veritabanı gibi gösteremez. Sunucu
+    # sertifikasının kendisi sabitlenmez: Railway güvenlik güncellemesinde onu yeniler (Tezgah Sesli, 2026-12-12).
     if bilgi["host"] not in ("localhost", "127.0.0.1") and not str(bilgi["host"]).endswith(".railway.internal"):
-        ctx = ssl_mod.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl_mod.CERT_NONE
+        ctx = ssl_mod.create_default_context(cafile=DB_KOK_SERTIFIKA)
+        # kökte "key usage" alanı yok; Python 3.13+ sıkı biçim kuralı onu reddeder (zincir ve ad denetimi sürer)
+        ctx.verify_flags &= ~ssl_mod.VERIFY_X509_STRICT
     return pg8000.dbapi.connect(**bilgi, ssl_context=ctx, timeout=15)
 
 
@@ -924,7 +928,7 @@ class Depo:
             on_ek = "SP-" + s["gun"].replace("-", "")[2:] + "-"
             r = self._calistir("SELECT COUNT(*) AS n FROM siparisler WHERE firma_id = ? AND gun = ?", (f, s["gun"]), getir="bir")
             sira = int(r["n"]) + 1
-            while True:
+            for _ in range(100):
                 no = f"{on_ek}{sira:03d}"
                 try:
                     self._calistir(
@@ -939,9 +943,12 @@ class Depo:
                                           (f, s["sepet_hash"]), getir="bir")
                     if eski:
                         return eski["siparis_no"], False
-                    if "siparis" not in str(e) and "UNIQUE" not in str(e).upper() and "23505" not in str(e):
+                    # yalnız benzersizlik çakışması yeniden denenir; "siparis" geçen başka bir hata (ör. boş toplam)
+                    # eskiden çakışma sanılıp ortak kilit tutulurken sonsuza kadar deneniyordu
+                    if "UNIQUE" not in str(e).upper() and "23505" not in str(e):
                         raise
                     sira += 1
+            raise RuntimeError("Sipariş numarası üretilemedi (100 deneme).")
 
     def siparisler(self, gun: str | None = None, baslangic: str | None = None, bitis: str | None = None,
                    ara: str = "", durum: str = "", limit: int = 2000) -> list[dict]:

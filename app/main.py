@@ -533,11 +533,12 @@ def _giris_sonrasi(kul: dict, cerez: dict | None = None) -> str:
 async def giris_yap(request: Request):
     adres = _istemci_adresi(request)
     if not COK:
+        sifre = (await _form(request)).get("sifre", "")  # sınır denetiminden önce: eşzamanlı istek sınırı aşamaz
         # adres başlığı değiştirilebildiği için ortak bir üst sınır da var (Basic yolundaki gibi)
         if oturum.engelli_mi(adres) or oturum.engelli_mi(GIRIS_GENEL, GIRIS_GENEL_SINIRI):
             depo.log("panel_giris", {"adres": adres}, "engellendi", hata="çok fazla hatalı deneme")
             return _giris_sayfasi("Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
-        rol = oturum.rol_bul((await _form(request)).get("sifre", ""))
+        rol = oturum.rol_bul(sifre)
         if not rol:
             oturum.hata_ekle(adres)
             oturum.hata_ekle(GIRIS_GENEL)
@@ -548,7 +549,9 @@ async def giris_yap(request: Request):
         return _cerez_yaz(RedirectResponse("/panel", status_code=303), request, oturum.cerez_uret(rol))
 
     alanlar = await _form(request)
-    eposta, sifre = kimlik.eposta_temizle(alanlar.get("eposta", ""))[:254], alanlar.get("sifre", "")[:kimlik.SIFRE_EN_COK]
+    # önce kes, sonra temizle: tersinde sona boşluk doldurup harf koyan biri, kesmeden sonra hesabı bulan ama her
+    # denemede başka bir sayaç anahtarı üreten e-posta yazabiliyordu (sınırsız şifre denemesi)
+    eposta, sifre = kimlik.eposta_temizle(alanlar.get("eposta", "")[:254]), alanlar.get("sifre", "")[:kimlik.SIFRE_EN_COK]
     if oturum.engelli_mi(adres) or oturum.engelli_mi("e:" + eposta):
         kok_depo.log("panel_giris", {"adres": adres, "eposta": eposta}, "engellendi", hata="çok fazla hatalı deneme")
         return _giris_sayfasi("Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429, eposta)
@@ -610,9 +613,9 @@ async def sifre_degistir(request: Request):
     if _iki_asama_bekliyor(kul, v):
         return RedirectResponse("/iki-asama", status_code=303)
     adres = _istemci_adresi(request)
+    alanlar = await _form(request)  # sınır denetiminden önce (bkz. iki_asama_dogrula): eşzamanlı istek sınırı aşamaz
     if oturum.engelli_mi(adres) or oturum.engelli_mi("e:" + kul["eposta"]):
         return _sifre_sayfasi(kul, "Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
-    alanlar = await _form(request)
     mevcut = alanlar.get("mevcut", "")[:kimlik.SIFRE_EN_COK]
     if not kimlik.sifre_dogru(mevcut, kul["sifre_ozeti"]):
         oturum.hata_ekle(adres); oturum.hata_ekle("e:" + kul["eposta"])
@@ -703,11 +706,13 @@ async def iki_asama_dogrula(request: Request):
     # kod denemelerinin kendi sayacı: şifreyle giriş "e:" ve adres sayaçlarını siler, bunu silmez;
     # yalnız doğru kod siler (yoksa şifreyi bilen biri her girişte sayacı sıfırlayıp kodu sınırsız dener)
     kod_sayaci = f"iki:{kul['id']}"
+    # gövde sınır denetiminden ÖNCE okunur: denetim ile hata kaydı arasında bekleme (await) kalmaz. Tersinde gövdesi
+    # bekletilen yüzlerce eşzamanlı istek denetimi birlikte geçip her biri bir kod denemesi oluyordu.
+    kod = (await _form(request)).get("kod", "")[:20]
     if oturum.engelli_mi(adres) or oturum.engelli_mi("e:" + kul["eposta"]) or oturum.engelli_mi(kod_sayaci):
         kok_depo.log("iki_asama", {"adres": adres, "eposta": kul["eposta"]}, "engellendi", hata="çok fazla hatalı deneme")
         return _iki_asama_sayfasi(kul, gizli if kurulum else None,
                                   "Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.", 429)
-    kod = (await _form(request)).get("kod", "")[:20]
     adim = kimlik.totp_dogrula(gizli, kod, kul.get("iki_asama_son_adim")) if gizli else None
     kurtarma = None
     if adim is None and not kurulum:
@@ -2468,7 +2473,10 @@ def yonetim_firmaya_gec(firma_id: str, request: Request, kul: dict = Depends(ork
     """Yöneticinin oturumuna firmayı yazar ve paneli açar. Firma seçimi yalnız imzalı çerezde durur."""
     f = _firma_bul(firma_id)
     kok_depo.log("firmaya_gecis", {"firma": f["id"], "yonetici": kul["eposta"]}, None)
-    deger = kullanici_cerezi.uret(kul["id"], f["id"], kul["oturum_surumu"], iki_asama=True)
+    # "kod girildi" işareti ve bitiş mevcut oturumdan taşınır: doğrulama kapalıyken şifreyle açılmış oturum
+    # geçişle doğrulanmış sayılmasın (doğrulama sonra açılınca kod sorulur), geçiş oturumu da uzatmasın
+    _, v = _oturum_kullanicisi(request)
+    deger = kullanici_cerezi.uret(kul["id"], f["id"], kul["oturum_surumu"], iki_asama=bool(v.get("m")), bitis=v.get("b"))
     return _cerez_yaz(JSONResponse({"git": "/panel"}), request, deger)
 
 

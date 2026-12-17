@@ -122,6 +122,39 @@ def test_hata_yakalanir_loglanir_bildirilir(ortam, monkeypatch):
     assert "ZeroDivisionError" in depo.son_hatalar()[0]["hata"]
 
 
+def test_dev_miktar_sepete_girmez(ortam):
+    """Güvenlik taraması X-33c1df2f97: stoğu takip edilmeyen ürüne yazılan dev miktar (309 haneden fazlası
+    sonsuz sayı olur) sepete giriyor, toplam NaN çıkıyordu. Sunucu da menüdeki 6 hane sınırını uygular."""
+    asistan, depo, katalog, _ = ortam
+    depo.urun_kaydet({**depo.urun_al("MAK-SPG"), "stok": None})
+    katalog.yenile()
+    for miktar in ("1000000", "9" * 400):
+        c = yaz(asistan, f"{miktar} koli spagetti")
+        assert "ONAY" not in c[0] and "büyük" in c[0], c[0]
+    yaz(asistan, "onay")
+    assert depo.siparisler(gun="2026-11-05") == []
+
+
+def test_numara_cakismasi_disindaki_kayit_hatasi_donguye_girmez(ortam):
+    """Kayıt hatası metninde 'siparis' geçiyor diye numara çakışması sanılıp sonsuza kadar yeniden deneniyordu
+    (ortak veritabanı kilidi tutulurken). Yalnız gerçek çakışma yeniden denenir."""
+    import threading
+    _, depo, *_ = ortam
+    s = {"gun": "2026-11-05", "tarih": "2026-11-05T11:00:00", "telefon": BAYI, "bayi_adi": "X", "kalemler": [],
+         "ara_toplam": 0, "iskonto_orani": 0, "iskonto": 0, "toplam": None, "durum": "yeni", "sepet_hash": "h1"}
+    sonuc = []
+
+    def kaydet():
+        try:
+            depo.siparis_kaydet(s)
+        except Exception as e:
+            sonuc.append(e)
+    t = threading.Thread(target=kaydet, daemon=True)
+    t.start()
+    t.join(timeout=5)
+    assert not t.is_alive() and sonuc, "kayıt hatası yükselmeli, döngüde kalmamalı"
+
+
 def test_eksik_fiyat_uydurulmaz(ortam):
     asistan, depo, katalog, _ = ortam
     depo.urun_kaydet({**depo.urun_al("NHT-1"), "fiyat": None})
