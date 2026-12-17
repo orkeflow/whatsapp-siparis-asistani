@@ -291,6 +291,7 @@ class Teknisyen:
         self.surum = surum if surum is not None else surum_kimligi()
         self._saat = saat
         self._kilit = threading.Lock()
+        self._haber_kilidi = threading.Lock()
         self._acilis = self._simdi()
         self._log_son_id: dict = {}
         self._sessizdi = False
@@ -367,6 +368,10 @@ class Teknisyen:
                 self._bildir(an)
             except Exception as e:
                 self._kendi_hatasi("bildirim", e, an)
+            try:
+                self.hata_haberleri(an)
+            except Exception as e:
+                self._kendi_hatasi("hata_haberleri", e, an)
         finally:
             try:
                 self.kok.tur_kilidi_birak(self.KILIT)
@@ -556,6 +561,38 @@ class Teknisyen:
         for depo, r in ogeler:
             depo.bulgu_bildirildi(r["id"], yazi, r["sayi"])
         self._sessizdi = False
+
+    # ------------------------------------------------------------ firmaların panelden yazdığı hata bildirimleri
+    def hata_haberleri(self, an=None) -> int:
+        """Haberi henüz gitmemiş firma hata bildirimlerini Telegram'dan tek mesajda yollar; gidenlerin sayısını döner.
+        Sessiz saatte bekler, ilk sessiz olmayan tur toplu yollar. Telegram ayarlı değilse bir şey yapmaz (bildirimler
+        yönetim ekranında durur). Her bildirim veritabanında koşullu sahiplenilir: iki örnek aynı anda çalışsa da haber bir kez gider."""
+        from .hata_bildirimi import haber_metni
+        if not (self.telegram and self.telegram.hazir):
+            return 0
+        an = an or self._simdi()
+        if self.sessiz_mi(an):
+            return 0
+        with self._haber_kilidi:
+            ogeler = []
+            for depo in self._depolar():
+                if not depo.firma_id:
+                    continue
+                for r in depo.hata_haberi_bekleyenler():
+                    if depo.hata_haberi_sahiplen(r["id"]):
+                        ogeler.append((depo, r))
+            if not ogeler:
+                return 0
+            sabah = any(self.sessiz_mi(self._tarih(r["olusturma"])) for _, r in ogeler)
+            metin = haber_metni([(self._firma_adi(d), r) for d, r in ogeler], getattr(self.ayar, "PANEL_ADRESI", ""), sabah=sabah)
+            try:
+                self.telegram.gonder(metin)
+            except Exception as e:
+                for d, r in ogeler:
+                    d.hata_haberi_geri_al(r["id"])   # sonraki tur yeniden dener
+                self.kok.log("teknisyen_telegram", {"hata_bildirimi": len(ogeler)}, None, hata=f"{type(e).__name__}: {e}")
+                return 0
+            return len(ogeler)
 
     def _firma_adi(self, depo) -> str:
         if not depo.firma_id:

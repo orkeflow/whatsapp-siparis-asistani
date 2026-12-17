@@ -116,6 +116,20 @@
   .olaylar div { font-size: 12.5px; padding: 4px 0; border-top: 1px solid var(--cizgi); }
   .olaylar .hata { color: var(--kirmizi); }
   .alt-baslik { font: 700 10.5px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--soluk); margin: 4px 0 0; }
+  /* firma hata bildirimleri */
+  .hb-arac { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .hb-arac select { font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid var(--cizgi); border-radius: .75rem; background: var(--ic); color: var(--yazi); }
+  .hb-satir { display: flex; gap: 8px 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--cizgi); font-size: 13px; }
+  .hb-satir:last-child { border-bottom: 0; }
+  .hb-satir .ozet-yazi { flex: 1 1 280px; min-width: 0; }
+  .hb-satir .ozet-yazi p { margin: 4px 0 0; overflow-wrap: anywhere; }
+  .hb-metin { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--ic); border-radius: .9rem; padding: 10px 12px; font-size: 13.5px; color: var(--yazi); }
+  .alan textarea { width: 100%; font: inherit; font-size: 14px; padding: 10px 12px; border: 1px solid var(--cizgi); border-radius: .8rem; background: var(--ic); color: var(--yazi); resize: vertical; }
+  .alan textarea:focus { outline: none; border-color: var(--turuncu); box-shadow: 0 0 0 4px rgba(255,106,0,.16); }
+  .alan.hatali textarea { border-color: var(--kirmizi); }
+  #hb-penceresi { width: min(780px, calc(100vw - 32px)); }
+  .hb-baglam details { border-top: 1px solid var(--cizgi); padding: 4px 0; }
+  .hb-baglam .olaylar div { overflow-wrap: anywhere; }
   @media (max-width: 560px) {
     .firma > .eylemler > button, details .eylemler > button { flex: 1 1 100%; }
     section { padding: 14px; }
@@ -133,6 +147,16 @@
   <section>
     <h2>Firmalar <button type="button" class="ana" id="yeni-firma">Yeni Firma</button></h2>
     <div id="liste"><div class="bos">Yükleniyor...</div></div>
+  </section>
+  <section id="hata-bildirimleri">
+    <h2>Firma hata bildirimleri <span class="rozet kirmizi" id="hb-sayi" hidden></span></h2>
+    <p class="kucuk">Firmaların panellerindeki "Hata bildir" düğmesiyle gönderdikleri sorunlar. Çözdüğünüzde ya da reddettiğinizde yazdığınız cevabı firma kendi panelinde görür.</p>
+    <div class="hb-arac">
+      <select id="hb-durum" aria-label="Durum"><option value="acik">Açık olanlar</option><option value="">Hepsi</option><option value="yeni">Yeni</option>
+        <option value="inceleniyor">İnceleniyor</option><option value="cozuldu">Çözüldü</option><option value="reddedildi">Reddedildi</option></select>
+      <select id="hb-firma" aria-label="Firma"><option value="">Bütün firmalar</option></select>
+    </div>
+    <div id="hb-liste"><div class="bos">Yükleniyor...</div></div>
   </section>
   <section>
     <h2>Sistem</h2>
@@ -234,6 +258,19 @@
   </form>
 </dialog>
 
+<dialog id="hb-penceresi" class="genis" aria-labelledby="hb-baslik">
+  <form id="hb-formu" novalidate>
+    <h2 id="hb-baslik">Hata bildirimi</h2>
+    <p id="hb-bilgi"></p>
+    <div class="hb-metin" id="hb-metin"></div>
+    <div class="hb-baglam" id="hb-baglam"></div>
+    <div class="alan" data-alan="firmaya_cevap"><label for="hb-cevap">Firmaya cevap</label><textarea id="hb-cevap" rows="3" maxlength="2000" placeholder="Firma bu metni kendi panelinde görür."></textarea><small>Çözüldü ya da Reddet için gerekli.</small><div class="hata-yazi"></div></div>
+    <div class="alan" data-alan="yonetici_notu"><label for="hb-not">İç not</label><textarea id="hb-not" rows="2" maxlength="2000" placeholder="Yalnız Orkeflow görür."></textarea><div class="hata-yazi"></div></div>
+    <div class="genel-hata" role="alert"></div>
+    <div class="dugmeler" id="hb-dugmeler"></div>
+  </form>
+</dialog>
+
 <dialog id="sonuc-penceresi" aria-labelledby="sp-baslik">
   <form method="dialog">
     <h2 id="sp-baslik"></h2>
@@ -279,6 +316,8 @@ async function yukle() {
   document.getElementById("hatalar").innerHTML = v.hatalar.length ? v.hatalar.map(h =>
     `<div><span class="kucuk">${esc(tarih(h.tarih))} · ${esc(h.adim)}</span><br>${esc(h.hata)}</div>`).join("") : '<div class="bos">Hata yok.</div>';
   teknisyenYukle();
+  hbFirmaDoldur();
+  hataBildirimleriYukle();
 }
 
 const TK_SINIF = {kod_hatasi: ["Program hatası", "kirmizi"], gecici_dis: ["Dış servis", "uyari"], firma_eksigi: ["Firma eksiği", "soluk"],
@@ -714,6 +753,110 @@ document.getElementById("liste").addEventListener("click", async e => {
   } catch (h) {
     sonucGoster("İşlem yapılamadı", `<p>${esc(h.message)}</p>`);
   }
+});
+
+// firma hata bildirimleri
+const HB_RENK = {yeni: "kirmizi", inceleniyor: "uyari", cozuldu: "", reddedildi: "soluk"};
+const HB_DUGME = {inceleniyor: "İnceleniyor", cozuldu: "Çözüldü", reddedildi: "Reddet"};
+const hbp = document.getElementById("hb-penceresi"), hbf = document.getElementById("hb-formu");
+let HB = {bildirimler: [], gecisler: {}}, HB_ACIK = null;
+const once = s => {
+  if (!s) return "";
+  const dk = Math.max(0, Math.round((Date.now() - new Date(s).getTime()) / 60000));
+  return dk < 60 ? `${dk} dk önce` : dk < 1440 ? `${Math.round(dk / 60)} saat önce` : `${Math.round(dk / 1440)} gün önce`;
+};
+function hbFirmaDoldur() {
+  const sec = document.getElementById("hb-firma"), secili = sec.value;
+  sec.innerHTML = '<option value="">Bütün firmalar</option>' + FIRMALAR.map(f => `<option value="${esc(f.id)}">${esc(f.ad)}</option>`).join("");
+  sec.value = secili;
+}
+async function hataBildirimleriYukle() {
+  const kutu = document.getElementById("hb-liste");
+  const durum = document.getElementById("hb-durum").value, firma = document.getElementById("hb-firma").value;
+  try { HB = await istek(`/yonetim/hata-bildirimleri?durum=${encodeURIComponent(durum === "acik" ? "" : durum)}&firma=${encodeURIComponent(firma)}`); }
+  catch (h) { kutu.innerHTML = '<div class="bos">Bildirimler alınamadı.</div>'; return; }
+  const sayi = document.getElementById("hb-sayi");
+  sayi.hidden = !HB.sayim.yeni; sayi.textContent = `${HB.sayim.yeni} yeni`;
+  const liste = durum === "acik" ? HB.bildirimler.filter(b => b.durum === "yeni" || b.durum === "inceleniyor") : HB.bildirimler;
+  kutu.innerHTML = liste.length ? liste.map(b => `<div class="hb-satir">
+      <div class="ozet-yazi"><span class="rozet ${HB_RENK[b.durum] ?? "soluk"}">${esc(b.durum_adi)}</span> <b>${esc(b.firma)}</b> · ${esc(b.konu_adi)}
+        <span class="kucuk">· ${esc(once(b.olusturma))}</span><p>${esc(b.aciklama.split("\n")[0].slice(0, 160))}</p></div>
+      <button type="button" data-hb="${esc(b.firma_id)}|${b.id}">İncele</button></div>`).join("")
+    : `<div class="bos">${durum === "acik" ? "Açık bildirim yok." : "Bildirim yok."}</div>`;
+  if (location.hash === "#hata-bildirimleri" && !hataBildirimleriYukle.kaydi) {
+    hataBildirimleriYukle.kaydi = true; document.getElementById("hata-bildirimleri").scrollIntoView();
+  }
+}
+document.getElementById("hb-durum").addEventListener("change", hataBildirimleriYukle);
+document.getElementById("hb-firma").addEventListener("change", hataBildirimleriYukle);
+
+function hbParca(baslik, govde, acik = false) {
+  return `<details${acik ? " open" : ""}><summary>${esc(baslik)}</summary>${govde}</details>`;
+}
+const hbBozuk = x => x && !Array.isArray(x) && x.hata && Object.keys(x).length === 1;
+function hbBaglam(b) {
+  const g = b || {}, parcalar = [];
+  if (g.bot) {
+    const t = g.bot;
+    parcalar.push(hbParca("Bot", `<table class="tablo">
+      <tr><th>Durum</th><td>${t.bagli ? "Bağlı" + (t.bot ? " · @" + esc(t.bot) : "") : "Bağlı değil"}</td></tr>
+      ${t.bayi != null ? `<tr><th>Botu başlatan bayi</th><td>${esc(t.bagli_bayi)} / ${esc(t.bayi)}</td></tr>` : ""}
+      ${t.rapor_bagli != null ? `<tr><th>Rapor kişisi bağlı</th><td>${t.rapor_bagli ? "Evet" : "Hayır"}</td></tr>` : ""}
+      ${t.hata ? `<tr><th>Sayım</th><td>alınamadı (${esc(t.hata)})</td></tr>` : ""}</table>`, true));
+  }
+  if (g.bayi) {
+    const y = g.bayi;
+    parcalar.push(hbParca("Seçilen bayi", hbBozuk(y) ? `<p>Alınamadı (${esc(y.hata)}).</p>` : `<table class="tablo">
+      <tr><th>Bayi</th><td>${esc(y.ad)} · ${esc(y.telefon)}</td></tr>
+      <tr><th>Durum</th><td>${y.aktif ? "Aktif" : "Pasif"} · ${y.telegram_bagli ? "botu başlattı" : "botu başlatmadı"}</td></tr>
+      <tr><th>Son sipariş</th><td>${y.son_siparis ? `${esc(y.son_siparis.no)} · ${esc(tarih(y.son_siparis.tarih))} · ${esc(y.son_siparis.durum)}` : "yok"}</td></tr></table>
+      <p class="alt-baslik">Son kayıtlar</p><div class="olaylar">${(y.son_kayitlar || []).map(k =>
+        `<div class="${k.hata ? "hata" : ""}">${esc(tarih(k.tarih))} · <b>${esc(k.adim)}</b> · ${esc(k.girdi)}${k.hata ? " · " + esc(k.hata) : ""}</div>`).join("") || "<div>Kayıt yok.</div>"}</div>`, true));
+  }
+  const liste = (ad, x, satir) => parcalar.push(hbParca(ad, hbBozuk(x) ? `<p>Alınamadı (${esc(x.hata)}).</p>`
+    : `<div class="olaylar">${(x || []).map(satir).join("") || "<div>Yok.</div>"}</div>`));
+  liste(`Firmanın son hataları (${Array.isArray(g.son_hatalar) ? g.son_hatalar.length : 0})`, g.son_hatalar,
+    h => `<div class="hata">${esc(tarih(h.tarih))} · <b>${esc(h.adim)}</b> · ${esc(h.hata)}</div>`);
+  liste(`Teknisyenin açık bulguları (${Array.isArray(g.teknisyen) ? g.teknisyen.length : 0})`, g.teknisyen,
+    t => `<div>${esc(t.aciklama)} <span class="kucuk">· ${esc(t.sinif)} · ${t.sayi} kez · son ${esc(tarih(t.son))}</span></div>`);
+  return `<p class="alt-baslik">Gönderildiği andaki durum${g.kanal ? " · kanal: " + esc(g.kanal) : ""}</p>` + parcalar.join("");
+}
+function hbAc(b) {
+  HB_ACIK = b;
+  formHatalari(hbf);
+  document.getElementById("hb-baslik").textContent = `${b.firma} · ${b.konu_adi}`;
+  document.getElementById("hb-bilgi").innerHTML = `<span class="rozet ${HB_RENK[b.durum] ?? "soluk"}">${esc(b.durum_adi)}</span>
+    ${esc(trTarih(b.olusturma))} · ${esc(b.bildiren)}${b.olay_zamani ? " · olay: " + esc(trTarih(b.olay_zamani)) : ""}${b.cozum_tarihi ? " · kapandı: " + esc(trTarih(b.cozum_tarihi)) : ""}`;
+  document.getElementById("hb-metin").textContent = b.aciklama;
+  document.getElementById("hb-baglam").innerHTML = hbBaglam(b.baglam);
+  document.getElementById("hb-cevap").value = b.firmaya_cevap || "";
+  document.getElementById("hb-not").value = b.yonetici_notu || "";
+  const gecis = (HB.gecisler || {})[b.durum] || [];
+  document.getElementById("hb-dugmeler").innerHTML = `<button type="button" data-hb-git>Firmanın paneline geç</button><button type="button" data-kapat>Kapat</button>
+    <button type="button" data-hb-durum="">Kaydet</button>` +
+    ["inceleniyor", "reddedildi", "cozuldu"].filter(d => gecis.includes(d)).map(d =>
+      `<button type="button" class="${d === "cozuldu" ? "ana" : d === "reddedildi" ? "tehlike" : ""}" data-hb-durum="${d}">${HB_DUGME[d]}</button>`).join("");
+  hbp.showModal();
+}
+document.getElementById("hb-liste").addEventListener("click", e => {
+  const b = e.target.closest("button[data-hb]"); if (!b) return;
+  const [fid, id] = b.dataset.hb.split("|");
+  const x = HB.bildirimler.find(r => r.firma_id === fid && String(r.id) === id); if (x) hbAc(x);
+});
+document.getElementById("hb-dugmeler").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b || !HB_ACIK) return;
+  if (b.hasAttribute("data-kapat")) { hbp.close(); return; }
+  try {
+    if (b.hasAttribute("data-hb-git")) {
+      SECILI = HB_ACIK.firma_id; location.href = (await istek(yol("/gec"), {})).git; return;
+    }
+    const govde = {firmaya_cevap: document.getElementById("hb-cevap").value, yonetici_notu: document.getElementById("hb-not").value};
+    if (b.dataset.hbDurum) govde.durum = b.dataset.hbDurum;
+    b.disabled = true;
+    const v = await istek(`/yonetim/hata-bildirimleri/${encodeURIComponent(HB_ACIK.firma_id)}/${HB_ACIK.id}`, govde);
+    hbp.close(); await hataBildirimleriYukle();
+    sonucGoster("Kaydedildi", `<p>Bildirim durumu: <b>${esc(v.bildirim.durum_adi)}</b>.${v.bildirim.firmaya_cevap ? " Firma cevabı kendi panelinde görecek." : ""}</p>`);
+  } catch (h) { formHatalari(hbf, h); b.disabled = false; }
 });
 
 yukle().catch(h => { document.getElementById("liste").innerHTML = `<div class="bos">${esc(h.message)}</div>`; });

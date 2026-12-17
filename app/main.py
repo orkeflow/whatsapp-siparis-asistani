@@ -33,7 +33,7 @@ from .ayarlar import Ayar
 from .baglam import Baglam, Baglamlar
 from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, Depo
 from .katalog import gelen_numara, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
-from . import kapso, kimlik, telegram, yonetim
+from . import hata_bildirimi, kapso, kimlik, telegram, yonetim
 from .menu import Menu
 from .eposta import Postane, giris_bilgisi_metni
 from .yonetim import DogrulamaHatasi
@@ -1186,7 +1186,17 @@ def panel_veri(er: Erisim = Depends(panel_yetki)):
         "taslaklar": er.depo.taslaklar("bekliyor") + er.depo.taslaklar("hata", 20) + er.depo.taslaklar("alici_eksik", 20),
         "hatalar": er.depo.son_hatalar(10),
         "uyarilar": _uyarilar(er),
+        "hata_cevabi": _hata_cevabi(er),
     }
+
+
+def _hata_cevabi(er: Erisim) -> int:
+    """Orkeflow'un cevapladığı ve firmanın henüz görmediği hata bildirimi sayısı (paneldeki düğmede işaret)."""
+    try:
+        return er.depo.hata_cevabi_okunmamis()
+    except Exception as e:
+        hata_kaydet(er.depo, exc=e, nerede="sunucu")
+        return 0
 
 
 def _uyarilar(er: Erisim) -> list[dict]:
@@ -1632,6 +1642,59 @@ async def bayi_excel_yukle(request: Request, er: Erisim = Depends(panel_yetki)):
     return {"eklenen": eklenen, "guncellenen": len(bayiler) - eklenen}
 
 
+# ------------------------------------------------------------------ hata bildirimi (firma → Orkeflow)
+def _an_yazi(an: datetime) -> str:
+    return an.replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+def _hata_haberi_gonder() -> None:
+    """Yeni bildirimin Telegram haberi (arka planda; sessiz saatteyse teknisyenin sonraki turu yollar)."""
+    try:
+        teknisyen.hata_haberleri()
+    except Exception as e:
+        hata_kaydet(kok_depo, exc=e, nerede="teknisyen")
+
+
+@app.post("/panel/hata-bildir")
+async def hata_bildir(request: Request, arka: BackgroundTasks, er: Erisim = Depends(panel_yetki)):
+    an_dt = er.asistan._simdi()
+    an = _an_yazi(an_dt)
+    try:
+        g = await _govde(request)
+        bayiler = er.depo.bayiler()
+        temiz = hata_bildirimi.dogrula(g, {b["telefon"] for b in bayiler}, an_dt)
+    except DogrulamaHatasi as e:
+        return _dogrulama_cevabi(e)
+    ayni = er.depo.hata_bildirimi_ayni(temiz["aciklama"], _an_yazi(an_dt - timedelta(minutes=hata_bildirimi.MUKERRER_DAKIKA)))
+    if ayni:   # çift basış: ikinci kayıt açılmaz
+        return {"bildirim": hata_bildirimi.firmaya_gorunen(ayni), "mukerrer": True}
+    if er.depo.hata_bildirimi_sayisi(an[:10]) >= hata_bildirimi.GUNLUK_SINIR:
+        return JSONResponse({"hatalar": {"genel": f"Bugün en fazla {hata_bildirimi.GUNLUK_SINIR} bildirim gönderilebilir. "
+                                                  "Acil bir durumsa Orkeflow'u arayın."}}, status_code=429)
+    f = _er_firmasi(er) if COK else {}
+    kanal = (f.get("kanal") or "telegram") if COK else "whatsapp"
+    bot = _telegram_durumu(f) if COK and kanal == "telegram" else None
+    baglam = await run_in_threadpool(hata_bildirimi.baglam_topla, er.depo, bayiler, bot, kanal, temiz["bayi"], an)
+    r = er.depo.hata_bildirimi_ekle((er.kullanici or {}).get("eposta") or er.rol, temiz["konu"], temiz["bayi"],
+                                    temiz["aciklama"], temiz["olay_zamani"], baglam, an)
+    er.depo.log("hata_bildirimi", {"id": r["id"], "konu": r["konu"], "rol": er.rol}, "alındı")
+    if not ayar.DEMO_MODU:
+        arka.add_task(_hata_haberi_gonder)
+    return {"bildirim": hata_bildirimi.firmaya_gorunen(r), "mukerrer": False}
+
+
+@app.get("/panel/hata-bildirimleri")
+def hata_bildirimleri_firma(er: Erisim = Depends(panel_yetki)):
+    liste = [hata_bildirimi.firmaya_gorunen(r) for r in er.depo.hata_bildirimleri(limit=50)]
+    return {"bildirimler": liste, "konular": hata_bildirimi.KONULAR, "okunmamis": sum(1 for r in liste if r["yeni_cevap"]),
+            "sinirlar": {"en_az": hata_bildirimi.EN_AZ, "en_cok": hata_bildirimi.EN_COK}}
+
+
+@app.post("/panel/hata-bildirimleri/okundu")
+def hata_cevaplari_okundu(er: Erisim = Depends(panel_yetki)):
+    return {"okundu": er.depo.hata_cevaplari_okundu()}
+
+
 @app.get("/panel/mesajlar")
 def mesaj_listesi(er: Erisim = Depends(panel_yetki)):
     metinler, varsayilan = er.katalog.veri()["mesajlar"], varsayilan_mesajlar()
@@ -1894,6 +1957,59 @@ def yonetim_firmalar(kul: dict = Depends(orkeflow_yetki)):
 @app.get("/yonetim/teknisyen")
 def yonetim_teknisyen(kul: dict = Depends(orkeflow_yetki)):
     return teknisyen.ozet()
+
+
+_ACIK_DURUMLAR = ("yeni", "inceleniyor")
+
+
+def _yonetim_bildirimi(f: dict, r: dict) -> dict:
+    return {**r, "firma_id": f["id"], "firma": f["ad"], "konu_adi": hata_bildirimi.KONULAR.get(r["konu"], r["konu"]),
+            "durum_adi": hata_bildirimi.DURUMLAR.get(r["durum"], r["durum"])}
+
+
+@app.get("/yonetim/hata-bildirimleri")
+def yonetim_hata_bildirimleri(durum: str = "", firma: str = "", kul: dict = Depends(orkeflow_yetki)):
+    """Bütün firmaların hata bildirimleri: önce açıklar (en eski üstte), sonra kapananlar (en yeni üstte)."""
+    acik, kapali, sayim = [], [], {d: 0 for d in hata_bildirimi.DURUMLAR}
+    for f in kok_depo.firmalar():
+        if firma and f["id"] != firma:
+            continue
+        try:
+            rows = kok_depo.firma(f["id"]).hata_bildirimleri(limit=200)
+        except Exception as e:   # tek firmanın sorunu listeyi bozmasın
+            hata_kaydet(kok_depo, exc=e, nerede="sunucu")
+            continue
+        for r in rows:
+            sayim[r["durum"]] = sayim.get(r["durum"], 0) + 1
+            if durum and r["durum"] != durum:
+                continue
+            (acik if r["durum"] in _ACIK_DURUMLAR else kapali).append(_yonetim_bildirimi(f, r))
+    acik.sort(key=lambda x: (x["durum"] != "yeni", x["olusturma"]))
+    kapali.sort(key=lambda x: x["guncelleme"], reverse=True)
+    return {"bildirimler": acik + kapali, "sayim": sayim, "konular": hata_bildirimi.KONULAR,
+            "durumlar": hata_bildirimi.DURUMLAR, "gecisler": {k: sorted(v) for k, v in hata_bildirimi.GECISLER.items()}}
+
+
+@app.post("/yonetim/hata-bildirimleri/{firma_id}/{bildirim_id}")
+async def yonetim_hata_bildirimi_isle(firma_id: str, bildirim_id: int, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    f = _firma_bul(firma_id)
+    d = kok_depo.firma(f["id"])
+    eski = d.hata_bildirimi_al(bildirim_id)
+    if not eski:
+        raise HTTPException(404, "Bildirim bulunamadı.")
+    try:
+        alanlar = hata_bildirimi.gecis_dogrula(eski, await _govde(request))
+    except DogrulamaHatasi as e:
+        return _dogrulama_cevabi(e)
+    if not alanlar:
+        return {"bildirim": _yonetim_bildirimi(f, eski)}
+    an = _an_yazi(_tr_simdi())
+    if "durum" in alanlar:
+        alanlar["cozum_tarihi"] = an if alanlar["durum"] in ("cozuldu", "reddedildi") else None
+    r = d.hata_bildirimi_guncelle(bildirim_id, an, **alanlar)
+    d.log("hata_bildirimi_islem", {"id": bildirim_id, "yonetici": kul["eposta"], "eski": eski["durum"]},
+          {"durum": r["durum"], "cevap": "firmaya_cevap" in alanlar, "not": "yonetici_notu" in alanlar})
+    return {"bildirim": _yonetim_bildirimi(f, r)}
 
 
 @app.post("/yonetim/firmalar")

@@ -23,7 +23,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 9
+SEMA_SURUMU = 10
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -242,6 +242,25 @@ CREATE TABLE IF NOT EXISTS telegram_baglar (
     tarih TEXT NOT NULL,
     PRIMARY KEY (firma_id, telegram_id)
 );
+CREATE TABLE IF NOT EXISTS hata_bildirimleri (
+    id {ID},
+    firma_id TEXT NOT NULL {FK},
+    bildiren TEXT NOT NULL,
+    konu TEXT NOT NULL,
+    bayi TEXT,
+    aciklama TEXT NOT NULL,
+    olay_zamani TEXT,
+    baglam TEXT,
+    durum TEXT NOT NULL,
+    yonetici_notu TEXT,
+    firmaya_cevap TEXT,
+    firma_okudu INTEGER NOT NULL DEFAULT 1,
+    olusturma TEXT NOT NULL,
+    guncelleme TEXT NOT NULL,
+    cozum_tarihi TEXT,
+    bildirim_gitti INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS hata_bildirimi_firma_durum ON hata_bildirimleri (firma_id, durum);
 CREATE INDEX IF NOT EXISTS telegram_baglar_telefon ON telegram_baglar (firma_id, telefon);
 CREATE UNIQUE INDEX IF NOT EXISTS firmalar_telegram_anahtar ON firmalar (telegram_anahtar);
 CREATE INDEX IF NOT EXISTS siparisler_firma_gun ON siparisler (firma_id, gun);
@@ -264,6 +283,8 @@ VERI_TABLOLARI = {
     "urun_vektorleri": ("kod",),
     # sürüm 8: Telegram kullanıcısı ↔ bayi telefonu eşleşmesi (bayi numarasını bir kez paylaşır)
     "telegram_baglar": None,
+    # sürüm 10: firmanın panelden Orkeflow'a yazdığı hata bildirimleri (yeni tablo; _SEMA kurar, taşıma gerekmez)
+    "hata_bildirimleri": None,
 }
 DISA_AKTARILMAZ = ("urun_vektorleri",)   # müşteriye teslim dosyasına girmez (yalnız hesaplanmış veri)
 SISTEM_SATIRLI = ("islem_log", "teknisyen_bulgulari")   # firma_id boş olabilen tablolar
@@ -1120,6 +1141,85 @@ class Depo:
         kosul, p = self._bulgu_kosulu()
         return self._calistir(f"SELECT * FROM teknisyen_bulgulari WHERE {kosul} AND durum = 'duzeldi' AND kapandi >= ? "
                               "ORDER BY kapandi DESC", p + (alt_tarih,), getir="hepsi")
+
+    # --- firmanın panelden Orkeflow'a yazdığı hata bildirimleri ---
+    @staticmethod
+    def _hata_bildirimi(r: dict | None) -> dict | None:
+        if r:
+            try:
+                r["baglam"] = json.loads(r["baglam"]) if r.get("baglam") else {}
+            except ValueError:
+                r["baglam"] = {}
+            r["firma_okudu"], r["bildirim_gitti"] = bool(r["firma_okudu"]), bool(r["bildirim_gitti"])
+        return r
+
+    def hata_bildirimi_ekle(self, bildiren: str, konu: str, bayi: str | None, aciklama: str, olay_zamani: str | None,
+                            baglam: dict, an: str) -> dict:
+        r = self._calistir(
+            "INSERT INTO hata_bildirimleri (firma_id, bildiren, konu, bayi, aciklama, olay_zamani, baglam, durum, firma_okudu, "
+            "olusturma, guncelleme, bildirim_gitti) VALUES (?, ?, ?, ?, ?, ?, ?, 'yeni', 1, ?, ?, 0) RETURNING *",
+            (self._f(), bildiren, konu, bayi, aciklama, olay_zamani, json.dumps(baglam, ensure_ascii=False, default=str), an, an),
+            getir="bir")
+        return self._hata_bildirimi(r)
+
+    def hata_bildirimi_ayni(self, aciklama: str, alt_tarih: str) -> dict | None:
+        """alt_tarih'ten sonra aynı metinle açılmış bildirim (çift basışta ikinci kayıt açılmasın)."""
+        return self._hata_bildirimi(self._calistir(
+            "SELECT * FROM hata_bildirimleri WHERE firma_id = ? AND aciklama = ? AND olusturma >= ? ORDER BY id DESC LIMIT 1",
+            (self._f(), aciklama, alt_tarih), getir="bir"))
+
+    def hata_bildirimi_sayisi(self, alt_tarih: str) -> int:
+        r = self._calistir("SELECT COUNT(*) AS n FROM hata_bildirimleri WHERE firma_id = ? AND olusturma >= ?",
+                           (self._f(), alt_tarih), getir="bir")
+        return int(r["n"])
+
+    def hata_bildirimleri(self, durum: str | None = None, limit: int = 100) -> list[dict]:
+        ek, p = ("", ()) if not durum else (" AND durum = ?", (durum,))
+        rows = self._calistir(f"SELECT * FROM hata_bildirimleri WHERE firma_id = ?{ek} ORDER BY id DESC LIMIT ?",
+                              (self._f(),) + p + (limit,), getir="hepsi")
+        return [self._hata_bildirimi(r) for r in rows]
+
+    def hata_bildirimi_al(self, bildirim_id: int) -> dict | None:
+        return self._hata_bildirimi(self._calistir("SELECT * FROM hata_bildirimleri WHERE firma_id = ? AND id = ?",
+                                                   (self._f(), bildirim_id), getir="bir"))
+
+    def hata_bildirimi_guncelle(self, bildirim_id: int, an: str, **alanlar) -> dict | None:
+        """Bildirim bu firmada yoksa None döner."""
+        izinli = {"durum", "yonetici_notu", "firmaya_cevap", "firma_okudu", "cozum_tarihi"}
+        if not alanlar or set(alanlar) - izinli:
+            raise ValueError("geçersiz bildirim alanı")
+        atama = ", ".join(f"{a} = ?" for a in alanlar)
+        return self._hata_bildirimi(self._calistir(
+            f"UPDATE hata_bildirimleri SET {atama}, guncelleme = ? WHERE firma_id = ? AND id = ? RETURNING *",
+            tuple(alanlar.values()) + (an, self._f(), bildirim_id), getir="bir"))
+
+    def hata_cevabi_okunmamis(self) -> int:
+        r = self._calistir("SELECT COUNT(*) AS n FROM hata_bildirimleri WHERE firma_id = ? AND firma_okudu = 0",
+                           (self._f(),), getir="bir")
+        return int(r["n"])
+
+    def hata_cevaplari_okundu(self) -> int:
+        r = self._calistir("UPDATE hata_bildirimleri SET firma_okudu = 1 WHERE firma_id = ? AND firma_okudu = 0 RETURNING id",
+                           (self._f(),), getir="hepsi")
+        return len(r or [])
+
+    def hata_haberi_bekleyenler(self) -> list[dict]:
+        return [self._hata_bildirimi(r) for r in self._calistir(
+            "SELECT * FROM hata_bildirimleri WHERE firma_id = ? AND bildirim_gitti = 0 ORDER BY id", (self._f(),), getir="hepsi")]
+
+    def hata_haberi_sahiplen(self, bildirim_id: int) -> bool:
+        """Telegram haberini bu örnek gönderecek: koşullu tek sorgu, iki örnek aynı anda isterse yalnız biri alır."""
+        r = self._calistir("UPDATE hata_bildirimleri SET bildirim_gitti = 1 WHERE firma_id = ? AND id = ? AND bildirim_gitti = 0 "
+                           "RETURNING id", (self._f(), bildirim_id), getir="bir")
+        return r is not None
+
+    def hata_haberi_geri_al(self, bildirim_id: int) -> None:
+        self._calistir("UPDATE hata_bildirimleri SET bildirim_gitti = 0 WHERE firma_id = ? AND id = ?", (self._f(), bildirim_id))
+
+    def bayi_kayitlari(self, telefon: str, limit: int = 5) -> list[dict]:
+        """Bayinin son işlem kayıtları (mesaj, düğme, sipariş adımları)."""
+        return self._calistir("SELECT tarih, adim, girdi, cikti, hata FROM islem_log WHERE firma_id = ? AND girdi LIKE ? "
+                              "ORDER BY id DESC LIMIT ?", (self._f(), f'%"telefon": "{telefon}"%', limit), getir="hepsi")
 
     # --- teknisyen: hata yüzünden cevapsız kalan bayi mesajları ---
     def takilan_ekle(self, telefon: str, metin: str, mesaj_id: str | None, iz: str, tarih: str, sonraki: str,

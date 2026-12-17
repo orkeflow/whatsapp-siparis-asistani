@@ -53,6 +53,9 @@ app/
   mesajlasma.py   Kapso/Meta gönderimi (kenarda), webhook çözme, taslak/otomatik gönderim
   teknisyen.py    5 dakikada bir kontrol, basit onarım (yeniden deneme, takılan mesajı yeniden işleme, kaçan icmal),
                   firma eksikleri panelde uyarı, hata haberi Telegram'a (23:00-08:00 sessiz, sabah özeti)
+  hata_bildirimi.py  panelden Orkeflow'a "Hata bildir": doğrulama (günde 10, 10 dk çift basış engeli), gönderim anının
+                  maskeli bağlamı, yönetim ekranında durum (yeni → inceleniyor → çözüldü/reddedildi) ve firmaya cevap;
+                  yeni bildirim Telegram'a (teknisyen botu, sessiz saatte sabah toplu)
   main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu ve teknisyen zamanlayıcısı
   panel.html, giris.html
 araclar/musteri_linki.py   yeni müşteri için Kapso WhatsApp bağlantı linki

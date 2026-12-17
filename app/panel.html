@@ -159,13 +159,26 @@
   .bildirim.gidiyor { opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; }
   @keyframes bildirim-gel { from { opacity: 0; transform: translateY(10px); } }
   @media (max-width: 600px) { #bildirimler { right: 16px; left: 16px; bottom: 16px; width: auto; align-items: stretch; } }
+  /* hata bildirimi: üstteki düğme, yeni cevap işareti, pencere içindeki geçmiş listesi */
+  .ust-dugme .nokta { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--turuncu); margin-left: 6px; vertical-align: 1px; box-shadow: 0 0 0 3px var(--ana-acik); }
+  .ust-dugme .nokta[hidden] { display: none; }
+  .alan .sayac { float: right; font: 400 11.5px/1.4 var(--mono); color: var(--soluk); text-transform: none; letter-spacing: 0; }
+  .hb-gecmis { border-top: 1px solid var(--cizgi); padding-top: 14px; display: grid; gap: 10px; }
+  .hb-gecmis h3 { margin: 0; font-size: 15px; }
+  .hb-liste { display: grid; gap: 8px; max-height: 300px; overflow: auto; }
+  .hb-oge { background: var(--ic); border-radius: .9rem; padding: 10px 12px; display: grid; gap: 6px; font-size: 13.5px; }
+  .hb-oge .ust { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center; color: var(--soluk); font-size: 12.5px; }
+  .hb-oge p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .hb-cevap { border-left: 3px solid var(--turuncu); padding: 4px 0 4px 10px; }
+  .hb-cevap b { display: block; font-size: 12px; color: var(--soluk); }
+  .rozet.soluk { background: var(--kart); color: var(--soluk); }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; animation: none !important; } }
 </style>
 </head>
 <body>
 <header>
   <h1 id="baslik">Sipariş Paneli</h1>
-  <div class="durum"><span id="durum">Yükleniyor...</span><button type="button" class="ust-dugme" id="firma-ac">Firma bilgileri</button><a class="cikis" href="/cikis">Çıkış</a></div>
+  <div class="durum"><span id="durum">Yükleniyor...</span><button type="button" class="ust-dugme" id="hata-ac" aria-describedby="hata-nokta-yazi">Hata bildir<span class="nokta" id="hata-nokta" hidden></span><span id="hata-nokta-yazi" hidden>Orkeflow'dan yeni cevap var</span></button><button type="button" class="ust-dugme" id="firma-ac">Firma bilgileri</button><a class="cikis" href="/cikis">Çıkış</a></div>
 </header>
 <nav class="sekmeler" aria-label="Bölümler">
   <a href="#ozet" data-sekme="ozet">Özet</a><a href="#siparisler" data-sekme="siparisler">Siparişler</a><a href="#urunler" data-sekme="urunler">Ürünler</a><a href="#bayiler" data-sekme="bayiler">Bayiler</a><a href="#mesajlar" data-sekme="mesajlar">Mesaj metinleri</a>
@@ -338,6 +351,26 @@
   </form>
 </dialog>
 
+<dialog id="hata-penceresi" aria-labelledby="hata-baslik">
+  <form id="hata-formu" novalidate>
+    <h2 id="hata-baslik">Hata bildir</h2>
+    <p class="aciklama">Bayilerinizin kullandığı botta bir sorun mu var? Ne olduğunu yazın, Orkeflow inceleyip size bu pencereden cevap versin. Son hata kayıtlarınız bildirime kendiliğinden eklenir.</p>
+    <div class="alanlar">
+      <div class="alan" data-alan="konu"><label for="hb-konu">Konu *</label><select id="hb-konu"><option value="">Seçin</option></select><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="bayi"><label for="hb-bayi">Hangi bayi?</label><select id="hb-bayi"><option value="">Belirli bir bayi değil</option></select><div class="hata-yazi"></div></div>
+      <div class="alan tam" data-alan="aciklama"><label for="hb-aciklama">Ne oldu? * <span class="sayac" id="hb-sayac">0 / 2000</span></label>
+        <textarea id="hb-aciklama" rows="5" maxlength="2000" placeholder="Örnek: Bayi Yıldız Market dün akşam sipariş verdi ama bot onay mesajı göndermedi."></textarea><div class="hata-yazi"></div></div>
+      <div class="alan" data-alan="olay_zamani"><label for="hb-zaman">Ne zaman oldu?</label><input id="hb-zaman" type="datetime-local"><small>Biliyorsanız seçin</small><div class="hata-yazi"></div></div>
+    </div>
+    <div class="genel-hata" data-genel role="alert"></div>
+    <div class="dugmeler"><button type="button" data-kapat>Vazgeç</button><button type="submit" class="ana" id="hb-gonder">Gönder</button></div>
+    <div class="hb-gecmis">
+      <h3>Bildirimlerim</h3>
+      <div class="hb-liste" id="hb-liste"><div class="bos">Yükleniyor...</div></div>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="sonuc-penceresi" aria-labelledby="sonuc-baslik">
   <form method="dialog">
     <h2 id="sonuc-baslik">Excel yükleme</h2>
@@ -416,6 +449,7 @@ async function yukle() {
     document.getElementById("k-tutar").textContent = TL(v.ozet.tutar);
     document.getElementById("k-bekleyen").textContent = v.ozet.bekleyen;
     document.getElementById("k-stok").textContent = v.ozet.stok_yok;
+    hataNoktasi(v.hata_cevabi > 0);
 
     document.getElementById("siparisler").innerHTML = tablo(
       [{a: "No"}, {a: "Saat"}, {a: "Bayi"}, {a: "Kalemler"}, {a: "Toplam", s: 1}, {a: "Durum"}],
@@ -873,6 +907,64 @@ bayiForm.addEventListener("submit", async e => {
   if (!ok) { formHatalari(bayiForm, v?.hatalar || {genel: hataMetni(v)}); bildir(hataMetni(v), "hata"); return; }
   bayiPencere.close(); bayiYukle();
   bildir(`${g.bayi_adi.trim() || "Bayi"} kaydedildi.`);
+});
+
+/* ---------- hata bildirimi (firma → Orkeflow) ---------- */
+const hataPencere = document.getElementById("hata-penceresi"), hataForm = document.getElementById("hata-formu");
+const HB_DURUM = {yeni: "", inceleniyor: "uyari", cozuldu: "", reddedildi: "kirmizi"};
+function hataNoktasi(var_) {
+  document.getElementById("hata-nokta").hidden = !var_;
+  document.getElementById("hata-ac").setAttribute("aria-describedby", var_ ? "hata-nokta-yazi" : "");
+}
+const zamanYaz = t => t ? new Date(t).toLocaleString("tr-TR", {day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"}) : "";
+function hataListesiCiz(liste) {
+  document.getElementById("hb-liste").innerHTML = liste.length ? liste.map(b => `<div class="hb-oge">
+      <div class="ust"><span>${esc(zamanYaz(b.olusturma))} · ${esc(b.konu_adi)}</span>
+        <span class="rozet ${b.durum === "yeni" ? "soluk" : HB_DURUM[b.durum] || ""}">${esc(b.durum_adi)}</span></div>
+      <p>${esc(b.aciklama)}</p>
+      ${b.firmaya_cevap ? `<div class="hb-cevap"><b>Orkeflow'un cevabı${b.yeni_cevap ? " · yeni" : ""}</b>${esc(b.firmaya_cevap)}</div>` : ""}
+    </div>`).join("") : '<div class="bos">Henüz bildiriminiz yok.</div>';
+}
+async function hataListesiYukle() {
+  const {ok, v} = await istek("/panel/hata-bildirimleri");
+  if (!ok) { document.getElementById("hb-liste").innerHTML = '<div class="bos">Liste yüklenemedi.</div>'; return; }
+  const konu = document.getElementById("hb-konu");
+  if (konu.options.length === 1)
+    konu.insertAdjacentHTML("beforeend", Object.entries(v.konular).map(([k, a]) => `<option value="${esc(k)}">${esc(a)}</option>`).join(""));
+  hataListesiCiz(v.bildirimler);
+  if (v.okunmamis) { await jsonGonder("/panel/hata-bildirimleri/okundu", {}); hataNoktasi(false); }
+}
+async function hataBayileriYukle() {
+  const {ok, v} = await istek("/panel/bayiler");
+  if (!ok) return;
+  const sec = document.getElementById("hb-bayi"), secili = sec.value;
+  sec.innerHTML = '<option value="">Belirli bir bayi değil</option>' + v.bayiler.map(b =>
+    `<option value="${esc(b.telefon)}">${esc(b.bayi_adi)} (${esc(telGoster(b.telefon))})</option>`).join("");
+  sec.value = secili;
+}
+const hbAciklama = document.getElementById("hb-aciklama");
+hbAciklama.addEventListener("input", () => { document.getElementById("hb-sayac").textContent = `${hbAciklama.value.length} / 2000`; });
+document.getElementById("hata-ac").addEventListener("click", () => {
+  formHatalari(hataForm, {});
+  hataPencere.showModal();
+  hataListesiYukle(); hataBayileriYukle();
+});
+hataForm.addEventListener("submit", async e => {
+  e.preventDefault();
+  const dugme = document.getElementById("hb-gonder");
+  const g = {konu: document.getElementById("hb-konu").value, bayi: document.getElementById("hb-bayi").value,
+    aciklama: hbAciklama.value, olay_zamani: document.getElementById("hb-zaman").value};
+  dugme.disabled = true;
+  try {
+    const {ok, v} = await jsonGonder("/panel/hata-bildir", g);
+    if (!ok) { formHatalari(hataForm, v?.hatalar || {genel: hataMetni(v)}); bildir(hataMetni(v, "Gönderilemedi. Bağlantınızı kontrol edip tekrar deneyin."), "hata"); return; }
+    formHatalari(hataForm, {});
+    hbAciklama.value = ""; document.getElementById("hb-zaman").value = ""; document.getElementById("hb-konu").value = ""; document.getElementById("hb-bayi").value = "";
+    document.getElementById("hb-sayac").textContent = "0 / 2000";
+    bildir(v.mukerrer ? "Bu bildirimi az önce göndermiştiniz, ikinci kez kaydedilmedi." : "Bildiriminiz alındı. Orkeflow inceleyip size buradan dönecek.", v.mukerrer ? "bilgi" : "basari");
+    hataListesiYukle();
+  } catch { bildir("Gönderilemedi. Bağlantınızı kontrol edip tekrar deneyin.", "hata");
+  } finally { dugme.disabled = false; }
 });
 
 /* ---------- Excel yükleme ---------- */
