@@ -189,8 +189,8 @@ def test_baslat_numara_iste_bagla_ve_dugmeyle_siparis(sistem):
     _kisi(sistem, 77, "+" + BAYI)
     assert sistem.depo.telegram_telefonu("77") == BAYI
     hos, menu = sistem.tg.mesajlar()[-2:]
-    assert "Yıldız Market" in hos["text"] and hos["reply_markup"]["keyboard"] == [[{"text": "🏠 Menü"}]]
-    assert hos["reply_markup"]["is_persistent"] is True
+    # 2026-12-20: alttaki kalıcı "Menü" düğmesi kaldırıldı; numara paylaş düğmesi de kalkar
+    assert "Yıldız Market" in hos["text"] and hos["reply_markup"] == {"remove_keyboard": True} and "/start" in hos["text"]
     assert _veri(menu, "m:siparis") == "m:siparis"
 
     _dugme(sistem, 77, "m:siparis")
@@ -525,10 +525,17 @@ def test_kalici_menu_dugmesi_ve_karar_mesajinda_yeni_siparis(bagli):
     assert s["siparis_no"] in bayiye["text"] and _veri(bayiye, "m:siparis") == "m:siparis"
 
 
-def test_baslat_kalici_klavyeyi_yeniden_kurar(bagli):
+def test_baslat_eski_kalici_klavyeyi_kaldirir(bagli):
     _metin(bagli, 77, "/start")
     once, son = bagli.tg.mesajlar()[-2:]
-    assert once["reply_markup"].get("is_persistent") is True and _veri(son, "m:siparis")
+    assert once["reply_markup"] == {"remove_keyboard": True} and _veri(son, "m:siparis")
+
+
+def test_eski_menu_dugmesine_basan_menu_alir_ve_dugme_kalkar(bagli):
+    _metin(bagli, 77, "🏠 Menü")   # eskiden kurulmuş kalıcı düğme
+    once, son = bagli.tg.mesajlar()[-2:]
+    assert once["reply_markup"] == {"remove_keyboard": True} and _veri(son, "m:siparis")
+    assert bagli.depo.konusma_al(BAYI)[0] == "BOS"   # sipariş metni sanılmaz
 
 
 def test_reddedilen_telegram_istegi_kod_hatasi_sayilmaz(sistem):

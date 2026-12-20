@@ -992,6 +992,7 @@ def _ekrani_gonder(g, sohbet: str, ekran: dict, mesaj_no: str | None = None) -> 
         g.sohbete_gonder(sohbet, ekran["metin"], isaret)
 
 
+MENU_TARIFI = "Menüye dönmek için sol alttaki \"Menu\" düğmesine basıp /start seçebilirsiniz."
 _BAYI_KILITLERI: dict[tuple[str, str], threading.Lock] = {}
 _BAYI_KILITLERI_KILIDI = threading.Lock()
 
@@ -1040,9 +1041,8 @@ def _telegram_isle(firma_id: str, m: dict) -> None:
                 g.sohbete_gonder(m["sohbet_id"], "Teşekkürler, numaranız eşleşti. Gün sonu raporu ve yeni sipariş bildirimleri "
                                                  "buraya gelecek.", telegram.KLAVYEYI_KALDIR)
                 return
-            g.sohbete_gonder(m["sohbet_id"], f"Teşekkürler, {bayi['bayi_adi']}. Numaranız eşleşti.\n\n"
-                                             f"Ekranın altındaki \"{telegram.MENU_YAZISI}\" düğmesi her zaman sizi menüye getirir.",
-                             telegram.KALICI_KLAVYE)
+            g.sohbete_gonder(m["sohbet_id"], f"Teşekkürler, {bayi['bayi_adi']}. Numaranız eşleşti.\n\n{MENU_TARIFI}",
+                             telegram.KLAVYEYI_KALDIR)
             _ekrani_gonder(g, m["sohbet_id"], Menu(b.asistan).ana(numara, "Siparişinizi yazarak (ör. 5 koli spagetti) ya da buradaki düğmelerle "
                                                                           "verebilirsiniz."))
             return
@@ -1069,10 +1069,9 @@ def _telegram_isle(firma_id: str, m: dict) -> None:
             if m["tur"] != "interactive" and not yazi:
                 # /start, alttaki "Menü" düğmesi, fotoğraf ya da ses: menü yeniden gösterilir
                 if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
-                    if m["tur"] == "baslat":   # alttaki kalıcı menü düğmesi yeniden kurulur
-                        g.sohbete_gonder(m["sohbet_id"], f"Menüye her zaman alttaki \"{telegram.MENU_YAZISI}\" düğmesiyle "
-                                                         "dönebilirsiniz.", telegram.KALICI_KLAVYE)
                     menu_dugmesi = m["tur"] == "baslat" or (m.get("metin") or "").strip() == telegram.MENU_YAZISI
+                    if menu_dugmesi:   # alttaki kalıcı "Menü" düğmesi kaldırıldı (2026-12-20): eskiden kurulmuş olan silinir
+                        g.sohbete_gonder(m["sohbet_id"], MENU_TARIFI, telegram.KLAVYEYI_KALDIR)
                     onek = "" if menu_dugmesi else ("Fotoğraf ve sesli mesajı okuyamıyorum. Siparişinizi yazarak ya da "
                                                     "aşağıdaki menüden verebilirsiniz.")
                     _ekrani_gonder(g, m["sohbet_id"], menu.ana(tel, onek))

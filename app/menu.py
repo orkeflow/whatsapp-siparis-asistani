@@ -301,7 +301,7 @@ class Menu:
     # ------------------------------------------------------------ asistan cevaplarına düğme
     def dugme_ekle(self, tel: str, cevaplar: list[dict], yazi_kaynakli: bool = False) -> list[dict]:
         """Bayiye giden asistan cevaplarına menü düğmeleri eklenir: özetin altına "Ürün ekle", miktar sorusuna tuş takımı,
-        menüye alttaki kalıcı "Menü" düğmesi götürür. Böylece bayi hiçbir adımda yazı yazmak zorunda kalmaz.
+        menüye Telegram'ın "Menu" düğmesindeki /start götürür. Böylece bayi hiçbir adımda yazı yazmak zorunda kalmaz.
         yazi_kaynakli: bayi yazarak sipariş veriyor; "... yazın" yönlendirmeleri silinmez (yazı da kabul edilir)."""
         durum, veri = self._durum(tel)
         soru = veri["sorular"][0] if durum == "SORU" and veri["sorular"] else None
