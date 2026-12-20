@@ -130,30 +130,58 @@ class Menu:
         metin = self._urun_yazisi(u) + (f"\nSepette: {miktar_yaz(sepette)} {b}" if sepette else "") + f"\n\nKaç {b}?"
         hazir = [_d(str(m), f"m:a:{kod}:{m}") for m in HAZIR_MIKTARLAR]
         geri = f"m:g:{gi}:0" if gi.isdigit() else "m:siparis"
-        return {"metin": metin, "satirlar": [hazir[:3], hazir[3:], [_d("🔢 Başka miktar", f"m:k:{kod}:")],
-                                             [_d("◀ Geri", geri), ANA_MENU]]}
+        if sepette:
+            metin += " (sepettekine eklenir)"
+        satirlar = [hazir[:3], hazir[3:], [_d("🔢 Başka miktar", f"m:k:{kod}:")]]
+        if sepette:
+            satirlar.append([_d("✏️ Sepetteki miktarı değiştir", f"m:d:{kod}")])
+        return {"metin": metin, "satirlar": satirlar + [[_d("◀ Geri", geri), ANA_MENU]]}
 
-    def _tus_takimi(self, kod: str, rakam: str, onek: str = "") -> dict:
+    def _duzenle_ekrani(self, tel, kod: str, onek: str = "") -> dict:
+        """Sepetteki kalemin miktarını değiştirme: +1 / -1, hazır miktarlar, tuş takımı, çıkar. Seçilen miktar
+        sepettekinin YERİNE geçer (eklenmez)."""
+        u = self.k.urun(kod)
+        _, veri = self._durum(tel)
+        kalem = next((k for k in veri["sepet"] if k["kod"] == kod), None)
+        if not u or not kalem:
+            return self._sepet_ekrani(tel, "Bu ürün sepetinizde yok.")
+        m, b = kalem["miktar"], u.get("birim", "")
+        yaz = lambda x: f"{x:g}"
+        satir = []
+        if m - 1 > 0:
+            satir.append(_d(f"➖ 1 ({miktar_yaz(m - 1)})", f"m:s:{kod}:{yaz(m - 1)}"))
+        satir.append(_d(f"➕ 1 ({miktar_yaz(m + 1)})", f"m:s:{kod}:{yaz(m + 1)}"))
+        hazir = [_d(str(x), f"m:s:{kod}:{x}") for x in HAZIR_MIKTARLAR if x != m]
+        metin = (onek + "\n\n" if onek else "") + f"{u['ad']}\nSepette: {miktar_yaz(m)} {b}\n\nYeni miktarı seçin (sepettekinin yerine geçer):"
+        return {"metin": metin, "satirlar": [satir, hazir[:3], hazir[3:6], [_d("🔢 Başka miktar", f"m:t:{kod}:")],
+                                             [_d("❌ Sepetten çıkar", f"m:c:{kod}")], [_d("◀ Sepet", "m:sepet"), ANA_MENU]]}
+
+    def _tus_takimi(self, kod: str, rakam: str, onek: str = "", degistir: bool = False) -> dict:
+        """Rakam tuşları. degistir=True: sepetteki miktarın yerine geçer (m:t / m:s), değilse eklenir (m:k / m:a)."""
         u = self.k.urun(kod)
         if not u:
             return {"metin": "Bu ürün artık listede yok.", "satirlar": [[URUN_EKLE, ANA_MENU]]}
+        on, onay, geri = ("m:t", ("✔ Kaydet", "m:s"), f"m:d:{kod}") if degistir else ("m:k", ("✔ Ekle", "m:a"), f"m:u:{kod}:-")
         rakam = "".join(c for c in rakam if c.isdigit())[:RAKAM_SINIRI].lstrip("0")
-        tus = lambda c: _d(c, f"m:k:{kod}:{(rakam + c)[:RAKAM_SINIRI]}")
+        tus = lambda c: _d(c, f"{on}:{kod}:{(rakam + c)[:RAKAM_SINIRI]}")
         satirlar = [[tus("1"), tus("2"), tus("3")], [tus("4"), tus("5"), tus("6")], [tus("7"), tus("8"), tus("9")],
-                    [_d("⌫", f"m:k:{kod}:{rakam[:-1]}"), tus("0")]]
+                    [_d("⌫", f"{on}:{kod}:{rakam[:-1]}"), tus("0")]]
         if rakam:
-            satirlar[-1].append(_d("✔ Ekle", f"m:a:{kod}:{rakam}"))
-        satirlar.append([_d("◀ Geri", f"m:u:{kod}:-"), ANA_MENU])
+            satirlar[-1].append(_d(onay[0], f"{onay[1]}:{kod}:{rakam}"))
+        satirlar.append([_d("◀ Geri", geri), ANA_MENU])
         metin = (onek + "\n\n" if onek else "") + f"{u['ad']}\nMiktar: {rakam or '…'} {u.get('birim', '')}"
         return {"metin": metin, "satirlar": satirlar}
 
-    def _sepet_ekrani(self, tel) -> dict:
+    def _sepet_ekrani(self, tel, onek: str = "") -> dict:
         _, veri = self._durum(tel)
+        on = onek + "\n\n" if onek else ""
         if not veri["sepet"]:
-            return {"metin": "Sepetiniz boş.", "satirlar": [[_d("🛒 Sipariş ver", "m:siparis")], [ANA_MENU]]}
-        satirlar = [[_d(f"❌ {k['ad']} ({miktar_yaz(k['miktar'])} {k['birim']})"[:64], f"m:c:{k['kod']}")] for k in veri["sepet"]]
+            return {"metin": on + "Sepetiniz boş.", "satirlar": [[_d("🛒 Sipariş ver", "m:siparis")], [ANA_MENU]]}
+        satirlar = [[_d(f"✏️ {k['ad']} ({miktar_yaz(k['miktar'])} {k['birim']})"[:64], f"m:d:{k['kod']}"),
+                     _d("❌", f"m:c:{k['kod']}")] for k in veri["sepet"]]
         satirlar += [[_d("✅ Siparişi tamamla", "m:bitir")], [URUN_EKLE, _d("🗑 Sepeti boşalt", "m:bosalt")], [ANA_MENU]]
-        return {"metin": self._sepet_ozeti(veri) + "\n\nÇıkarmak istediğiniz kalemin üstüne basın.", "satirlar": satirlar}
+        return {"metin": on + self._sepet_ozeti(veri) + "\n\nMiktarı değiştirmek için ürünün adına, çıkarmak için ❌ düğmesine basın.",
+                "satirlar": satirlar}
 
     # ------------------------------------------------------------ işlemler
     def isle(self, tel: str, kimlik: str) -> tuple[list[dict], list]:
@@ -175,6 +203,12 @@ class Menu:
             return self._ekle(tel, bayi, p[2], int(p[3]))
         if islem == "sepet":
             return [self._sepet_ekrani(tel)], []
+        if islem == "d" and len(p) == 3:
+            return [self._duzenle_ekrani(tel, p[2])], []
+        if islem == "t" and len(p) == 4:
+            return [self._tus_takimi(p[2], p[3], degistir=True)], []
+        if islem == "s" and len(p) == 4 and re.fullmatch(r"\d{1,6}(?:\.\d{1,3})?", p[3]) and float(p[3]) > 0:
+            return self._ayarla(tel, bayi, p[2], float(p[3]))
         if islem == "c" and len(p) == 3:
             return self._cikar(tel, p[2])
         if islem == "bosalt":
@@ -211,6 +245,29 @@ class Menu:
         ust = (bilgi + "\n\n" if bilgi else "") + f"✔ {miktar_yaz(float(miktar))} {u.get('birim', '')} {u['ad']} sepete eklendi.\n\n"
         return [{"metin": ust + self._sepet_ozeti(veri),
                  "satirlar": [[URUN_EKLE], [_d("✅ Siparişi tamamla", "m:bitir")], [_d("🧺 Sepeti düzenle", "m:sepet"), ANA_MENU]]}], []
+
+    def _ayarla(self, tel, bayi, kod, miktar: float) -> tuple[list[dict], list]:
+        """Sepetteki kalemin miktarını verilen miktar yapar (stok, alışılmadık miktar ve birim denetimi yeniden yapılır)."""
+        u = self.k.urun(kod)
+        if not u or not u.get("aktif", True):
+            return [self._sepet_ekrani(tel, "Bu ürün artık listede yok.")], []
+        durum, veri = self._durum(tel)
+        kalem = next((k for k in veri["sepet"] if k["kod"] == kod), None) if durum != "BOS" else None
+        if kalem is None:   # sepette değilse (eski ekranın düğmesi) normal ekleme
+            return self._ekle(tel, bayi, kod, miktar)
+        veri["sepet"] = [k for k in veri["sepet"] if k["kod"] != kod]
+        veri["sorular"] = [s for s in veri["sorular"] if s.get("kod") != kod]
+        bilgi = self.a._kalem_degerlendir(tel, bayi, veri, u, float(miktar), None, u["ad"], kalem.get("kaynak"))
+        self.depo.log("menu_miktar_degisti", {"telefon": tel, "kod": kod}, {"eski": kalem["miktar"], "yeni": miktar})
+        if veri["sorular"]:
+            self.a._kaydet(tel, "SORU", veri)
+            return [], self.a._bicimle(tel, "", [self.a._soru_mesaji(veri["sorular"][0], [bilgi] if bilgi else [])], None)
+        if not veri["sepet"]:
+            self.depo.konusma_kaydet(tel, "BOS", {})
+            return [self.ana(tel, bilgi or "Sepetiniz boş.")], []
+        self.a._kaydet(tel, "ONAY", veri)
+        ust = (bilgi + "\n\n" if bilgi else "") + f"✔ {u['ad']} miktarı {miktar_yaz(float(miktar))} {u.get('birim', '')} oldu."
+        return [self._sepet_ekrani(tel, ust)], []
 
     def _cikar(self, tel, kod) -> tuple[list[dict], list]:
         durum, veri = self._durum(tel)

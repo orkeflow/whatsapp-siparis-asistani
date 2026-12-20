@@ -161,3 +161,82 @@ def test_personel_karari_iki_kez_uygulanmaz(sistem, monkeypatch):
     assert s2 is None and kod == 409
     monkeypatch.undo()
     assert sistem.depo.siparis_al(no)["durum"] == "hazirlaniyor"
+
+
+# ------------------------------------------------------------------ düğmeyle miktar değiştirme (2026-12-20)
+def _son_ekran(s):
+    return [g for _, y, g in s.tg.cagrilar if y in ("sendMessage", "editMessageText")][-1]
+
+
+def _dugme_verileri(m):
+    return {b["callback_data"] for satir in (m.get("reply_markup") or {}).get("inline_keyboard", []) for b in satir}
+
+
+def test_sepette_miktar_degistir_dugmesi_var(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:YAG5:2")
+    _dugme(sistem, 77, "m:sepet")
+    assert {"m:d:YAG5", "m:c:YAG5"} <= _dugme_verileri(_son_ekran(sistem))
+
+
+def test_hazir_miktarla_degistirince_yerine_gecer(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:YAG5:2")
+    _dugme(sistem, 77, "m:d:YAG5")
+    e = _son_ekran(sistem)
+    assert "Sepette: 2 koli" in e["text"] and {"m:s:YAG5:1", "m:s:YAG5:3", "m:s:YAG5:10", "m:t:YAG5:"} <= _dugme_verileri(e)
+    _dugme(sistem, 77, "m:s:YAG5:10")
+    assert _sepet(sistem) == {"YAG5": 10}                 # 2 + 10 değil, 10
+    assert "miktarı 10 koli oldu" in _son_ekran(sistem)["text"]
+
+
+def test_arti_eksi_ile_degistir(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:YAG5:3")
+    _dugme(sistem, 77, "m:d:YAG5")
+    _dugme(sistem, 77, "m:s:YAG5:4")
+    _dugme(sistem, 77, "m:d:YAG5")
+    _dugme(sistem, 77, "m:s:YAG5:3")
+    assert _sepet(sistem) == {"YAG5": 3}
+
+
+def test_tus_takimiyla_degistir(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:MAK1:5")
+    _dugme(sistem, 77, "m:t:MAK1:1")
+    _dugme(sistem, 77, "m:t:MAK1:12")
+    e = _son_ekran(sistem)
+    assert "Miktar: 12 koli" in e["text"] and "m:s:MAK1:12" in _dugme_verileri(e)
+    _dugme(sistem, 77, "m:s:MAK1:12")
+    assert _sepet(sistem) == {"MAK1": 12}
+
+
+def test_stoktan_fazlasina_degistirince_soru_gelir(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:YAG5:2")
+    _dugme(sistem, 77, "m:s:YAG5:60")   # stok 50
+    assert "stok" in sistem.tg.mesajlar()[-1]["text"].lower()
+    assert sistem.depo.konusma_al(BAYI)[0] == "SORU"
+
+
+def test_gecersiz_miktar_dugmesi_islenmez(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:YAG5:2")
+    for veri in ("m:s:YAG5:0", "m:s:YAG5:-3", "m:s:YAG5:abc"):
+        _dugme(sistem, 77, veri)
+    assert _sepet(sistem) == {"YAG5": 2}
+
+
+def test_urun_ekraninda_sepetteyse_degistir_dugmesi(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    _dugme(sistem, 77, "m:a:YAG5:2")
+    _dugme(sistem, 77, "m:u:YAG5:0")
+    e = _son_ekran(sistem)
+    assert "m:d:YAG5" in _dugme_verileri(e) and "sepettekine eklenir" in e["text"]
