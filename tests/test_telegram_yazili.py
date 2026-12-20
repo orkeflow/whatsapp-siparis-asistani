@@ -240,3 +240,17 @@ def test_urun_ekraninda_sepetteyse_degistir_dugmesi(sistem):
     _dugme(sistem, 77, "m:u:YAG5:0")
     e = _son_ekran(sistem)
     assert "m:d:YAG5" in _dugme_verileri(e) and "sepettekine eklenir" in e["text"]
+
+
+def test_ana_menu_dugmesi_hicbir_ekranda_yok(sistem):
+    _bagla(sistem)
+    _kisi(sistem, 77, "+" + BAYI)
+    for veri in ("m:siparis", "m:g:0:0", "m:u:YAG5:0", "m:k:YAG5:1", "m:a:YAG5:2", "m:sepet", "m:d:YAG5", "m:t:YAG5:3",
+                 "m:durum", "m:ana"):
+        _dugme(sistem, 77, veri)
+    _metin(sistem, 77, "3 koli spagetti")
+    _metin(sistem, 77, "asdf")
+    gonderilen = [g for _, y, g in sistem.tg.cagrilar if y in ("sendMessage", "editMessageText")]
+    assert gonderilen and not any("m:ana" in str(g.get("reply_markup") or {}) for g in gonderilen)
+    _dugme(sistem, 77, "m:ana")   # eski mesajlardaki düğme hâlâ ana menüyü açar
+    assert "ne yapmak istersiniz" in _son_ekran(sistem)["text"]

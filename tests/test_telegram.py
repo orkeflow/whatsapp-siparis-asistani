@@ -219,7 +219,8 @@ def test_baslat_numara_iste_bagla_ve_dugmeyle_siparis(sistem):
     assert any(y == "answerCallbackQuery" for _, y, _ in sistem.tg.cagrilar)
     siparisler = sistem.depo.siparisler(limit=10)
     assert siparisler and siparisler[0]["kalemler"][0]["miktar"] == 5
-    assert _veri(sistem.tg.mesajlar()[-1], "m:ana") == "m:ana"
+    son = sistem.tg.mesajlar()[-1]   # 2026-12-20: "Ana menü" düğmesi kaldırıldı (alttaki kalıcı "Menü" yeterli)
+    assert "m:ana" not in str(son.get("reply_markup") or {})
     # rapor alıcısı botu başlatmadığı için "yeni sipariş" bildirimi gönderilemez, firma eksiği olarak taslakta durur
     hatali = [t for t in sistem.depo._calistir("SELECT * FROM taslaklar WHERE firma_id = 'gunes'", getir="hepsi") if t["durum"] == "hata"]
     assert hatali and all("botunu henüz başlatmadı" in t["hata"] for t in hatali)

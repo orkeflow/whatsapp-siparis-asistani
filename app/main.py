@@ -1553,7 +1553,7 @@ def _karar_ver(depo, katalog, postaci, siparis_no: str, karar: str, sebep: str, 
     else:
         metin = katalog.mesaj("personel_reddetti", siparis_no=siparis_no, sebep=sebep)
     # Telegram'da mesajın altında yeni sipariş ve menü düğmeleri (WhatsApp'ta satır düğmeleri yok sayılır)
-    menu = {"satirlar": [[{"id": "m:siparis", "baslik": "🛒 Yeni sipariş"}, {"id": "m:ana", "baslik": "🏠 Ana menü"}]]}
+    menu = {"satirlar": [[{"id": "m:siparis", "baslik": "🛒 Yeni sipariş"}]]}
     gonderim = postaci.ilet([{"alici": s["telefon"], "metin": metin, "tur": "personel_karari", "butonlar": menu}])
     depo.log("siparis_karar", {"siparis_no": siparis_no, "rol": kim}, {"karar": karar, "sebep": sebep, "gonderim": gonderim})
     return {"siparis_no": siparis_no, "durum": "hazirlaniyor" if karar == "onay" else "iptal", "gonderim": gonderim}, None, 200

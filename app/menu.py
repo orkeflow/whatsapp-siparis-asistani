@@ -42,7 +42,7 @@ def _d(baslik: str, kimlik: str) -> dict:
     return {"id": kimlik, "baslik": baslik}
 
 
-ANA_MENU = _d("🏠 Ana menü", "m:ana")
+ANA_MENU = _d("🏠 Ana menü", "m:ana")   # artık ekranlarda gösterilmiyor; eski mesajlardaki düğme çalışmaya devam eder
 URUN_EKLE = _d("➕ Ürün ekle", "m:siparis")
 
 
@@ -92,12 +92,12 @@ class Menu:
     def _grup_ekrani(self) -> dict:
         gruplar = self._gruplar()
         if not gruplar:
-            return {"metin": "Şu an sipariş verilebilecek ürün yok.", "satirlar": [[ANA_MENU]]}
+            return {"metin": "Şu an sipariş verilebilecek ürün yok.", "satirlar": []}
         if len(gruplar) == 1:
             return self._urun_ekrani(0, 0)
         dugmeler = [_d(ad, f"m:g:{i}:0") for i, (ad, _) in enumerate(gruplar)]
         satirlar = [dugmeler[i:i + 2] for i in range(0, len(dugmeler), 2)]
-        return {"metin": "Hangi gruptan sipariş vereceksiniz?", "satirlar": satirlar + [[ANA_MENU]]}
+        return {"metin": "Hangi gruptan sipariş vereceksiniz?", "satirlar": satirlar}
 
     def _urun_ekrani(self, gi: int, sayfa: int) -> dict:
         gruplar = self._gruplar()
@@ -116,14 +116,15 @@ class Menu:
         if gezinti:
             satirlar.append(gezinti)
         geri = [_d("◀ Gruplar", "m:siparis")] if len(gruplar) > 1 else []
-        satirlar.append(geri + [ANA_MENU])
+        if geri:
+            satirlar.append(geri)
         baslik = ad + (f" ({sayfa + 1}/{sayfa_sayisi})" if sayfa_sayisi > 1 else "")
         return {"metin": f"{baslik}\nÜrün seçin:", "satirlar": satirlar}
 
     def _miktar_ekrani(self, tel, kod: str, gi: str) -> dict:
         u = self.k.urun(kod)
         if not u or not u.get("aktif", True):
-            return {"metin": "Bu ürün artık listede yok.", "satirlar": [[URUN_EKLE, ANA_MENU]]}
+            return {"metin": "Bu ürün artık listede yok.", "satirlar": [[URUN_EKLE]]}
         _, veri = self._durum(tel)
         sepette = sum(k["miktar"] for k in veri["sepet"] if k["kod"] == kod)
         b = u.get("birim", "")
@@ -135,7 +136,7 @@ class Menu:
         satirlar = [hazir[:3], hazir[3:], [_d("🔢 Başka miktar", f"m:k:{kod}:")]]
         if sepette:
             satirlar.append([_d("✏️ Sepetteki miktarı değiştir", f"m:d:{kod}")])
-        return {"metin": metin, "satirlar": satirlar + [[_d("◀ Geri", geri), ANA_MENU]]}
+        return {"metin": metin, "satirlar": satirlar + [[_d("◀ Geri", geri)]]}
 
     def _duzenle_ekrani(self, tel, kod: str, onek: str = "") -> dict:
         """Sepetteki kalemin miktarını değiştirme: +1 / -1, hazır miktarlar, tuş takımı, çıkar. Seçilen miktar
@@ -154,13 +155,13 @@ class Menu:
         hazir = [_d(str(x), f"m:s:{kod}:{x}") for x in HAZIR_MIKTARLAR if x != m]
         metin = (onek + "\n\n" if onek else "") + f"{u['ad']}\nSepette: {miktar_yaz(m)} {b}\n\nYeni miktarı seçin (sepettekinin yerine geçer):"
         return {"metin": metin, "satirlar": [satir, hazir[:3], hazir[3:6], [_d("🔢 Başka miktar", f"m:t:{kod}:")],
-                                             [_d("❌ Sepetten çıkar", f"m:c:{kod}")], [_d("◀ Sepet", "m:sepet"), ANA_MENU]]}
+                                             [_d("❌ Sepetten çıkar", f"m:c:{kod}")], [_d("◀ Sepet", "m:sepet")]]}
 
     def _tus_takimi(self, kod: str, rakam: str, onek: str = "", degistir: bool = False) -> dict:
         """Rakam tuşları. degistir=True: sepetteki miktarın yerine geçer (m:t / m:s), değilse eklenir (m:k / m:a)."""
         u = self.k.urun(kod)
         if not u:
-            return {"metin": "Bu ürün artık listede yok.", "satirlar": [[URUN_EKLE, ANA_MENU]]}
+            return {"metin": "Bu ürün artık listede yok.", "satirlar": [[URUN_EKLE]]}
         on, onay, geri = ("m:t", ("✔ Kaydet", "m:s"), f"m:d:{kod}") if degistir else ("m:k", ("✔ Ekle", "m:a"), f"m:u:{kod}:-")
         rakam = "".join(c for c in rakam if c.isdigit())[:RAKAM_SINIRI].lstrip("0")
         tus = lambda c: _d(c, f"{on}:{kod}:{(rakam + c)[:RAKAM_SINIRI]}")
@@ -168,7 +169,7 @@ class Menu:
                     [_d("⌫", f"{on}:{kod}:{rakam[:-1]}"), tus("0")]]
         if rakam:
             satirlar[-1].append(_d(onay[0], f"{onay[1]}:{kod}:{rakam}"))
-        satirlar.append([_d("◀ Geri", geri), ANA_MENU])
+        satirlar.append([_d("◀ Geri", geri)])
         metin = (onek + "\n\n" if onek else "") + f"{u['ad']}\nMiktar: {rakam or '…'} {u.get('birim', '')}"
         return {"metin": metin, "satirlar": satirlar}
 
@@ -176,10 +177,10 @@ class Menu:
         _, veri = self._durum(tel)
         on = onek + "\n\n" if onek else ""
         if not veri["sepet"]:
-            return {"metin": on + "Sepetiniz boş.", "satirlar": [[_d("🛒 Sipariş ver", "m:siparis")], [ANA_MENU]]}
+            return {"metin": on + "Sepetiniz boş.", "satirlar": [[_d("🛒 Sipariş ver", "m:siparis")]]}
         satirlar = [[_d(f"✏️ {k['ad']} ({miktar_yaz(k['miktar'])} {k['birim']})"[:64], f"m:d:{k['kod']}"),
                      _d("❌", f"m:c:{k['kod']}")] for k in veri["sepet"]]
-        satirlar += [[_d("✅ Siparişi tamamla", "m:bitir")], [URUN_EKLE, _d("🗑 Sepeti boşalt", "m:bosalt")], [ANA_MENU]]
+        satirlar += [[_d("✅ Siparişi tamamla", "m:bitir")], [URUN_EKLE, _d("🗑 Sepeti boşalt", "m:bosalt")]]
         return {"metin": on + self._sepet_ozeti(veri) + "\n\nMiktarı değiştirmek için ürünün adına, çıkarmak için ❌ düğmesine basın.",
                 "satirlar": satirlar}
 
@@ -219,7 +220,7 @@ class Menu:
         if islem == "tekrar":
             return self._tekrar(tel, bayi)
         if islem == "durum":
-            return [{"metin": self.a._siparis_durumu(tel), "satirlar": [[ANA_MENU]]}], []
+            return [{"metin": self.a._siparis_durumu(tel), "satirlar": []}], []
         return [self.ana(tel)], []
 
     def _yeni_sepet(self, durum, veri) -> dict:
@@ -228,7 +229,7 @@ class Menu:
     def _ekle(self, tel, bayi, kod, miktar) -> tuple[list[dict], list]:
         u = self.k.urun(kod)
         if not u or not u.get("aktif", True):
-            return [{"metin": "Bu ürün artık listede yok.", "satirlar": [[URUN_EKLE, ANA_MENU]]}], []
+            return [{"metin": "Bu ürün artık listede yok.", "satirlar": [[URUN_EKLE]]}], []
         durum, veri = self._durum(tel)
         veri = self._yeni_sepet(durum, veri)
         if veri["sorular"] and veri["sorular"][0].get("kod") == kod:
@@ -244,7 +245,7 @@ class Menu:
         self.depo.konusma_kaydet(tel, "ONAY", veri)
         ust = (bilgi + "\n\n" if bilgi else "") + f"✔ {miktar_yaz(float(miktar))} {u.get('birim', '')} {u['ad']} sepete eklendi.\n\n"
         return [{"metin": ust + self._sepet_ozeti(veri),
-                 "satirlar": [[URUN_EKLE], [_d("✅ Siparişi tamamla", "m:bitir")], [_d("🧺 Sepeti düzenle", "m:sepet"), ANA_MENU]]}], []
+                 "satirlar": [[URUN_EKLE], [_d("✅ Siparişi tamamla", "m:bitir")], [_d("🧺 Sepeti düzenle", "m:sepet")]]}], []
 
     def _ayarla(self, tel, bayi, kod, miktar: float) -> tuple[list[dict], list]:
         """Sepetteki kalemin miktarını verilen miktar yapar (stok, alışılmadık miktar ve birim denetimi yeniden yapılır)."""
@@ -300,7 +301,7 @@ class Menu:
     # ------------------------------------------------------------ asistan cevaplarına düğme
     def dugme_ekle(self, tel: str, cevaplar: list[dict], yazi_kaynakli: bool = False) -> list[dict]:
         """Bayiye giden asistan cevaplarına menü düğmeleri eklenir: özetin altına "Ürün ekle", miktar sorusuna tuş takımı,
-        düğmesiz cevaba "Ana menü". Böylece bayi hiçbir adımda yazı yazmak zorunda kalmaz.
+        menüye alttaki kalıcı "Menü" düğmesi götürür. Böylece bayi hiçbir adımda yazı yazmak zorunda kalmaz.
         yazi_kaynakli: bayi yazarak sipariş veriyor; "... yazın" yönlendirmeleri silinmez (yazı da kabul edilir)."""
         durum, veri = self._durum(tel)
         soru = veri["sorular"][0] if durum == "SORU" and veri["sorular"] else None
@@ -316,7 +317,6 @@ class Menu:
                 c["metin"] += "\n\nOnaylamak için \"Onayla\" düğmesine basın."
             elif soru and soru.get("tur") == "miktar" and soru.get("kod") and not secenekler:
                 b["satirlar"] = self._tus_takimi(soru["kod"], "")["satirlar"]
-            elif not secenekler:
-                b["satirlar"] = [[ANA_MENU]]
+            # düğmesiz cevaba "Ana menü" eklenmez (2026-12-20): menüye alttaki kalıcı "🏠 Menü" düğmesi götürür
             c["butonlar"] = b
         return cevaplar
