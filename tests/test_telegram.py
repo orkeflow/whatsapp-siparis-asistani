@@ -225,13 +225,15 @@ def test_baslat_numara_iste_bagla_ve_dugmeyle_siparis(sistem):
     assert hatali and all("botunu henüz başlatmadı" in t["hata"] for t in hatali)
 
 
-def test_yazi_islenmez_menu_gelir(sistem):
+def test_yazili_siparis_islenir_ozet_gelir(sistem):
+    # 2026-12-20: Telegram'da yazıyla da sipariş alınır (eskiden yazı işlenmez, menü gelirdi)
     _bagla(sistem)
     _kisi(sistem, 77, "+" + BAYI)
     _metin(sistem, 77, "5 koli ayçiçek yağı")
     m = sistem.tg.mesajlar()[-1]
-    assert "düğmelerle" in m["text"] and _veri(m, "m:siparis")
-    assert sistem.depo.konusma_al(BAYI)[0] == "BOS"
+    assert "Ayçiçek Yağı 5 L: 5 koli" in m["text"] and _veri(m, "onay:")
+    durum, veri = sistem.depo.konusma_al(BAYI)
+    assert durum == "ONAY" and [(k["kod"], k["miktar"]) for k in veri["sepet"]] == [("YAG5", 5)]
 
 
 def test_tus_takimiyla_baska_miktar(sistem):
@@ -314,7 +316,8 @@ def test_fotograf_islenmez_menu_gelir(sistem):
     _bagla(sistem)
     _kisi(sistem, 77, "+" + BAYI)
     _yolla(sistem, {"update_id": 9001, "message": {"message_id": 1, "from": {"id": 77}, "chat": {"id": 77, "type": "private"}, "photo": [{}]}})
-    assert "düğmelerle" in sistem.tg.mesajlar()[-1]["text"]
+    m = sistem.tg.mesajlar()[-1]
+    assert "okuyamıyorum" in m["text"] and _veri(m, "m:siparis")
 
 
 def test_whatsapp_kanalindaki_firmaya_telegram_mesaji_islenmez(sistem):

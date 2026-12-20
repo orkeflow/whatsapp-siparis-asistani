@@ -936,8 +936,6 @@ class Depo:
                         "iskonto, toplam, durum, sepet_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (f, no, s["gun"], s["tarih"], s["telefon"], s["bayi_adi"], json.dumps(s["kalemler"], ensure_ascii=False),
                          s["ara_toplam"], s["iskonto_orani"], s["iskonto"], s["toplam"], s["durum"], s["sepet_hash"]))
-                    self._stok_uygula(s["kalemler"], -1)
-                    return no, True
                 except Exception as e:  # numara çakışması: sıradakini dene; hash çakışması: mükerrer
                     eski = self._calistir("SELECT siparis_no FROM siparisler WHERE firma_id = ? AND sepet_hash = ?",
                                           (f, s["sepet_hash"]), getir="bir")
@@ -948,6 +946,14 @@ class Depo:
                     if "UNIQUE" not in str(e).upper() and "23505" not in str(e):
                         raise
                     sira += 1
+                    continue
+                # sipariş yazıldı: stok düşümü hata verirse sipariş "mükerrer" sanılmaz, yeni kayıt olarak döner
+                try:
+                    self._stok_uygula(s["kalemler"], -1)
+                except Exception as e:
+                    print(f"[depo] {no} stok düşülemedi: {type(e).__name__}", flush=True)
+                    self.log("stok_dusulemedi", {"siparis_no": no}, None, hata=f"{type(e).__name__}: {e}")
+                return no, True
             raise RuntimeError("Sipariş numarası üretilemedi (100 deneme).")
 
     def siparisler(self, gun: str | None = None, baslangic: str | None = None, bitis: str | None = None,
@@ -978,15 +984,18 @@ class Depo:
                 r[k] = float(r[k])
         return r
 
-    def siparis_durum_degistir(self, siparis_no: str, durum: str) -> str | None:
+    def siparis_durum_degistir(self, siparis_no: str, durum: str, yalniz_onek: str | None = None) -> str | None:
         """Durumu değiştirir. İptale geçen siparişin stoğu geri eklenir, iptalden çıkanınki yeniden düşülür.
-        Eski durumu döner (sipariş yoksa None)."""
+        Eski durumu döner (sipariş yoksa None). yalniz_onek verilirse durum yalnız eski durum bu önekle başlıyorsa
+        değişir (personel kararı: iki eşzamanlı karar ikisi de geçmesin); değişmediyse yine eski durum döner."""
         f = self._f()
         with self._kilit:
             r = self._calistir("SELECT durum, kalemler FROM siparisler WHERE firma_id = ? AND siparis_no = ?", (f, siparis_no), getir="bir")
             if not r:
                 return None
             eski = r["durum"]
+            if yalniz_onek and not eski.startswith(yalniz_onek):
+                return eski
             self._calistir("UPDATE siparisler SET durum = ? WHERE firma_id = ? AND siparis_no = ?", (durum, f, siparis_no))
             eski_iptal, yeni_iptal = eski.startswith("iptal"), durum.startswith("iptal")
             if yeni_iptal != eski_iptal:

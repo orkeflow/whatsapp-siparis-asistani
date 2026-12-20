@@ -1,4 +1,5 @@
-"""Telegram'da yazısız sipariş: bayi her şeyi düğmeyle yapar (ana menü → grup → ürün → miktar → sepet → onay).
+"""Telegram'da düğmeli sipariş: bayi isterse her şeyi düğmeyle yapar (ana menü → grup → ürün → miktar → sepet → onay).
+Bayi yazarak da sipariş verebilir (2026-12-20); yazılı mesaj doğrudan akis.Asistan'a gider, menü aynı sepeti kullanır.
 
 Düğme kimlikleri "m:" ile başlar (Telegram sınırı 64 bayt; ürün kodu en fazla 30 karakter). Sepet, sorular (stok, alışılmadık
 miktar), özet ve onay WhatsApp'taki sipariş akışının aynısıdır (akis.Asistan): menü yalnız kalemi düğmeyle seçtirir.
@@ -240,9 +241,10 @@ class Menu:
         return [], self.a._bicimle(tel, "", self.a._devam(tel, bayi, veri, bilgiler), None)
 
     # ------------------------------------------------------------ asistan cevaplarına düğme
-    def dugme_ekle(self, tel: str, cevaplar: list[dict]) -> list[dict]:
+    def dugme_ekle(self, tel: str, cevaplar: list[dict], yazi_kaynakli: bool = False) -> list[dict]:
         """Bayiye giden asistan cevaplarına menü düğmeleri eklenir: özetin altına "Ürün ekle", miktar sorusuna tuş takımı,
-        düğmesiz cevaba "Ana menü". Böylece bayi hiçbir adımda yazı yazmak zorunda kalmaz."""
+        düğmesiz cevaba "Ana menü". Böylece bayi hiçbir adımda yazı yazmak zorunda kalmaz.
+        yazi_kaynakli: bayi yazarak sipariş veriyor; "... yazın" yönlendirmeleri silinmez (yazı da kabul edilir)."""
         durum, veri = self._durum(tel)
         soru = veri["sorular"][0] if durum == "SORU" and veri["sorular"] else None
         for c in cevaplar:
@@ -250,7 +252,8 @@ class Menu:
                 continue
             b = dict(c.get("butonlar") or {})
             secenekler = b.get("secenekler") or []
-            c["metin"] = yazisiz(c["metin"])
+            if not yazi_kaynakli:
+                c["metin"] = yazisiz(c["metin"])
             if any(str(s["id"]).startswith("onay:") for s in secenekler):
                 b["satirlar"] = [[URUN_EKLE, _d("🧺 Sepeti düzenle", "m:sepet")]]
                 c["metin"] += "\n\nOnaylamak için \"Onayla\" düğmesine basın."

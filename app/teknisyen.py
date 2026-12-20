@@ -295,6 +295,7 @@ class Teknisyen:
         self.yz = yz                # hata bildirimi teşhisi (yapay zeka; yoksa kural)
         self.webhook_adresi = None  # firmanın botunun olması gereken mesaj adresi: webhook_adresi(firma)
         self.webhook_yenile = None  # botun mesaj adresini yeniden kuran onarım: webhook_yenile(firma)
+        self.cevap_ilet = None      # yeniden işlenen mesajın cevabını kanala göre gönderen işlev: cevap_ilet(b, tel, cevaplar)
         self.surum = surum if surum is not None else surum_kimligi()
         self._saat = saat
         self._kilit = threading.Lock()
@@ -521,7 +522,10 @@ class Teknisyen:
                 if r["iz"] in (t["iz"], f"takilan:{t['iz']}"):
                     b.depo.bulgu_kapat(r["id"], yazi)
             try:
-                b.postaci.ilet(cevaplar)
+                if self.cevap_ilet:
+                    self.cevap_ilet(b, t["telefon"], cevaplar)
+                else:
+                    b.postaci.ilet(cevaplar)
             except Exception as e:
                 hata_kaydet(b.depo, an, exc=e, nerede="taslak_gonder")
 

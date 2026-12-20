@@ -1,7 +1,8 @@
 # Tezgah Yazılı Sipariş (eski adı: WhatsApp Sipariş Asistanı)
 
-Bayiler siparişi firmanın **Telegram botunda yalnız düğmelerle** verir: ürün grubu → ürün → miktar → sepet → özet.
-Yazıyla sipariş alınmaz, yapay zeka sipariş almaz; bayi yazı yazarsa menü yeniden gösterilir. Asistan stok ve
+Bayiler siparişi firmanın **Telegram botunda düğmelerle ya da yazarak** verir: ürün grubu → ürün → miktar → sepet → özet,
+ya da "5 koli yağ 2 çuval şeker" gibi serbest metin (2026-12-20'den beri). Yazılı mesajı kurallar (ve açıksa yapay zeka)
+yorumlar; ürün, fiyat, stok ve onay her zaman kuralla, ürün listesinden yapılır. Asistan stok ve
 iskontoyu hesaplar, özet gönderir; bayi **Onayla** düğmesine basınca siparişi numaralı olarak kaydeder.
 Her onaylanan siparişi toptancıya anında bildirir, gün sonunda icmal hazırlar (iptal edilen siparişler sayılmaz). Müşteri her şeyi tek sayfalık panelden görür.
 Deneme ya da abonelik bitimine 3 günden az kalınca ve süre bitince firma sahibine ve Orkeflow'a birer kez haber gider;
@@ -16,7 +17,7 @@ süresi bitmiş firmaya yazan bayiye günde bir kez "sipariş hattı şu an kapa
 - Bayi botu bir kez başlatır ve **Numaramı paylaş** düğmesine basar. Telegram'ın verdiği numara (yalnız kişinin kendi numarası
   kabul edilir) bayi listesindeyse ya da gün sonu raporunun numarasıysa Telegram hesabı o telefona bağlanır (`telegram_baglar`).
   Sipariş akışı bayiyi yine telefon numarasıyla tanır; `akis.py`, siparişler ve panel değişmedi.
-- **Telegram'da sipariş yalnız düğmelerle verilir** (`app/menu.py`): ana menü → ürün grubu → ürün → miktar (hazır miktarlar ya da tuş takımı) → sepet → özet → Onayla. Bayi yazı yazarsa işlenmez, menü yeniden gösterilir. Ürünler panelin Ürünler bölümünden (elle ya da Excel) gelir; "Grup" sütunu bayinin gördüğü grupları belirler, boş grup "Diğer" olur. Stok, alışılmadık miktar ve personel kontrolü WhatsApp'taki sipariş akışının aynısıdır. Düğmeli akışın cevapları onay modunda da taslak beklemez.
+- **Telegram'da sipariş düğmelerle ya da yazarak verilir.** Düğmeli akış (`app/menu.py`): ana menü → ürün grubu → ürün → miktar (hazır miktarlar ya da tuş takımı) → sepet → özet → Onayla. Yazılı mesaj (`main._telegram_isle` → `akis.Asistan.mesaj_isle`) WhatsApp sürümündeki sipariş motoruna gider: yazım hatası, Türkçe karaktersiz yazım, kısaltma (kl, pk), sayı kelimeleri, alt alta satırlar; sepet komutları (`app/duzenleme.py`: "yağı çıkar", "yağı 5 koli yap", "10 değil 100", "bundan 2 tane daha", "siparişimi göster", "şimdilik beklet", "hepsini iptal et", fiyat sorusu). Eksi/sıfır, satış birimine uymayan buçuklu miktar ve belirsiz ürün bayiye sorulur; sipariş yalnız özetten sonra açık onayla kesinleşir. Aynı bayinin eşzamanlı mesajları sırayla işlenir (bayi kilidi). Fotoğraf ve ses işlenmez, menü gösterilir. Ürünler panelin Ürünler bölümünden (elle ya da Excel) gelir; "Grup" sütunu bayinin gördüğü grupları belirler, boş grup "Diğer" olur. Stok, alışılmadık miktar ve personel kontrolü WhatsApp'taki sipariş akışının aynısıdır. Düğmeli akışın cevapları onay modunda da taslak beklemez.
 - Gün sonu raporu ve "yeni sipariş" bildirimi de rapor numarasının Telegram'ına gider; o kişi de botu bir kez başlatmalıdır.
   Başlatmamışsa mesaj panelde "botu başlatmadı" diye bekler, teknisyen firma panelinde uyarır.
 - WhatsApp (Kapso) kodu silinmedi. Firma bazında `kanal` alanı vardır (`telegram` | `whatsapp`); `/yonetim` → "Eski kanal:

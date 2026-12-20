@@ -15,13 +15,61 @@ import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .eslestirme import DOLGU_KELIMELERI, birim_bul, normalize, satirlara_bol, satiri_coz, urun_birimi, urun_eslestir
+from .duzenleme import Komut
+from .duzenleme import coz as komut_coz
+from .eslestirme import (DOLGU_KELIMELERI, ESIK_ADAY, OLCU_BIRIMLERI, birim_bul, ek_at, normalize, satirlara_bol, satiri_coz,
+                         urun_birimi, urun_eslestir)
 from .katalog import gelen_numara, telefon_normalize
 from .urun_arama import UrunArama
 from .yonetim import SIPARIS_DURUMLARI
 
-ONAY_KELIMELERI = {"onay", "onayla", "onayliyorum", "onaylandi", "onaylarim"}
-IPTAL_KELIMELERI = {"iptal", "vazgec", "vazgectim", "iptal et"}
+ONAY_KELIMELERI = {"onay", "onayla", "onayliyorum", "onaylandi", "onaylarim", "onayladim", "onayliyoruz", "onaylayin",
+                   "onaylansin", "onaylayabilirsiniz"}
+# onay kelimesiyle birlikte geçerse onay sayılmaz ("onay değil", "iptal etme onayla")
+OLUMSUZ_KELIMELER = {"degil", "etme", "etmeyin", "onaylamiyorum", "onaylamam", "onaylama", "onaylamayin", "hayir",
+                     "istemiyorum", "iptal", "vazgectim", "vazgec", "bekle", "beklet", "dur", "durdur"}
+# tek başına onay sayılmayan kabul sözleri: özet ve "Onayla'ya basın" hatırlatması yeniden gösterilir
+TEYIT_KELIMELERI = {"tamam", "evet", "ok", "okey", "olur", "peki", "tmm", "uygun", "dogru", "tamamdir", "gonder",
+                    "gonderin", "abi", "hocam", "aynen", "evt"}
+IPTAL_KELIMELERI = {"iptal", "vazgec", "vazgectim", "iptal et"}   # eski ad; iptal artık duzenleme.coz ile çözülür
+MESAJ_SINIRI = 1000          # bu uzunluğun üstündeki mesaj işlenmez (yapay zekaya da gitmez)
+ESKI_SEPET_SAAT = 12         # bu kadar saat dokunulmamış sepete yeni ürün eklenirken bayiye not düşülür
+OLAGAN_DISI_MUTLAK = 1000    # hiç alınmamış üründe bu miktar ve üstü teyit edilir
+# hazır mesaj tablosunda olmayan, kodla gelen metinler
+METIN = {
+    "uzun": "Mesajınız çok uzun olduğu için işleyemedim. Lütfen siparişinizi daha kısa yazın ya da birkaç mesaja bölün.",
+    "selam": "Merhaba{ad}, hoş geldiniz. Siparişinizi yazabilirsiniz. Örnek: 5 koli spagetti, 2 çuval şeker",
+    "selam_kisa": "Merhaba{ad}.",
+    "ucretsiz": "Fiyat ve indirimleri yalnız firmamız belirler, listedeki güncel fiyatlar geçerlidir. İndirim talebiniz "
+                "varsa satış ekibimizle görüşebilirsiniz.",
+    "sepet_bos": "Sepetinizde ürün yok.",
+    "beklet": "Tamam, sepetinizi sakladım. Devam etmek istediğinizde yazmanız yeterli. Onaylamadığınız sürece sipariş "
+              "kesinleşmez.",
+    "beklet_bos": "Bekletilecek açık bir siparişiniz yok. Yeni sipariş için ürünleri yazabilirsiniz.",
+    "iptal_bos": "İptal edilecek açık bir siparişiniz yok. Yeni sipariş için ürünleri yazabilirsiniz.",
+    "onay_olumsuz": "Siparişi onaylamadım. Onaylamak için Onayla düğmesine basın ya da \"onaylıyorum\" yazın. Vazgeçmek "
+                    "için \"iptal\" yazın.",
+    "miktar_pozitif": "{urun} için miktar sıfırdan büyük olmalı. Kaç {birim} istiyorsunuz? Sadece rakam yazın.",
+    "eksi_cevap": "Miktar eksi olamaz.",
+    "ondalik": "{urun} {birim} olarak satılıyor, buçuklu miktar verilemiyor. Kaç {birim} istiyorsunuz? Sadece tam sayı yazın.",
+    "birim_teyit": "{urun} {urun_birim} olarak satılıyor, siz {miktar} {yazilan_birim} yazdınız. {miktar} {urun_birim} mi "
+                   "istiyorsunuz?\n{secenekler}\n0) Bu kalemi çıkar",
+    "eski_sepet": "Not: Önceki sepetiniz duruyordu, yeni ürünleri ona ekledim. Sepeti boşaltmak için \"hepsini iptal et\" "
+                  "yazabilirsiniz.",
+    "fiyat_hangi": "Hangi ürünün fiyatını öğrenmek istiyorsunuz? Ürün adını yazın. Örnek: spagetti fiyatı",
+    "fiyat_yok": "\"{hedef}\" ürün listemizde bulunamadı.",
+    "kalem_yok": "Sepetinizde \"{hedef}\" bulamadım.",
+    "hangi_kalem": "Sepetinizde birden fazla uyan ürün var:\n{liste}\nHangisi olduğunu ürün adını tam yazarak belirtin.",
+    "eklenecek_yok": "Sepetinizde henüz ürün yok. Ürünü adı ve miktarıyla yazın. Örnek: 5 koli spagetti",
+    "degisecek_yok": "Sepetinizde değiştirilecek kalemi bulamadım. Ürün adıyla yazın. Örnek: spagetti 10 koli olsun",
+    "cikarildi": "✔ {urun} sepetten çıkarıldı.",
+    "gecmis_siparis_yok": "Daha önce verilmiş bir siparişiniz bulunamadı, tekrarlanacak sipariş yok. Ürünleri yazarak yeni "
+                          "sipariş verebilirsiniz.",
+    "soru_kaldirildi": "✔ Bu kalemi çıkardım.",
+    "guncellendi": "✔ {urun} miktarı {miktar} {birim} olarak güncellendi.",
+    "eklendi": "✔ {urun} için {miktar} {birim} daha eklendi.",
+}
+_EKSI = re.compile(r"(?:^|[\s(:])-\s?\d")
 MIKTAR_UST_SINIRI = 999_999  # menüdeki tuş takımının 6 hanesi; sunucu da uygular (sahte düğme verisi, yazılı miktar)
 # WhatsApp düğmesinin kimliği: "onay:<jeton>" ya da "iptal:<jeton>" (eski özetin düğmesini ayırt eder)
 DUGME = re.compile(r"(onay|iptal):([0-9a-f]{1,32})")
@@ -33,6 +81,11 @@ GECMIS_ATIF = re.compile(r"\b(?:gecen\s*(?:sefer|hafta|ay|gun|sipari)\w*|gecenki
 # "fiyatı geçen seferki gibi yap", "eski fiyattan": asistan fiyat değiştirmez, talebi toptancıya iletir
 FIYAT_TALEBI = re.compile(r"\bfiyat\w*.*\b(?:gecen|eski|onceki|ayni)\b|\b(?:eski|ayni|onceki)\s+fiyat|\bindirim\w*")
 GECMIS_SIPARIS_GUN, GECMIS_SIPARIS_ADET = 180, 10
+# "geçen siparişimin aynısını istiyorum": atıftan sonra ürün sanılmayacak kelimeler
+_TEKRAR_DOLGU = {"aynisi", "aynisini", "ayni", "aynisindan", "tekrar", "tekrarla", "tekrarlayin", "gibi", "olsun", "istiyorum",
+                 "siparis", "siparisi", "siparisimin", "siparisin", "siparisimi", "siparisim", "bir", "onceki", "gecen",
+                 "seferki", "seferkinin", "sefer", "yolla", "gonder", "gonderin", "hepsi", "hepsini", "tamami", "tamamini",
+                 "son", "verdigim", "verdigimin"}
 # bayi bir üründe daha önce aldığının bu kadar katını (ve en az bu kadar fazlasını) isterse onaydan önce sorulur
 OLAGAN_DISI_KAT, OLAGAN_DISI_FARK = 3.0, 5
 # yapay zekaya bu kadar ürüne kadar bütün liste gider (önbellek tutar); fazlasında yalnız mesaja yakın ürünler
@@ -77,6 +130,10 @@ def _kelime_uyar(t: str, w: str) -> bool:
 
 def _urun_kelimeleri(urun: dict) -> set[str]:
     return set(normalize(f"{urun.get('ad', '')} {urun.get('es_anlamlilar', '')}").split())
+
+
+_YASAK_CEVAP = {"ucretsiz", "bedava", "beles", "indirim", "indirimli", "iskonto", "fiyat", "fiyati", "fiyatlar", "fiyatlari",
+                "tl", "lira", "kampanya", "hediye", "promosyon", "parasiz", "stok", "stokta", "garanti", "sifir"}
 
 
 class Asistan:
@@ -205,30 +262,209 @@ class Asistan:
         if dugme:
             return self._dugme(tel, bayi, durum, veri, *dugme.groups())
 
+        if len(metin) > MESAJ_SINIRI:   # çok uzun ya da anlamsız yığın: işlenmez, yapay zekaya da gitmez
+            self.depo.log("uzun_mesaj", {"telefon": tel, "uzunluk": len(metin)}, "reddedildi")
+            return self._durumla([METIN["uzun"]], tel, bayi, durum, veri)
+
         n = normalize(metin)
         kelimeler = set(n.split())
+        onay_kelimesi = bool(kelimeler & ONAY_KELIMELERI) and len(kelimeler) <= 4
+        olumsuz = bool(kelimeler & OLUMSUZ_KELIMELER)
 
-        if kelimeler & IPTAL_KELIMELERI and len(kelimeler) <= 3:
-            self.depo.konusma_kaydet(tel, "BOS", {})
-            return [self.k.mesaj("iptal")]
+        if onay_kelimesi and not olumsuz:
+            if durum == "ONAY":
+                return self._onayla(tel, bayi, veri)
+            if durum != "SORU":
+                return [self.k.mesaj("onay_bekleyen_yok", son_siparis=self._son_siparis(tel))]
+        elif onay_kelimesi and durum == "ONAY" and veri["sepet"]:   # "onay değil", "iptal etme onayla": kesinleşmez
+            return [self._ozet_mesaji(tel, bayi, veri, [METIN["onay_olumsuz"]])]
 
-        if durum == "ONAY" and kelimeler & ONAY_KELIMELERI and len(kelimeler) <= 4:
-            return self._onayla(tel, bayi, veri)
+        if durum == "ONAY" and veri["sepet"] and kelimeler and kelimeler <= TEYIT_KELIMELERI:
+            return [self._ozet_mesaji(tel, bayi, veri, [self.k.mesaj("onay_hatirlat")])]
 
-        if durum != "ONAY" and kelimeler & ONAY_KELIMELERI and len(kelimeler) <= 4 and durum != "SORU":
-            return [self.k.mesaj("onay_bekleyen_yok", son_siparis=self._son_siparis(tel))]
+        komut = komut_coz(metin)
+        if komut:
+            sonuc = self._komut_uygula(tel, bayi, durum, veri, komut)
+            if sonuc is not None:
+                return sonuc
 
         if durum == "SORU" and veri["sorular"]:
             return self._soru_cevabi(tel, bayi, veri, metin)
 
         # yeni ya da ek sipariş metni
+        notlar = self._eski_sepet_notu(durum, veri)
         if durum == "BOS":
             veri = {"sepet": [], "sorular": [], "sepet_id": uuid.uuid4().hex}
         yorum = self._yorumla(tel, bayi, durum, veri, metin)
         if yorum is not None:
-            return self._yorum_uygula(tel, bayi, durum, veri, yorum)
+            return self._yorum_uygula(tel, bayi, durum, veri, yorum, notlar)
         bilgiler = self._metni_isle(tel, bayi, veri, metin)
-        return self._devam(tel, bayi, veri, bilgiler, bos_mesaj="anlasilmadi")
+        return self._devam(tel, bayi, veri, notlar + bilgiler if bilgiler or veri["sepet"] or veri["sorular"] else bilgiler,
+                           bos_mesaj="anlasilmadi")
+
+    # ------------------------------------------------------- düzenleme komutları
+    def _durumla(self, onek: list[str], tel, bayi, durum, veri) -> list:
+        """Bilgi mesajı + konuşmanın kaldığı yer (bekleyen soru ya da sepet özeti); konuşma değişmez."""
+        onek = [o for o in onek if o]
+        if durum == "SORU" and veri.get("sorular"):
+            return [self._soru_mesaji(veri["sorular"][0], onek)]
+        if durum == "ONAY" and veri.get("sepet"):
+            return [self._ozet_mesaji(tel, bayi, veri, onek)]
+        return ["\n\n".join(onek)]
+
+    def _eski_sepet_notu(self, durum, veri) -> list[str]:
+        if durum == "BOS" or not veri.get("sepet") or not veri.get("son"):
+            return []
+        try:
+            eski = datetime.fromisoformat(veri["son"])
+        except (TypeError, ValueError):
+            return []
+        return [METIN["eski_sepet"]] if self._simdi().replace(tzinfo=None) - eski >= timedelta(hours=ESKI_SEPET_SAAT) else []
+
+    def _sepette_bul(self, veri, hedef: str) -> tuple[dict | None, list[dict]]:
+        """Tarife uyan sepet kalemi: (kalem, None) ya da birden çok aday varsa (None, adaylar). "son" = son eklenen."""
+        sepet = veri.get("sepet") or []
+        if not sepet:
+            return None, []
+        if hedef == "son":
+            return sepet[-1], []
+        urunler = [{**k, **(self.k.urun(k["kod"]) or {}), "aktif": "evet"} for k in sepet]
+        e = urun_eslestir(hedef, urunler)
+        if e.durum == "kesin":
+            return next(k for k in sepet if k["kod"] == e.urun["kod"]), []
+        adaylar = [next(k for k in sepet if k["kod"] == u["kod"]) for u in e.adaylar]
+        if len(adaylar) == 1 and e.skor >= ESIK_ADAY:
+            return adaylar[0], []
+        return None, adaylar if e.durum == "belirsiz" else []
+
+    @staticmethod
+    def _soru_hedefi_mi(soru, hedef: str) -> bool:
+        satir = normalize(soru.get("satir", ""))
+        return bool(hedef) and any(len(w) >= 2 and ek_at(w) in satir for w in normalize(hedef).split())
+
+    def _hangi_kalem(self, adaylar, tel, bayi, durum, veri) -> list:
+        liste = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" for k in adaylar)
+        return self._durumla([METIN["hangi_kalem"].format(liste=liste)], tel, bayi, durum, veri)
+
+    def _fiyat_cevabi(self, bayi, hedef: str) -> str:
+        """Fiyat yalnız ürün listesinden, kodla yazılır (yapay zeka fiyat söylemez)."""
+        if not hedef:
+            return METIN["fiyat_hangi"]
+        e = urun_eslestir(hedef, self.k.urunler)
+        urunler = [e.urun] if e.durum == "kesin" else e.adaylar[:5]
+        if not urunler:
+            return METIN["fiyat_yok"].format(hedef=hedef)
+        satirlar = []
+        for u in urunler:
+            stok = u.get("stok")
+            satirlar.append(f"- {u['ad']}: {para(u.get('fiyat'))} TL / {u.get('birim', '')}"
+                            + (" (şu an stokta yok)" if stok is not None and stok <= 0 else ""))
+        oran = float(bayi.get("iskonto_orani") or 0)
+        ek = f"\nİskontonuz (%{miktar_yaz(oran)}) sipariş özetinde düşülür." if oran else ""
+        return "Güncel liste fiyatı:\n" + "\n".join(satirlar) + ek
+
+    def _komut_uygula(self, tel, bayi, durum, veri, km: Komut):
+        """Düzenleme/sohbet komutunu uygular. None dönerse mesaj normal sipariş metni olarak işlenir."""
+        t = km.tur
+        acik = bool(veri.get("sepet") or veri.get("sorular")) and durum != "BOS"
+        if t == "selam":
+            if self.yz and self.yz.hazir:
+                return None   # yapay zeka açıkken selamı o cevaplar (cevabı yine süzgeçten geçer)
+            ad = f" {bayi['bayi_adi']}" if bayi.get("bayi_adi") else ""
+            return self._durumla([METIN["selam_kisa" if acik else "selam"].format(ad=ad)], tel, bayi, durum, veri)
+        if t == "ucretsiz":
+            self.depo.log("talimat_reddedildi", {"telefon": tel}, "ücretsiz/bedava isteği")
+            return self._durumla([METIN["ucretsiz"]], tel, bayi, durum, veri)
+        if t == "fiyat_sor":
+            return self._durumla([self._fiyat_cevabi(bayi, km.hedef)], tel, bayi, durum, veri)
+        if t == "sepet_goster":
+            if durum == "SORU" and veri["sorular"]:
+                return [self._soru_mesaji(veri["sorular"][0], [self._sepet_kisa(veri)] if veri["sepet"] else [])]
+            if veri["sepet"] and durum != "BOS":
+                self._kaydet(tel, "ONAY", veri)
+                return [self._ozet_mesaji(tel, bayi, veri)]
+            return [METIN["sepet_bos"] + "\n\n" + self._siparis_durumu(tel)]
+        if t == "beklet":
+            if not acik:
+                return [METIN["beklet_bos"]]
+            self._kaydet(tel, durum, veri)
+            return [METIN["beklet"]]
+        if t == "tumunu_iptal":
+            if not acik:
+                return [METIN["iptal_bos"]]
+            self.depo.konusma_kaydet(tel, "BOS", {})
+            return [self.k.mesaj("iptal")]
+        if t == "kalem_cikar":
+            if not acik:
+                return [METIN["iptal_bos"]]
+            kalem, adaylar = self._sepette_bul(veri, km.hedef)
+            if adaylar:
+                return self._hangi_kalem(adaylar, tel, bayi, durum, veri)
+            if kalem:
+                veri["sepet"].remove(kalem)
+                veri["sorular"] = [s for s in veri["sorular"] if s.get("kod") != kalem["kod"]]
+                bilgiler = [METIN["cikarildi"].format(urun=kalem["ad"])]
+            elif durum == "SORU" and veri["sorular"] and self._soru_hedefi_mi(veri["sorular"][0], km.hedef):
+                veri["sorular"].pop(0)
+                bilgiler = [METIN["soru_kaldirildi"]]
+            else:
+                return self._durumla([METIN["kalem_yok"].format(hedef=km.hedef)], tel, bayi, durum, veri)
+            self.depo.log("kalem_cikarildi", {"telefon": tel, "hedef": km.hedef}, kalem["kod"] if kalem else "soru")
+            if km.kalan:   # "... yerine 3 koli süt ekle"
+                bilgiler += self._metni_isle(tel, bayi, veri, km.kalan)
+            return self._devam(tel, bayi, veri, bilgiler)
+        if t == "miktar_ayarla":
+            if durum == "SORU" and veri["sorular"]:
+                soru = veri["sorular"][0]
+                if soru.get("kod") and (not km.hedef or self._soru_hedefi_mi(soru, km.hedef)):
+                    return self._yeni_miktar(tel, bayi, veri, km.miktar)   # bekleyen kalemin miktarı düzeltildi
+            kalem, adaylar = self._sepette_bul(veri, km.hedef) if km.hedef and acik else (None, [])
+            if kalem is None and not adaylar and km.eski_miktar is not None and acik:
+                uyan = [k for k in veri["sepet"] if abs(k["miktar"] - km.eski_miktar) < 1e-9]
+                kalem, adaylar = (uyan[0], []) if len(uyan) == 1 else (None, uyan)
+            if adaylar:
+                return self._hangi_kalem(adaylar, tel, bayi, durum, veri)
+            if kalem is None:
+                if km.hedef and km.eski_miktar is None:
+                    return None   # "yağ 5 koli olsun" sepette yağ yokken: yeni sipariş satırı
+                return self._durumla([METIN["degisecek_yok"]], tel, bayi, durum, veri)
+            urun = self.k.urun(kalem["kod"])
+            veri["sepet"].remove(kalem)
+            if not urun or not urun.get("aktif", True):
+                return self._devam(tel, bayi, veri, [f"{kalem['ad']} artık satışta değil, sepetten çıkarıldı."])
+            b = self._kalem_degerlendir(tel, bayi, veri, urun, km.miktar, km.birim, kalem["ad"], kalem.get("kaynak"))
+            bilgiler = [b] if b else []
+            if any(k["kod"] == urun["kod"] for k in veri["sepet"]):
+                bilgiler.insert(0, METIN["guncellendi"].format(urun=urun["ad"], miktar=miktar_yaz(km.miktar),
+                                                                birim=urun.get("birim", "")))
+            self.depo.log("miktar_degisti", {"telefon": tel, "kod": urun["kod"]}, {"eski": kalem["miktar"], "yeni": km.miktar})
+            return self._devam(tel, bayi, veri, bilgiler)
+        if t == "kaleme_ekle":
+            kalem, adaylar = self._sepette_bul(veri, km.hedef) if acik else (None, [])
+            if adaylar:
+                return self._hangi_kalem(adaylar, tel, bayi, durum, veri)
+            if kalem is None:
+                if km.hedef != "son":
+                    return None   # "yağdan 2 koli daha" sepette yağ yokken: yeni sipariş satırı
+                return self._durumla([METIN["eklenecek_yok"]], tel, bayi, durum, veri)
+            urun = self.k.urun(kalem["kod"])
+            if not urun or not urun.get("aktif", True):
+                return self._durumla([f"{kalem['ad']} artık satışta değil."], tel, bayi, durum, veri)
+            once = kalem["miktar"]
+            b = self._kalem_degerlendir(tel, bayi, veri, urun, km.miktar, km.birim, kalem["ad"], kalem.get("kaynak"))
+            bilgiler = [b] if b else []
+            if kalem["miktar"] > once:
+                bilgiler.insert(0, METIN["eklendi"].format(urun=urun["ad"], miktar=miktar_yaz(km.miktar),
+                                                            birim=urun.get("birim", "")))
+            return self._devam(tel, bayi, veri, bilgiler)
+        return None
+
+    def _sepet_kisa(self, veri) -> str:
+        return "Sepetiniz:\n" + "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" for k in veri["sepet"])
+
+    def _kaydet(self, tel, durum, veri) -> None:
+        veri["son"] = self._an()
+        self.depo.konusma_kaydet(tel, durum, veri)
 
     def _son_siparis(self, tel) -> str:
         return next((s["siparis_no"] for s in self.depo.siparisler(gun=self._gun()) if s["telefon"] == tel), None) or "yok"
@@ -236,10 +472,10 @@ class Asistan:
     def _devam(self, tel, bayi, veri, bilgiler: list[str], bos_mesaj: str = "bos_sepet") -> list:
         """Bekleyen soru varsa sor, yoksa özet gönder."""
         if veri["sorular"]:
-            self.depo.konusma_kaydet(tel, "SORU", veri)
+            self._kaydet(tel, "SORU", veri)
             return [self._soru_mesaji(veri["sorular"][0], bilgiler)]
         if veri["sepet"]:
-            self.depo.konusma_kaydet(tel, "ONAY", veri)
+            self._kaydet(tel, "ONAY", veri)
             return [self._ozet_mesaji(tel, bayi, veri, bilgiler)]
         self.depo.konusma_kaydet(tel, "BOS", {})
         return ["\n\n".join(bilgiler + [self.k.mesaj(bos_mesaj)])]
@@ -306,9 +542,21 @@ class Asistan:
                     continue
             atif = bool(GECMIS_ATIF.search(s.urun_metni))
             aranan = " ".join(_yalin(k) for k in GECMIS_ATIF.sub(" ", s.urun_metni).split()) if atif else s.urun_metni
+            if atif:
+                aranan = " ".join(k for k in aranan.split() if k not in _TEKRAR_DOLGU)
             if not aranan and not atif:
                 continue
-            bilgiler += self._kalem_isle(tel, bayi, veri, aranan, s.miktar, s.birim, ham, atif, sohbet_atla=True)
+            if atif and not aranan:   # "geçen siparişimin aynısı olsun": ürün söylenmedi, son siparişin tamamı
+                bilgiler += self._siparisi_tekrarla(tel, bayi, veri)
+                continue
+            miktar, birim = s.miktar, s.birim
+            if birim in OLCU_BIRIMLERI and miktar and not atif:
+                # "ayçiçek yağı 5 lt": ölçü ürünün boyutu olabilir (ürün koliyle satılıyorsa miktar ayrıca sorulur)
+                boyutlu = f"{aranan} {miktar:g} {birim}"
+                e = urun_eslestir(boyutlu, self.k.urunler)
+                if e.durum == "kesin" and urun_birimi(e.urun) != birim and f"{miktar:g}" in normalize(e.urun["ad"]).split():
+                    aranan, miktar, birim = boyutlu, None, None
+            bilgiler += self._kalem_isle(tel, bayi, veri, aranan, miktar, birim, ham, atif, sohbet_atla=True)
         return bilgiler
 
     def _kalem_isle(self, tel, bayi, veri, aranan, miktar, birim, satir, gecmise_atif=False, sohbet_atla=False) -> list[str]:
@@ -340,7 +588,8 @@ class Asistan:
                 self._secim_sorusu_ekle(tel, veri, "secim_sorusu", uyan, miktar, birim, satir)
                 return bilgiler
         e = urun_eslestir(aranan, self.k.urunler, birim)
-        if e.durum != "kesin" and miktar is None and birim is None and sohbet_atla and not gecmise_atif:
+        if e.durum != "kesin" and miktar is None and birim is None and sohbet_atla and not gecmise_atif and (
+                e.durum == "bulunamadi" or e.skor < 80):
             # miktarı da birimi de olmayan, ürüne benzemeyen satır: sohbet sayılır, sorulmaz
             self.depo.log("satir_atlandi", {"telefon": tel, "satir": satir}, e.durum)
             return bilgiler
@@ -349,7 +598,11 @@ class Asistan:
             if b:
                 bilgiler.append(b)
         elif e.adaylar:
-            anahtar = "secim_sorusu" if e.durum == "belirsiz" else "bulunamadi_sorusu"
+            # tarif ürün adında geçiyorsa ("makarna", "yağ") hangisi sorulur; geçmiyorsa ("zeytin" -> Zeytinyağı) ürünün
+            # listede olmadığı söylenir ve yakın ürünler önerilir (uydurma eşleşme yapılmaz)
+            sorgu = {ek_at(k) for k in normalize(aranan).split()} | set(normalize(aranan).split())
+            adda = any(sorgu & {x for w in normalize(u.get("ad", "")).split() for x in (w, ek_at(w))} for u in e.adaylar)
+            anahtar = "secim_sorusu" if e.durum == "belirsiz" and (e.guclu or adda) else "bulunamadi_sorusu"
             self._secim_sorusu_ekle(tel, veri, anahtar, e.adaylar, miktar, birim, satir)
         else:
             self.depo.log("urun_bulunamadi", {"telefon": tel, "satir": satir}, None)
@@ -418,6 +671,8 @@ class Asistan:
         onceki, kendi = self._onceki_en_fazla(tel, kod)
         if onceki and miktar > kat * onceki and miktar - onceki >= OLAGAN_DISI_FARK:
             return onceki, kendi
+        if onceki is None and miktar >= OLAGAN_DISI_MUTLAK:   # hiç alınmamış üründe çok büyük miktar
+            return 0.0, False
         return None, False
 
     def _yeni_miktar(self, tel, bayi, veri, yeni) -> list:
@@ -426,7 +681,7 @@ class Asistan:
         soru = veri["sorular"].pop(0)
         urun = self.k.urun(soru["kod"])
         bilgiler = []
-        if urun and float(yeni) > 0:
+        if urun and yeni is not None:
             b = self._kalem_degerlendir(tel, bayi, veri, urun, float(yeni), None, soru.get("satir", ""), soru.get("kaynak"))
             if b:
                 bilgiler.append(b)
@@ -442,7 +697,7 @@ class Asistan:
     def _siparisi_tekrarla(self, tel, bayi, veri) -> list[str]:
         gecmis = self._gecmis_siparisler(tel, 1)
         if not gecmis:
-            return [self.k.mesaj("gecmiste_yok", satir="Geçen siparişin aynısı")]
+            return [METIN["gecmis_siparis_yok"]]
         s = gecmis[0]
         kaynak = {"siparis_no": s["siparis_no"], "tarih": s["tarih"]}
         bilgiler = []
@@ -516,10 +771,23 @@ class Asistan:
         c = (cevap or "").strip()
         if not c or len(c) > 400 or re.search(r"\d", c) or "http" in c.lower() or "www" in c.lower():
             return None
+        if set(normalize(c).split()) & _YASAK_CEVAP:   # fiyat, indirim, bedava, stok sözü yapay zekadan gitmez
+            return None
         return c
 
-    def _yorum_uygula(self, tel, bayi, durum, veri, y) -> list:
-        if y.niyet == "iptal" and not y.kalemler and durum != "BOS":
+    def _yorum_uygula(self, tel, bayi, durum, veri, y, notlar=()) -> list:
+        d = getattr(y, "duzenleme", None)
+        if d is not None and not y.kalemler:
+            tur = {"cikar": "kalem_cikar", "miktar_ayarla": "miktar_ayarla", "sepet_goster": "sepet_goster",
+                   "beklet": "beklet", "fiyat_sor": "fiyat_sor", "daha_ekle": "kaleme_ekle"}.get(d.islem)
+            if tur and not (tur in ("miktar_ayarla", "kaleme_ekle") and not d.miktar):
+                sonuc = self._komut_uygula(tel, bayi, durum, veri, Komut(tur, hedef=d.hedef or ("son" if tur != "fiyat_sor" else ""),
+                                                                         miktar=d.miktar))
+                if sonuc is not None:
+                    return sonuc
+        if y.niyet == "iptal" and not y.kalemler:
+            if durum == "BOS":
+                return [METIN["iptal_bos"]]
             self.depo.konusma_kaydet(tel, "BOS", {})
             return [self.k.mesaj("iptal")]
         if y.fiyat_talebi:
@@ -528,8 +796,11 @@ class Asistan:
             bilgiler = self._siparisi_tekrarla(tel, bayi, veri) if y.tum_siparisi_tekrarla else []
             for k in y.kalemler:
                 birim = birim_bul(normalize(k.birim)) if k.birim else None
-                bilgiler += self._kalem_isle(tel, bayi, veri, k.aranan, k.miktar, birim, k.satir or k.aranan, k.gecmise_atif)
-            return self._devam(tel, bayi, veri, bilgiler)
+                miktar = k.miktar
+                if miktar is not None and _EKSI.search(k.satir or ""):   # yapay zeka eksiyi atmış olabilir
+                    miktar = -abs(miktar)
+                bilgiler += self._kalem_isle(tel, bayi, veri, k.aranan, miktar, birim, k.satir or k.aranan, k.gecmise_atif)
+            return self._devam(tel, bayi, veri, list(notlar) + bilgiler)
         if y.niyet == "siparis_durumu":
             yanit = self._siparis_durumu(tel)
         elif y.niyet == "onay" and durum == "ONAY":
@@ -544,9 +815,10 @@ class Asistan:
             return [self._ozet_mesaji(tel, bayi, veri, [yanit] if yanit else [])]
         return [yanit or self.k.mesaj("anlasilmadi")]
 
-    def _soru_ekle(self, veri, anahtar, secenekler=None, tur="secim", **alanlar):
+    def _soru_ekle(self, veri, anahtar, secenekler=None, tur="secim", ozel_metin=None, **alanlar):
         liste = "\n".join(f"{i}) {s['etiket']}" for i, s in enumerate(secenekler or [], 1))
-        veri["sorular"].append({"tur": tur, "metin": self.k.mesaj(anahtar, secenekler=liste, **alanlar),
+        metin = ozel_metin.format(secenekler=liste, **alanlar) if ozel_metin else self.k.mesaj(anahtar, secenekler=liste, **alanlar)
+        veri["sorular"].append({"tur": tur, "metin": metin,
                                 "secenekler": secenekler or [], **{k: v for k, v in alanlar.items() if k in ("kod", "satir", "birim", "kaynak")}})
 
     def _kalem_degerlendir(self, tel, bayi, veri, urun, miktar, yazilan_birim, satir, kaynak=None, teyitli=None) -> str | None:
@@ -558,16 +830,33 @@ class Asistan:
             self._soru_ekle(veri, "miktar_sorusu", tur="miktar", urun=urun["ad"], birim=urun.get("birim", ""), kod=urun["kod"],
                             satir=satir, kaynak=kaynak)
             return None
-        if yazilan_birim and yazilan_birim != birim:
-            self._soru_ekle(veri, "birim_uyumsuz", tur="miktar", urun=urun["ad"], urun_birim=urun.get("birim", ""),
-                            yazilan_birim=yazilan_birim, kod=urun["kod"], satir=satir, kaynak=kaynak)
+        if miktar <= 0:   # eksi ya da sıfır miktar kabul edilmez, doğru miktar sorulur
+            self._soru_ekle(veri, "miktar_sorusu", tur="miktar", ozel_metin=METIN["miktar_pozitif"], urun=urun["ad"],
+                            birim=urun.get("birim", ""), kod=urun["kod"], satir=satir, kaynak=kaynak)
             return None
-        if miktar <= 0:
+        if yazilan_birim and yazilan_birim != birim:
+            if (yazilan_birim not in OLCU_BIRIMLERI and birim not in OLCU_BIRIMLERI and math.isfinite(miktar)
+                    and float(miktar).is_integer() and miktar <= MIKTAR_UST_SINIRI):
+                # ambalaj farkı ("10 adet" ama ürün koliyle satılıyor): yazılan sayı atılmaz, aynı sayıda satış birimi sorulur
+                b, m = urun.get("birim", ""), miktar_yaz(miktar)
+                self._soru_ekle(veri, "birim_uyumsuz", [
+                    {"etiket": f"Evet, {m} {b}", "eylem": {"urun": urun["kod"], "miktar": miktar, "satir": satir,
+                                                           "kaynak": kaynak, "teyitli": None}},
+                    {"etiket": "Miktarı değiştireceğim", "eylem": {"yeniden": True}}],
+                    tur="teyit", ozel_metin=METIN["birim_teyit"], urun=urun["ad"], urun_birim=b, miktar=m,
+                    yazilan_birim=yazilan_birim, kod=urun["kod"], satir=satir, kaynak=kaynak)
+            else:
+                self._soru_ekle(veri, "birim_uyumsuz", tur="miktar", urun=urun["ad"], urun_birim=urun.get("birim", ""),
+                                yazilan_birim=yazilan_birim, kod=urun["kod"], satir=satir, kaynak=kaynak)
             return None
         if not math.isfinite(miktar) or miktar > MIKTAR_UST_SINIRI:  # 309+ hane sonsuz sayı olur, toplam NaN çıkar
             return f"{urun['ad']} için yazılan miktar çok büyük. Lütfen miktarı kontrol edip yeniden yazın."
+        if birim not in OLCU_BIRIMLERI and not float(miktar).is_integer():   # "2,5 koli" olmaz; kg/l olur
+            self._soru_ekle(veri, "miktar_sorusu", tur="miktar", ozel_metin=METIN["ondalik"], urun=urun["ad"],
+                            birim=urun.get("birim", ""), kod=urun["kod"], satir=satir, kaynak=kaynak)
+            return None
         sepetteki = sum(k["miktar"] for k in veri["sepet"] if k["kod"] == urun["kod"])
-        onceki, kendi = (None, False) if teyitli else self._olagan_disi_mi(tel, urun["kod"], sepetteki + miktar)
+        onceki, kendi = (None, False) if teyitli is not None else self._olagan_disi_mi(tel, urun["kod"], sepetteki + miktar)
         if onceki is not None:
             # yanlış yazılmış olabilir ("50" yerine "500"): stok ve özetten önce bayiye sorulur.
             # Ölçü başka bayilerin alımından geliyorsa miktar bayiye söylenmez (başka bayinin bilgisi).
@@ -601,7 +890,7 @@ class Asistan:
             else:
                 self._soru_ekle(veri, "stok_yok", secenekler, urun=urun["ad"], kod=urun["kod"], satir=satir, kaynak=kaynak)
             return None
-        isaret = {"olagan_disi": True, "olagan_onceki": teyitli} if teyitli else {}
+        isaret = {"olagan_disi": True, "olagan_onceki": teyitli} if teyitli is not None else {}
         for k in veri["sepet"]:
             if k["kod"] == urun["kod"]:
                 k["miktar"] += miktar
@@ -618,6 +907,10 @@ class Asistan:
     def _soru_cevabi(self, tel, bayi, veri, metin) -> list:
         soru = veri["sorular"][0]
         n = normalize(metin)
+        if _EKSI.search(metin or "") and len(n.split()) <= 3:   # "-5": normalize eksiyi siler, ayrıca bakılır
+            return [self._soru_mesaji(soru, [METIN["eksi_cevap"]])]
+        if soru["tur"] == "teyit" and n and set(n.split()) <= TEYIT_KELIMELERI:   # "evet doğru" = 1. seçenek
+            n = "1"
         sayi = re.fullmatch(r"\d+(?:\.\d+)?", n)
         yeni_miktar_olur = soru["tur"] == "teyit" or (soru["tur"] == "secim" and soru.get("kod"))  # teyit ya da stok sorusu
         if not sayi and (soru["tur"] == "miktar" or yeni_miktar_olur):
@@ -645,6 +938,8 @@ class Asistan:
                 return self._devam(tel, bayi, veri, bilgiler)
             return [self._soru_mesaji(soru, [self.k.mesaj("gecersiz_secim")])]
         deger = float(n)
+        if soru["tur"] != "miktar" and not deger.is_integer():   # seçim numarası buçuklu olmaz ("1.9" -> 1 değil)
+            return [self._soru_mesaji(soru, [self.k.mesaj("gecersiz_secim")])]
         veri["sorular"].pop(0)
         bilgiler: list[str] = []
         if soru["tur"] == "teyit":
@@ -787,14 +1082,20 @@ class Asistan:
         kontrol = self.k.ayar_degeri("personel_kontrolu", "acik") != "kapali"
         if kontrol:  # son kontrol toptancının personelinde: onaylayana kadar hazırlığa geçmez
             siparis["durum"] = "kontrol_bekliyor" + ("_fiyat_eksik" if h["fiyat_eksik"] else "")
-        no, yeni = self.depo.siparis_kaydet(siparis)
-        self.depo.konusma_kaydet(tel, "BOS", {})
+        no, yeni = self.depo.siparis_kaydet(siparis)   # kayıt başarısızsa hata atar: başarı mesajı gitmez
+        try:
+            self.depo.konusma_kaydet(tel, "BOS", {})
+        except Exception as e:   # sipariş kayıtlı; sepet açık kalırsa yeniden onay "zaten kayıtlı" der
+            self.depo.log("konusma_kapatilamadi", {"telefon": tel, "siparis_no": no}, None, hata=f"{type(e).__name__}: {e}")
         if not yeni:
             self.depo.log("mukerrer_siparis", {"telefon": tel, "siparis_no": no}, "engellendi")
             return [self.k.mesaj("mukerrer", siparis_no=no)]
         self.depo.log("siparis_kaydedildi", {"telefon": tel},
                       {"siparis_no": no, "toplam": h["toplam"], "fiyat_talebi": bool(veri.get("fiyat_talebi"))})
-        self.k.yenile()  # stok düştü
+        try:
+            self.k.yenile()  # stok düştü
+        except Exception as e:
+            self.depo.log("katalog_yenilenemedi", {"siparis_no": no}, None, hata=f"{type(e).__name__}: {e}")
         anahtar = "onaylandi" if mesai else "onaylandi_mesai_disi"
         kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" for k in h["kalemler"])
         bildirim = self.k.mesaj("yeni_siparis", siparis_no=no, bayi=bayi["bayi_adi"], kalemler=kalemler, toplam=para(h["toplam"]))
@@ -803,7 +1104,8 @@ class Asistan:
         olagan = [k for k in h["kalemler"] if k.get("olagan_disi")]
         if olagan:
             bildirim += "\n" + self.k.mesaj("yeni_siparis_olagan_disi", kalemler="\n".join(
-                f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']} (daha önce en fazla {miktar_yaz(k.get('olagan_onceki') or 0)})"
+                f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']} "
+                + (f"(daha önce en fazla {miktar_yaz(k['olagan_onceki'])})" if k.get("olagan_onceki") else "(daha önce alınmamış)")
                 for k in olagan))
         bayiye = self.k.mesaj(anahtar, siparis_no=no, toplam=para(h["toplam"]))
         if kontrol:
