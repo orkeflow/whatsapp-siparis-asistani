@@ -219,8 +219,8 @@ class Postaci:
         for c in cevaplar:
             tur = c["tur"]
             alici = c.get("alici")
-            if tur == "hata_bildirimi" and getattr(self.ayar, "teknisyen_telegram_hazir", False):
-                # teknisyen hatayı zaten kaydetti; sana Telegram'dan sade dille o haber verir (WhatsApp gitmez)
+            if tur == "hata_bildirimi" and getattr(self.ayar, "teknisyen_bildirim_hazir", False):
+                # teknisyen hatayı zaten kaydetti; sana mail ile sade dille o haber verir (WhatsApp gitmez)
                 sonuc.append({"durum": "teknisyene"})
                 continue
             if tur == "hata_bildirimi" and self.sistem is not None:

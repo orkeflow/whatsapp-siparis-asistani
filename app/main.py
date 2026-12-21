@@ -43,7 +43,7 @@ from .urun_arama import Gomucu
 from .yapay_zeka import YapayZeka
 from .kasa import Kasa
 from .mesajlasma import gelen_mesajlar, imza_dogru, kapso_gelen_mesajlar, kapso_imza_dogru
-from .teknisyen import Telegram, Teknisyen, hata_kaydet
+from .teknisyen import SahipPostasi, Teknisyen, hata_kaydet
 
 ayar = Ayar()
 COK = ayar.COK_FIRMA
@@ -254,7 +254,7 @@ def urun_vektorleri_hepsi() -> None:
             kok_depo.log("urun_vektorleri", fid, None, hata=f"{type(e).__name__}: {e}")
 
 
-teknisyen = Teknisyen(kok_depo, baglamlar, ayar, telegram=Telegram(ayar.TEKNISYEN_TELEGRAM_TOKEN, ayar.TEKNISYEN_TELEGRAM_SOHBET),
+teknisyen = Teknisyen(kok_depo, baglamlar, ayar, telegram=SahipPostasi(postane, ayar.SAHIP_EPOSTA),
                       icmal=icmal_kontrol, yz=baglamlar.yz)
 
 

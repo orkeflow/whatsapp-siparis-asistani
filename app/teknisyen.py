@@ -22,7 +22,6 @@ import traceback
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import httpx
 
 from .telegram import TelegramGonderici, webhook_durumu as telegram_webhook_durumu
 
@@ -228,24 +227,26 @@ def _eksik_izi(tur: str) -> str:
     return f"eksik:{tur}"
 
 
-# ------------------------------------------------------------------ Telegram
-class Telegram:
-    """Orkeflow Ajan botunun hesabıyla yalnız mesaj gönderir (mesaj almaz)."""
+# ------------------------------------------------------------------ sahibe haber
+class SahipPostasi:
+    """Orkeflow sahibine haber maili (2026-12-21'den beri Telegram yok). Teknisyen bunu `telegram` adıyla tutar:
+    yalnız `hazir` ve `gonder(metin)` kullanılır. Gönderim info@ Gmail izniyle (eposta.Postane)."""
 
-    def __init__(self, anahtar: str, sohbet: str, istemci=None):
-        self.anahtar, self.sohbet = anahtar or "", sohbet or ""
-        self.istemci = istemci
+    def __init__(self, postane, alici: str):
+        self.postane, self.alici = postane, (alici or "").strip()
 
     @property
     def hazir(self) -> bool:
-        return bool(self.anahtar and self.sohbet)
+        return bool(self.alici and self.postane is not None and self.postane.hazir)
+
+    @staticmethod
+    def konu(metin: str) -> str:
+        satirlar = [s.strip() for s in metin.strip().splitlines() if s.strip()] or [""]
+        baslik = satirlar[1] if satirlar[0] == "Teknisyen" and len(satirlar) > 1 else satirlar[0]
+        return f"[Tezgah] {baslik}"[:120]
 
     def gonder(self, metin: str) -> None:
-        govde = {"chat_id": self.sohbet, "text": metin[:4000], "disable_web_page_preview": True}
-        adres = f"https://api.telegram.org/bot{self.anahtar}/sendMessage"
-        r = (self.istemci.post(adres, json=govde, timeout=10) if self.istemci else httpx.post(adres, json=govde, timeout=10))
-        if r.status_code != 200:
-            raise RuntimeError(f"Telegram {r.status_code}")  # yanıt metni anahtar içerebilir, yazılmaz
+        self.postane.gonder(self.alici, self.konu(metin), metin)
 
 
 # ------------------------------------------------------------------ teknisyen

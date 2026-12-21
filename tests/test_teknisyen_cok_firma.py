@@ -53,8 +53,9 @@ def test_telegram_ayarliysa_hata_haberi_whatsappa_gitmez(sistem, monkeypatch):
     b.postaci.ilet([{"alici": None, "metin": "deneme hatası", "tur": "hata_bildirimi"}])
     assert [n for n, _ in sistem.kayit.giden] == ["9990009"]   # Telegram yokken eskisi gibi WhatsApp
     sistem.kayit.giden.clear()
-    monkeypatch.setattr(m.ayar, "TEKNISYEN_TELEGRAM_TOKEN", "anahtar")
-    monkeypatch.setattr(m.ayar, "TEKNISYEN_TELEGRAM_SOHBET", "123")
+    for ad, deger in (("SAHIP_EPOSTA", "sahip@ornek.com"), ("GMAIL_ISTEMCI_ID", "i"), ("GMAIL_ISTEMCI_SIRRI", "s"),
+                      ("GMAIL_YENILEME_JETONU", "j"), ("GMAIL_GONDEREN", "info@ornek.com")):
+        monkeypatch.setattr(m.ayar, ad, deger)
     assert b.postaci.ilet([{"alici": None, "metin": "deneme hatası", "tur": "hata_bildirimi"}]) == [{"durum": "teknisyene"}]
     assert sistem.kayit.giden == [] and b.depo.taslaklar() == []
 

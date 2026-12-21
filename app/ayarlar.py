@@ -68,10 +68,9 @@ class Ayar:
     URUN_ARAMA: str = field(default_factory=lambda: _e("URUN_ARAMA").lower())
     OPENAI_GOMME_MODELI: str = field(default_factory=lambda: _e("OPENAI_GOMME_MODELI", "text-embedding-3-small"))
 
-    # Teknisyen haberleri: Orkeflow Ajan botunun anahtarı ve haberin gideceği sohbet. İkisi de doluysa hata haberi
-    # WhatsApp yerine Telegram'dan gider; boşsa eski WhatsApp bildirimi sürer.
-    TEKNISYEN_TELEGRAM_TOKEN: str = field(default_factory=lambda: _e("TEKNISYEN_TELEGRAM_TOKEN"))
-    TEKNISYEN_TELEGRAM_SOHBET: str = field(default_factory=lambda: _e("TEKNISYEN_TELEGRAM_SOHBET"))
+    # Teknisyen haberleri (2026-12-21'den beri Telegram yok): Orkeflow sahibinin mail adresi. Doluysa ve Gmail
+    # izni tanımlıysa hata haberi WhatsApp yerine bu adrese mail olur; boşsa eski WhatsApp bildirimi sürer.
+    SAHIP_EPOSTA: str = field(default_factory=lambda: _e("SAHIP_EPOSTA"))
 
     # Telegram bot anahtarlarını veritabanında şifreler. En az 32 karakter, rastgele; değişirse eski kayıtlar okunamaz.
     SIFRELEME_ANAHTARI: str = field(default_factory=lambda: _e("SIFRELEME_ANAHTARI"))
@@ -90,8 +89,9 @@ class Ayar:
         return self.yapay_zeka_acik and self.URUN_ARAMA != "kapali"
 
     @property
-    def teknisyen_telegram_hazir(self) -> bool:
-        return bool(self.TEKNISYEN_TELEGRAM_TOKEN and self.TEKNISYEN_TELEGRAM_SOHBET)
+    def teknisyen_bildirim_hazir(self) -> bool:
+        return bool(self.SAHIP_EPOSTA and self.GMAIL_ISTEMCI_ID and self.GMAIL_ISTEMCI_SIRRI
+                    and self.GMAIL_YENILEME_JETONU and self.GMAIL_GONDEREN)
 
     @property
     def whatsapp_hazir(self) -> bool:

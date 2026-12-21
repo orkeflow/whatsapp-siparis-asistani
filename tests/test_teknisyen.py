@@ -474,7 +474,7 @@ def test_telegram_hatasi_akisi_durdurmaz(ortam, monkeypatch):
 
 def test_telegram_ayarli_degilse_haber_yok(ortam, monkeypatch):
     o = ortam
-    o.t.telegram = tk.Telegram("", "")
+    o.t.telegram = tk.SahipPostasi(None, "")
     bozuk_yap(o, monkeypatch)
     o.b.asistan.mesaj_isle(BAYI, "10 koli spagetti", "w1")
     o.t.tur()   # hata atmaz
@@ -524,3 +524,30 @@ def test_kilit_hatasi_turu_durdurmaz(ortam, monkeypatch):
     sonuc = o.t.tur()
     assert sonuc["kontroller"]["varsayilan:eksikler"] == "tamam"
     assert any(r["tur"] == "RuntimeError" for r in o.kok.bulgular(durum="acik"))
+
+
+class _SahtePostane:
+    hazir = True
+
+    def __init__(self):
+        self.giden = []
+
+    def gonder(self, alici, konu, metin):
+        self.giden.append((alici, konu, metin))
+
+
+def test_sahibe_haber_mail_olur_konu_ilk_anlamli_satir():
+    p = _SahtePostane()
+    k = tk.SahipPostasi(p, "sahip@ornek.com")
+    assert k.hazir
+    k.gonder("Teknisyen\nSipariş asistanının veritabanı cevap vermiyor.\nAyrıntı")
+    alici, konu, metin = p.giden[0]
+    assert alici == "sahip@ornek.com" and konu == "[Tezgah] Sipariş asistanının veritabanı cevap vermiyor."
+    assert "Ayrıntı" in metin
+
+
+def test_sahip_adresi_ya_da_gmail_yoksa_haber_kanali_hazir_degil():
+    assert not tk.SahipPostasi(_SahtePostane(), "").hazir
+    kapali = _SahtePostane()
+    kapali.hazir = False
+    assert not tk.SahipPostasi(kapali, "sahip@ornek.com").hazir
