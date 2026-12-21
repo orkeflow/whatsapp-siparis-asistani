@@ -2223,6 +2223,13 @@ async def yonetim_telegram_bagla(firma_id: str, request: Request, kul: dict = De
     saklanır ve firmanın kanalı Telegram olur. Anahtar hiçbir cevapta ya da logda geri dönmez."""
     f = _firma_bul(firma_id)
     anahtar = str((await _govde(request)).get("anahtar") or "").strip()
+    sonuc = _telegram_bagla(f, anahtar, kul["eposta"], str(request.base_url).rstrip("/"))
+    return sonuc if isinstance(sonuc, JSONResponse) else _firma_ozeti(sonuc)
+
+
+def _telegram_bagla(f: dict, anahtar: str, kim: str, taban_adres: str, mevcudu_koru: bool = False) -> dict | JSONResponse:
+    """Panel ve Bot Manager iç kapısı ortak yolu. Başarılıysa güncel firma kaydı, değilse hata cevabı döner.
+    mevcudu_koru: firmaya zaten başka bir bot bağlıysa üzerine yazma (Bot Manager kendi kendine bot değiştiremez)."""
     if not telegram.ANAHTAR_BICIMI.match(anahtar):
         return _dogrulama_cevabi(DogrulamaHatasi({"anahtar": "Bot anahtarı 123456789:AA... biçiminde olmalı. BotFather'ın verdiği metni olduğu gibi yapıştırın."}))
     if not kasa.hazir:
@@ -2230,20 +2237,23 @@ async def yonetim_telegram_bagla(firma_id: str, request: Request, kul: dict = De
     try:
         bot = telegram.bot_bilgisi(anahtar)
     except Exception as e:
-        kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"{type(e).__name__}: {e}")
+        kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kim}, None, hata=f"{type(e).__name__}: {e}")
         return _dogrulama_cevabi(DogrulamaHatasi({"anahtar": "Telegram bu anahtarı tanımadı. Anahtarı BotFather'dan yeniden kopyalayın."}))
     ad = str(bot.get("username") or "")
     if not ad:
         return JSONResponse({"hata": "Bot bilgisi alınamadı."}, status_code=502)
+    if mevcudu_koru and f.get("telegram_bot_gizli") and (f.get("telegram_bot_adi") or "").lower() != ad.lower():
+        return JSONResponse({"hata": f"Firmaya zaten @{f.get('telegram_bot_adi')} botu bağlı. Önce panelden kaldırın."},
+                            status_code=409)
     for d in kok_depo.firmalar():
         if d["id"] != f["id"] and (d.get("telegram_bot_adi") or "").lower() == ad.lower() and d.get("telegram_bot_gizli"):
             return _dogrulama_cevabi(DogrulamaHatasi({"anahtar": f"@{ad} botu {d['ad']} firmasına bağlı."}))
     gizli = f.get("telegram_anahtar") or secrets.token_urlsafe(32)
-    adres = f"{ayar.PANEL_ADRESI or str(request.base_url).rstrip('/')}/webhook/telegram/{gizli}"
+    adres = f"{ayar.PANEL_ADRESI or taban_adres}/webhook/telegram/{gizli}"
     try:
         telegram.webhook_kur(anahtar, adres, _telegram_basligi(gizli))
     except Exception as e:
-        kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"webhook kurulamadı: {type(e).__name__}: {e}")
+        kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kim}, None, hata=f"webhook kurulamadı: {type(e).__name__}: {e}")
         return JSONResponse({"hata": "Botun mesaj adresi kurulamadı. Biraz sonra tekrar deneyin."}, status_code=502)
     try:
         telegram.komutlari_kur(anahtar)
@@ -2252,14 +2262,17 @@ async def yonetim_telegram_bagla(firma_id: str, request: Request, kul: dict = De
     kok_depo.firma_guncelle(f["id"], kanal="telegram", telegram_bot_adi=ad, telegram_bot_gizli=kasa.sifrele({"t": anahtar}),
                             telegram_anahtar=gizli)
     baglamlar.unut(f["id"])
-    kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kul["eposta"]}, {"bot": ad})
-    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+    kok_depo.log("telegram_bagla", {"firma": f["id"], "yonetici": kim}, {"bot": ad})
+    return kok_depo.firma_al(f["id"])
 
 
 @app.post("/yonetim/firmalar/{firma_id}/telegram/kaldir")
 def yonetim_telegram_kaldir(firma_id: str, kul: dict = Depends(orkeflow_yetki)):
     """Botun mesaj adresi kaldırılır, anahtar silinir. Bayi eşleşmeleri kalır (aynı bot yeniden bağlanırsa işe yarar)."""
-    f = _firma_bul(firma_id)
+    return _firma_ozeti(_telegram_kaldir(_firma_bul(firma_id), kul["eposta"]))
+
+
+def _telegram_kaldir(f: dict, kim: str) -> dict:
     eski = kasa.coz(f["telegram_bot_gizli"]).get("t") if f.get("telegram_bot_gizli") and kasa.hazir else None
     if eski:
         try:
@@ -2268,8 +2281,59 @@ def yonetim_telegram_kaldir(firma_id: str, kul: dict = Depends(orkeflow_yetki)):
             kok_depo.log("telegram_kaldir", {"firma": f["id"]}, None, hata=f"{type(e).__name__}: {e}")
     kok_depo.firma_guncelle(f["id"], telegram_bot_adi=None, telegram_bot_gizli=None, telegram_anahtar=None)
     baglamlar.unut(f["id"])
-    kok_depo.log("telegram_kaldir", {"firma": f["id"], "yonetici": kul["eposta"]}, "kaldirildi")
-    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+    kok_depo.log("telegram_kaldir", {"firma": f["id"], "yonetici": kim}, "kaldirildi")
+    return kok_depo.firma_al(f["id"])
+
+
+# ------------------------------------------------------------- Orkeflow Bot Manager iç kapısı
+# Bot Manager, müşterinin Telegram'da kendi oluşturduğu botu (Managed Bots) firmaya bağlar. Her istek
+# HMAC-SHA256(BOT_YONETICISI_ANAHTARI, "{zaman}.{YÖNTEM}.{yol}.{sha256(gövde)}") imzası taşır; 5 dakikadan eski imza
+# reddedilir. Anahtar tanımlı değilse kapı yoktur (404). Bot anahtarı hiçbir cevapta ya da logda dönmez.
+IC_ZAMAN_PENCERESI = 300
+
+
+async def bot_yoneticisi_yetki(request: Request) -> None:
+    gizli = ayar.BOT_YONETICISI_ANAHTARI
+    if len(gizli) < 32:
+        raise HTTPException(404)
+    zaman = request.headers.get("x-orkeflow-zaman") or ""
+    imza = request.headers.get("x-orkeflow-imza") or ""
+    if not zaman.isdigit() or abs(time.time() - int(zaman)) > IC_ZAMAN_PENCERESI:
+        raise HTTPException(403, "geçersiz")
+    govde = await request.body()
+    beklenen = hmac.new(gizli.encode(), f"{zaman}.{request.method.upper()}.{request.url.path}.{hashlib.sha256(govde).hexdigest()}".encode(),
+                        hashlib.sha256).hexdigest()
+    if not secrets.compare_digest(imza.encode(), beklenen.encode()):
+        kok_depo.log("bot_yoneticisi_imza", None, None, hata="imza tutmadı")
+        raise HTTPException(403, "geçersiz")
+
+
+def _ic_firma_ozeti(f: dict) -> dict:
+    return {"id": f["id"], "ad": f["ad"], "durum": f.get("durum"), "kanal": f.get("kanal") or "telegram",
+            "telegram_bot": f.get("telegram_bot_adi") if f.get("telegram_bot_gizli") else None,
+            "abonelik": _abonelik(f)}
+
+
+@app.get("/ic/bot-yoneticisi/firma/{firma_id}", dependencies=[Depends(bot_yoneticisi_yetki)])
+def ic_firma(firma_id: str):
+    return _ic_firma_ozeti(_firma_bul(firma_id))
+
+
+@app.post("/ic/bot-yoneticisi/telegram-bagla", dependencies=[Depends(bot_yoneticisi_yetki)])
+async def ic_telegram_bagla(request: Request):
+    v = await _govde(request)
+    f = _firma_bul(str(v.get("firma_id") or ""))
+    sonuc = _telegram_bagla(f, str(v.get("anahtar") or "").strip(), "bot-yoneticisi",
+                            str(request.base_url).rstrip("/"), mevcudu_koru=True)
+    if isinstance(sonuc, JSONResponse):
+        return sonuc
+    return _ic_firma_ozeti(sonuc)
+
+
+@app.post("/ic/bot-yoneticisi/telegram-kaldir", dependencies=[Depends(bot_yoneticisi_yetki)])
+async def ic_telegram_kaldir(request: Request):
+    v = await _govde(request)
+    return _ic_firma_ozeti(_telegram_kaldir(_firma_bul(str(v.get("firma_id") or "")), "bot-yoneticisi"))
 
 
 @app.post("/yonetim/firmalar/{firma_id}/kanal")

@@ -76,6 +76,9 @@ class Ayar:
     # Telegram bot anahtarlarını veritabanında şifreler. En az 32 karakter, rastgele; değişirse eski kayıtlar okunamaz.
     SIFRELEME_ANAHTARI: str = field(default_factory=lambda: _e("SIFRELEME_ANAHTARI"))
 
+    # Orkeflow Bot Manager iç kapısı (/ic/bot-yoneticisi/...). Boşsa ya da 32 karakterden kısaysa kapı kapalıdır (404).
+    BOT_YONETICISI_ANAHTARI: str = field(default_factory=lambda: _e("BOT_YONETICISI_ANAHTARI"))
+
     @property
     def yapay_zeka_acik(self) -> bool:
         if not self.OPENAI_API_KEY or self.YAPAY_ZEKA == "kapali":
