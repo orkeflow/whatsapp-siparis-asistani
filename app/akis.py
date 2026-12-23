@@ -1135,7 +1135,7 @@ class Asistan:
         adlar = [b["bayi"] for b in liste]
         bayiler = "\n".join(f"- {b['bayi']}{' (' + b['telefon'][-4:] + ')' if adlar.count(b['bayi']) > 1 else ''}: "
                             f"{b['adet']} sipariş, {para(b['tutar'])} TL" for b in liste) or "- sipariş yok"
-        ozet = {"tarih": gun, "siparis_sayisi": str(t["adet"]), "toplam": para(t["tutar"])}
+        ozet = {"tarih": f"{gun[8:10]}.{gun[5:7]}.{gun[:4]}", "siparis_sayisi": str(t["adet"]), "toplam": para(t["tutar"])}
         ek = (f"\n\nPersonel onayı bekleyen: {t['bekleyen_adet']} sipariş, {para(t['bekleyen_tutar'])} TL (toplama dahildir, henüz kesinleşmedi)"
               if t["bekleyen_adet"] else "")
         return {"metin": self.k.mesaj("icmal", en_cok_urun=en_cok, bayiler=bayiler, **ozet) + ek, "ozet": ozet,

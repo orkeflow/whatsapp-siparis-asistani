@@ -1743,7 +1743,10 @@ async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends
     istenen = {}
     for k in v.get("kalemler") or []:
         try:
-            istenen[str(k["kod"])] = float(str(k["miktar"]).replace(",", "."))
+            m = yonetim._sayi(k["miktar"])
+            if m is None:
+                raise ValueError("boş")
+            istenen[str(k["kod"])] = m
         except (KeyError, TypeError, ValueError):
             return JSONResponse({"hata": "Miktarlar rakam olmalı."}, status_code=422)
         if not math.isfinite(istenen[str(k["kod"])]):

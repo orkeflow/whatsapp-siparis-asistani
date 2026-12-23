@@ -16,11 +16,11 @@ const TR = (n, a, b) => Number(n).toLocaleString("tr-TR", {minimumFractionDigits
 export const para = n => n == null ? "-" : TR(n, 2, 2) + " TL";
 export const sayi = n => n == null ? "-" : TR(n, 0, 2);
 export const kisaPara = n => n >= 1e6 ? TR(n / 1e6, 0, 1) + " Mn" : n >= 1e4 ? TR(n / 1e3, 0, 1) + " B" : TR(n, 0, 0);
-export const girdi = n => n == null ? "" : String(n).replace(".", ",");
+export const girdi = (n, ondalik = 0) => n == null ? "" : TR(n, ondalik, 6);
 export const tarih = t => t ? `${t.slice(8, 10)}.${t.slice(5, 7)}.${t.slice(0, 4)}` : "-";
 export const saat = t => t ? t.slice(11, 16) : "";
 export const tarihSaat = t => t ? `${tarih(t)} ${saat(t)}` : "-";
-export const tel = t => t && t.length === 12 && t.startsWith("90") ? `0${t.slice(2, 5)} ${t.slice(5, 8)} ${t.slice(8, 10)} ${t.slice(10)}` : t || "-";
+export const tel = t => { const m = /^(?:90|0)(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(t || ""); return m ? `0${m[1]} ${m[2]} ${m[3]} ${m[4]}` : t || "-"; };
 export function sure(bas, simdi) {   // iki yerel zaman arası, "2 sa 5 dk"
   const dk = Math.max(0, Math.round((new Date(simdi.replace(" ", "T")) - new Date(bas.replace(" ", "T"))) / 6e4));
   return dk < 60 ? `${dk} dk` : dk < 1440 ? `${Math.floor(dk / 60)} sa ${dk % 60} dk` : `${Math.floor(dk / 1440)} gün ${Math.floor(dk % 1440 / 60)} sa`;
@@ -185,7 +185,7 @@ export const iskeletTablo = (n = 6) => h`<div class="govde" aria-label="Yükleni
 export function tablo(sutunlar, satirlar, {sirala, artan, sinif = "kartli", ad = ""} = {}) {
   return h`<div class="tablo-kap"><table class="${sinif}">${ad ? h`<caption class="gizli">${ad}</caption>` : ""}<thead><tr>${sutunlar.map(s => {
     const secili = s.sirala && s.sirala === sirala;
-    return h`<th scope="col" class="${s.sag ? "sag" : ""}"${secili ? new Html(` aria-sort="${artan ? "ascending" : "descending"}"`) : ""}>${s.sirala
+    return h`<th scope="col" class="${s.sag ? "sag" : ""}${s.sakla ? " sakla" : ""}"${secili ? new Html(` aria-sort="${artan ? "ascending" : "descending"}"`) : ""}>${s.sirala
       ? h`<button type="button" data-eylem="sirala" data-s="${s.sirala}">${s.ad}${secili ? ikon(artan ? "arrow-up" : "arrow-down") : ""}</button>` : s.gizli ? h`<span class="gizli">${s.ad}</span>` : s.ad}</th>`;
   })}</tr></thead><tbody>${satirlar}</tbody></table></div>`;
 }
@@ -260,7 +260,7 @@ export function excelYukle(yol, ad, sonra) {
 export const DONEMLER = {bugun: "Bugün", dun: "Dün", son7: "Son 7 gün", son30: "Son 30 gün", bu_ay: "Bu ay", gecen_ay: "Geçen ay", ozel: "Özel"};
 export function donemSecici(p, varsayilan = "bugun") {
   const s = p.donem || varsayilan;
-  return h`<div class="donem" role="group" aria-label="Tarih aralığı">${Object.entries(DONEMLER).map(([k, a]) => h`<button type="button" data-eylem="donem" data-d="${k}" aria-pressed="${s === k}">${a}</button>`)}</div>
+  return h`<div class="donem" role="group" aria-label="Tarih aralığı">${Object.entries(DONEMLER).map(([k, a]) => h`<button type="button" data-eylem="donem" data-d="${k}" aria-pressed="${String(s === k)}">${a}</button>`)}</div>
     ${s === "ozel" ? h`<span class="dizi"><input class="kutu" type="date" data-filtre="bas" value="${p.bas || ""}" max="${O.veri.bugun}" aria-label="Başlangıç tarihi"><span class="soluk">ile</span><input class="kutu" type="date" data-filtre="bit" value="${p.bit || ""}" max="${O.veri.bugun}" aria-label="Bitiş tarihi"></span>` : ""}`;
 }
 eylem("donem", b => {

@@ -266,3 +266,12 @@ def test_varliklar_acik_panel_kapali(firma):
     assert yeni.get("/varlik/font/inter.woff2").status_code == 200
     assert yeni.get("/varlik/../main.py").status_code == 404 and yeni.get("/varlik/%2e%2e/main.py").status_code == 404
     assert yeni.get("/panel/genel").status_code == 401
+
+
+def test_duzeltmede_binlik_nokta_bin_sayilir(firma):
+    """Panel miktarı 1.500 diye gösterir; aynen geri gelince bin beş yüz kalmalı, boş miktar reddedilmeli."""
+    assert firma.a.post("/panel/urunler/UN-50/hizli", json={"alan": "stok", "deger": "5.000"}).json()["stok"] == 5000
+    r = firma.a.post(f"/panel/siparis/{firma.no}/duzelt", json={"kalemler": [{"kod": "UN-50", "miktar": "1.500"}]})
+    assert r.status_code == 200, r.text
+    assert firma.a.get(f"/panel/siparis/{firma.no}").json()["kalemler"][0]["miktar"] == 1500
+    assert firma.a.post(f"/panel/siparis/{firma.no}/duzelt", json={"kalemler": [{"kod": "UN-50", "miktar": ""}]}).status_code == 422

@@ -86,6 +86,9 @@ class DogrulamaHatasi(Exception):
         self.hatalar = hatalar
 
 
+_BINLIK = re.compile(r"^-?[1-9]\d{0,2}(\.\d{3})+$")
+
+
 def _sayi(x) -> float | None:
     if x is None:
         return None
@@ -96,6 +99,8 @@ def _sayi(x) -> float | None:
         return None
     if "," in s:                       # Türkçe biçim: 1.250,50
         s = s.replace(".", "").replace(",", ".")
+    elif _BINLIK.match(s):             # 1.500 bin beş yüzdür, bir buçuk değil
+        s = s.replace(".", "")
     v = float(s)
     if not math.isfinite(v):           # "nan" ve "inf" sayı değildir
         raise ValueError("sayı değil")

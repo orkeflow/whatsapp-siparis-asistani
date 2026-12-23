@@ -37,4 +37,4 @@ def test_muhasebe_bolumu_kaldirildi(istemci):
     assert istemci.get("/panel/muhasebe").status_code == 404
     assert istemci.post("/panel/muhasebe", json={"program": "logo"}).status_code in (404, 405)
     sayfa = istemci.get("/panel").text
-    assert "Özet" in sayfa and "Muhasebe" not in sayfa and "muhasebe" not in sayfa
+    assert "Tezgah" in sayfa and "Muhasebe" not in sayfa and "muhasebe" not in sayfa
