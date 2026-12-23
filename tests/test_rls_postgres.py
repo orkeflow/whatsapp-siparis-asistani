@@ -74,6 +74,12 @@ def _doldur(kok):
             d.log("deneme", f)
             d.bulgu_yaz("iz1", "kod_hatasi", "KeyError", "x", "2026-11-05T10:00:00")
             d.takilan_ekle("90", "m", f"w-{f}", "iz1", "2026-11-05T10:00:00", "2026-11-05T10:05:00")
+            d.urun_vektoru_kaydet("U1", "o", "[]")
+            d.telegram_bagla(f"tg-{f}", "1", "905301110001")
+            d.hata_bildirimi_ekle("x", "diger", None, f, None, {}, "2026-11-05T10:00:00")
+            d.denetim(None, "deneme", "urun", "U1")
+            d._calistir("INSERT INTO stok_hareketleri (firma_id, tarih, kod, onceki, sonraki, degisim, sebep, kisi) "
+                        "VALUES (?, 't', 'U1', 5, 4, -1, 'elle', 'x')", (f,))
     kok.log("sistem", "s")
     kok.bulgu_yaz("iz-sistem", "kod_hatasi", "KeyError", "x", "2026-11-05T10:00:00")
 
@@ -126,6 +132,28 @@ def test_firma_ayarlanmadan_hicbir_satir_gorunmez(rls):
         assert cur.fetchone()[0] == 0, t
     con.rollback()
     con.close()
+
+
+def test_toplu_yukleme_tek_tek_kayitla_ayni(rls):
+    """Excel yüklemesinin çok satırlı yolu, tek kayıt yoluyla aynı sonucu ve aynı stok hareketini bırakır."""
+    kok, *_ = rls
+    urunler = [{"kod": f"T{i}", "ad": f"ürün {i}", "birim": "koli", **({"fiyat": i + .5} if i % 2 else {}),
+                **({"stok": None if i % 5 == 0 else i} if i % 3 else {}), **({"kritik_stok": 2} if i % 4 else {})} for i in range(600)]
+    bayiler = [{"telefon": f"90530{i:07d}", "bayi_adi": f"b{i}", "iskonto_orani": i % 7, **({"yetkili": "y"} if i % 2 else {})} for i in range(300)]
+    sonuc = []
+    for f in ("toplu", "tek"):
+        kok.firma_ekle(f, f)
+        d = kok.firma(f)
+        for i in range(0, 600, 7):
+            d.urun_kaydet({"kod": f"T{i}", "ad": "eski", "birim": "kg", "fiyat": 9, "stok": 9, "grup": "g", "kritik_stok": 1})
+        for i in range(0, 300, 7):
+            d.bayi_kaydet({"telefon": f"90530{i:07d}", "bayi_adi": "eski", "yetkili": "eski"})
+        eklenen = ((d.urunler_toplu(urunler), d.bayiler_toplu(bayiler)) if f == "toplu"
+                   else (sum(d.urun_kaydet(u, None, "excel") for u in urunler), sum(d.bayi_kaydet(b) for b in bayiler)))
+        sonuc.append((eklenen, [{k: v for k, v in u.items() if k not in ("firma_id", "guncellendi")} for u in d.urunler()],
+                      sorted((b["telefon"], b["bayi_adi"], b["iskonto_orani"], b["yetkili"], bool(b["bayi_id"])) for b in d.bayiler()),
+                      [[(h["onceki"], h["sonraki"], h["degisim"], h["sebep"]) for h in d.stok_hareketleri(f"T{i}")] for i in range(0, 600, 7)]))
+    assert sonuc[0] == sonuc[1]
 
 
 def test_firma_yalniz_kendi_satirlarini_gorur_degistirir(rls):
@@ -202,7 +230,10 @@ def test_postgres_eski_veritabani_kayipsiz_tasinir(goc_vt):
     cur.execute("INSERT INTO ayarlar (anahtar, deger, guncellendi) VALUES ('firma_adi', 'Eski', 't')")
     cur.execute("INSERT INTO islenen_mesajlar (mesaj_id, alindi) VALUES ('wamid.1', 't')")
     con.commit()
-    tablolar = list(VERI_TABLOLARI)
+    cur.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+    eskiler = {r[0] for r in cur.fetchall()}
+    tablolar = [t for t in VERI_TABLOLARI if t in eskiler]  # sonradan eklenen tablolar eski veritabanında yoktur
+    assert {"siparisler", "urunler", "bayiler", "taslaklar"} <= set(tablolar)
     once = {}
     for t in tablolar:
         cur.execute(f"SELECT COUNT(*) FROM {t}")

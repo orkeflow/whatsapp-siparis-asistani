@@ -357,6 +357,13 @@ class SurumCakismasi(RuntimeError):
     """Kayıt, ekrandaki halinden sonra başka biri tarafından değiştirildi; hiçbir şey yazılmadı."""
 
 
+class DegerDegisti(SurumCakismasi):
+    """Ürünün stoğu ya da fiyatı, kullanıcı formu doldururken değişti."""
+    def __init__(self, alan: str, simdi: float | None):
+        super().__init__(alan)
+        self.alan, self.simdi = alan, simdi
+
+
 class FirmaSecilmedi(RuntimeError):
     """Firma seçilmeden firma verisine erişilmeye çalışıldı (programlama hatası, veri sızıntısını önler)."""
 
@@ -1265,7 +1272,7 @@ class Depo:
                 if eski.get(kod, 0) == yeni.get(kod, 0):
                     continue
                 # stok sipariş sırasında sıfırda kaldıysa istenenden az düşülmüştür; fark gerçekten düşülene göre alınır
-                fark = yeni.get(kod, 0) - dusulen.get(kod, eski.get(kod, 0))
+                fark = yeni.get(kod, 0) - dusulen.get(kod, 0 if r["stok_izi"] else eski.get(kod, 0))
                 self._stok_oynat(kod, -fark, "duzeltme", siparis_no, kisi)
             self.denetim(kisi, "siparis_duzelt", "siparis", siparis_no,
                          {"degisen": [{"kod": kod, "eski": eski.get(kod, 0), "yeni": yeni.get(kod, 0)}
@@ -1676,13 +1683,18 @@ class Depo:
         r = self._calistir("SELECT * FROM urunler WHERE firma_id = ? AND kod = ?", (self._f(), kod), getir="bir")
         return self._urun_satiri(r) if r else None
 
-    def urun_kaydet(self, u: dict, kisi: Kisi | None = None, sebep: str = "elle") -> bool:
+    def urun_kaydet(self, u: dict, kisi: Kisi | None = None, sebep: str = "elle", beklenen: dict | None = None) -> bool:
         """Ürünü ekler ya da günceller. Yeni eklendiyse True. Verilmeyen grup, fiyat, stok ve kritik seviye (ör. o sütunu
-        olmayan eski Excel, fiyat yetkisi olmayan personel) kayıtlı değerini korur. Stok değişirse hareketi yazılır."""
+        olmayan eski Excel, fiyat yetkisi olmayan personel) kayıtlı değerini korur. Stok değişirse hareketi yazılır.
+        beklenen: formun açıldığı andaki stok ve fiyat; bu arada değiştiyse DegerDegisti, hiçbir şey yazılmaz."""
         f = self._f()
         with self.islem():
-            eski = self._calistir("SELECT stok FROM urunler WHERE firma_id = ? AND kod = ?" + (" FOR UPDATE" if self.pg else ""),
+            eski = self._calistir("SELECT stok, fiyat FROM urunler WHERE firma_id = ? AND kod = ?" + (" FOR UPDATE" if self.pg else ""),
                                   (f, u["kod"]), getir="bir")
+            for alan, deger in (beklenen or {}).items():
+                simdi = None if not eski or eski[alan] is None else float(eski[alan])
+                if simdi != deger:
+                    raise DegerDegisti(alan, simdi)
             korunan = "".join(f", {a} = EXCLUDED.{a}" for a in ("grup", "fiyat", "stok", "kritik_stok") if a in u)
             self._calistir(
                 "INSERT INTO urunler (firma_id, kod, ad, birim, fiyat, stok, es_anlamlilar, alternatif_kod, grup, aktif, guncellendi, "
@@ -1696,7 +1708,52 @@ class Depo:
                 self._stok_hareketi(u["kod"], onceki, u["stok"], sebep, kisi=kisi)
             return eski is None
 
-    def urun_alani_yaz(self, kod: str, alan: str, deger, kisi: Kisi | None = None) -> dict | None:
+    def urunler_toplu(self, liste: list[dict], kisi: Kisi | None = None, sebep: str = "excel") -> int:
+        """Excel yüklemesi: urun_kaydet ile aynı kurallar, ama çok satırlı sorgularla (ortak bağlantı uzun süre tutulmasın).
+        Liste tek işlemde yazılır, kodlar listede bir kez geçer. Yeni eklenen sayısını döner."""
+        f, an = self._f(), _simdi()
+        with self.islem():
+            eski = {r["kod"]: None if r["stok"] is None else float(r["stok"]) for r in self._calistir(
+                "SELECT kod, stok FROM urunler WHERE firma_id = ? ORDER BY kod" + (" FOR UPDATE" if self.pg else ""), (f,), getir="hepsi")}
+            gruplar: dict[tuple, list[dict]] = {}
+            for u in liste:
+                gruplar.setdefault(tuple(a for a in ("grup", "fiyat", "stok", "kritik_stok") if a in u), []).append(u)
+            for korunan, satirlar in gruplar.items():
+                self._cok_satir(
+                    "INSERT INTO urunler (firma_id, kod, ad, birim, fiyat, stok, es_anlamlilar, alternatif_kod, grup, aktif, guncellendi, kritik_stok)",
+                    [(f, u["kod"], u["ad"], u["birim"], u.get("fiyat"), u.get("stok"), u.get("es_anlamlilar", ""), u.get("alternatif_kod", ""),
+                      u.get("grup", ""), 1 if u.get("aktif", True) else 0, an, u.get("kritik_stok")) for u in satirlar],
+                    "ON CONFLICT (firma_id, kod) DO UPDATE SET ad = EXCLUDED.ad, birim = EXCLUDED.birim, es_anlamlilar = EXCLUDED.es_anlamlilar, "
+                    "alternatif_kod = EXCLUDED.alternatif_kod, aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi"
+                    + "".join(f", {a} = EXCLUDED.{a}" for a in korunan))
+            self._cok_satir(
+                "INSERT INTO stok_hareketleri (firma_id, tarih, kod, onceki, sonraki, degisim, sebep, kisi)",
+                [(f, an, u["kod"], eski.get(u["kod"]), u["stok"], round((u["stok"] or 0) - (eski.get(u["kod"]) or 0), 2), sebep, (kisi or SISTEM).ad)
+                 for u in liste if "stok" in u and u["stok"] != eski.get(u["kod"])])
+            return sum(1 for u in liste if u["kod"] not in eski)
+
+    def bayiler_toplu(self, liste: list[dict]) -> int:
+        """Excel yüklemesi: bayi_kaydet ile aynı kurallar, çok satırlı sorgularla. Yeni eklenen sayısını döner."""
+        f, an = self._f(), _simdi()
+        with self.islem():
+            eski = {r["telefon"] for r in self._calistir("SELECT telefon FROM bayiler WHERE firma_id = ?", (f,), getir="hepsi")}
+            for var in (True, False):   # yetkili sütunu olmayan eski Excel, kayıtlı yetkiliyi silmesin
+                self._cok_satir(
+                    "INSERT INTO bayiler (firma_id, telefon, bayi_adi, iskonto_orani, aktif, guncellendi, bayi_id, yetkili)",
+                    [(f, b["telefon"], b["bayi_adi"], b.get("iskonto_orani", 0), 1 if b.get("aktif", True) else 0, an, secrets.token_hex(16),
+                      b.get("yetkili", "")) for b in liste if ("yetkili" in b) == var],
+                    "ON CONFLICT (firma_id, telefon) DO UPDATE SET bayi_adi = EXCLUDED.bayi_adi, iskonto_orani = EXCLUDED.iskonto_orani, "
+                    "aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi, bayi_id = COALESCE(bayiler.bayi_id, EXCLUDED.bayi_id)"
+                    + (", yetkili = EXCLUDED.yetkili" if var else ""))
+            return sum(1 for b in liste if b["telefon"] not in eski)
+
+    def _cok_satir(self, bas: str, satirlar: list[tuple], son: str = "", boy: int = 250) -> None:
+        for i in range(0, len(satirlar), boy):
+            parca = satirlar[i:i + boy]
+            yer = "(" + ", ".join("?" * len(parca[0])) + ")"
+            self._calistir(f"{bas} VALUES {', '.join([yer] * len(parca))} {son}", tuple(x for s in parca for x in s))
+
+    def urun_alani_yaz(self, kod: str, alan: str, deger, kisi: Kisi | None = None, beklenen: dict | None = None) -> dict | None:
         """Tek alanı değiştirir (listede hızlı düzenleme); ürünün diğer alanlarına dokunmaz. Eski kaydı döner."""
         if alan not in ("fiyat", "stok", "kritik_stok", "aktif"):
             raise ValueError("geçersiz ürün alanı")
@@ -1706,6 +1763,9 @@ class Depo:
             if not r:
                 return None
             eski = self._urun_satiri(r)
+            for a, v in (beklenen or {}).items():
+                if eski[a] != v:
+                    raise DegerDegisti(a, eski[a])
             self._calistir(f"UPDATE urunler SET {alan} = ?, guncellendi = ? WHERE firma_id = ? AND kod = ?",
                            ((1 if deger else 0) if alan == "aktif" else deger, _simdi(), f, kod))
             if alan == "stok" and deger != eski["stok"]:

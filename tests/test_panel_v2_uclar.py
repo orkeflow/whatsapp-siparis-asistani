@@ -275,3 +275,51 @@ def test_duzeltmede_binlik_nokta_bin_sayilir(firma):
     assert r.status_code == 200, r.text
     assert firma.a.get(f"/panel/siparis/{firma.no}").json()["kalemler"][0]["miktar"] == 1500
     assert firma.a.post(f"/panel/siparis/{firma.no}/duzelt", json={"kalemler": [{"kod": "UN-50", "miktar": ""}]}).status_code == 422
+
+
+def test_formda_degisen_stok_ve_fiyat_cakisirsa_durur(firma):
+    u = firma.a.get("/panel/urun?kod=UN-50").json()
+    form = {"kod": "UN-50", "eski_kod": "UN-50", "ad": u["ad"], "birim": u["birim"], "fiyat": u["fiyat"], "aktif": "evet",
+            "onceki_stok": u["stok"], "onceki_fiyat": u["fiyat"]}
+    d = firma.main.kok_depo.firma("a-gida")
+    d.urun_alani_yaz("UN-50", "stok", 7)          # form açıkken bot sipariş aldı
+    r = firma.a.post("/panel/urunler", json={**form, "stok": 150})
+    assert r.status_code == 409 and "stok" in r.json()["hata"] and d.urun_al("UN-50")["stok"] == 7
+    d.urun_alani_yaz("UN-50", "fiyat", 321)       # başka yönetici fiyatı değiştirdi: dokunulmayan fiyat eskiye dönmez
+    r = firma.a.post("/panel/urunler", json={**form, "stok": u["stok"], "ad": "Yeni ad"})
+    son = d.urun_al("UN-50")
+    assert r.status_code == 200 and (son["ad"], son["stok"], son["fiyat"]) == ("Yeni ad", 7, 321)
+    assert firma.a.post("/panel/urunler", json={**form, "stok": u["stok"], "fiyat": 5}).status_code == 409
+    r = firma.a.post("/panel/urunler/UN-50/hizli", json={"alan": "stok", "deger": "9", "onceki": "8"})
+    assert r.status_code == 409 and r.json()["urun"]["stok"] == 7
+
+
+def test_stogu_bilinmezken_alinan_siparis_duzeltilince_stok_uydurulmaz(firma):
+    d = firma.main.kok_depo.firma("a-gida")
+    d.urun_alani_yaz("UN-50", "stok", None)
+    no = _siparis(firma, "a-gida", "stoksuz", miktar=10)
+    d.urun_alani_yaz("UN-50", "stok", 50)
+    assert firma.a.post(f"/panel/siparis/{no}/duzelt", json={"kalemler": [{"kod": "UN-50", "miktar": "4"}]}).status_code == 200
+    assert d.urun_al("UN-50")["stok"] == 46       # 56 değil
+    assert firma.a.post(f"/panel/siparis/{no}/karar", json={"karar": "ret", "sebep": "deneme"}).status_code == 200
+    assert d.urun_al("UN-50")["stok"] == 50
+
+
+def test_excelde_kullanici_metni_formul_olmaz(firma):
+    d = firma.main.kok_depo.firma("a-gida")
+    d.urun_kaydet({"kod": "F1", "ad": '=HYPERLINK("http://x","y")', "birim": "adet"})
+    ws = load_workbook(io.BytesIO(firma.a.get("/panel/urunler.xlsx").content)).active
+    h = next(r[1] for r in ws.iter_rows(min_row=2) if r[0].value == "F1")
+    assert h.data_type == "s" and h.value.startswith("=")
+
+
+def test_siparis_goremeyen_bayi_tutarini_gormez(firma):
+    r = firma.a.post("/panel/personel", json={"ad": "Bayici", "eposta": "bayici@a.test", "rol": "izleyici", "bolumler": ["bayiler"]})
+    firma.sifreler["bayici"] = ("bayici@a.test", r.json()["gecici_sifre"])
+    c = _giris(firma, "bayici")
+    b = c.get("/panel/bayiler?sirala=ay").json()["bayiler"][0]
+    tek = c.get("/panel/bayi/" + b["bayi_id"]).json()["bayi"]
+    assert not {"ay_tutar", "ay_adet", "son"} & (set(b) | set(tek))
+    assert "ay_tutar" in firma.a.get("/panel/bayiler").json()["bayiler"][0]
+    assert "ay_tutar" not in firma.roller["depo"].get(f"/panel/siparis/{firma.no}").json()["bayi"]
+    assert firma.roller["depo"].post("/panel/hata-bildirimleri/okundu", json={}).status_code == 403

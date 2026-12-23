@@ -1,5 +1,5 @@
 /* Siparişler, Onay Merkezi ve sipariş çekmecesi. */
-import {$, $$, O, adres, alan, api, acikCekmece, aramaKutusu, bildir, bosGenis, cekmece, dosyaYolu, durumAdi, durumRozeti, durumSade, eylem, filtrele, girdi, h, ikon, izinli, listeSayfasi, para, pencere, sayfalama, sayi, sor, sorgu, sure, tablo, tarihSaat, tel, yazdir, yaz, Hata} from "./cekirdek.js";
+import {$, $$, O, adres, alan, api, cekmeceTazele, aramaKutusu, bildir, bosGenis, cekmece, dosyaYolu, durumAdi, durumRozeti, durumSade, eylem, filtrele, girdi, h, ikon, izinli, listeSayfasi, para, pencere, sayfalama, sayi, sor, sorgu, sure, tablo, tarihSaat, tel, yazdir, yaz, Hata} from "./cekirdek.js";
 
 const degisti = () => window.dispatchEvent(new Event("tezgah:degisti"));
 const FILTRELER = ["ara", "no", "bayi", "telefon", "bas", "bit", "durum", "olagan", "fiyat_eksik", "stok_sorunu", "gecerli", "bayi_id", "sirala", "artan"];
@@ -62,9 +62,9 @@ function hizli(s) {
 }
 async function islem(fn) {   // kayıt başkası tarafından değiştiyse güncel hali göster
   try { return await fn(); }
-  catch (x) { if (x instanceof Hata && x.kod === 409) { acikCekmece()?.yenile(); degisti(); } throw x; }
+  catch (x) { if (x instanceof Hata && x.kod === 409) { cekmeceTazele(); degisti(); } throw x; }
 }
-const bitti = async yazi => { bildir(yazi); degisti(); await acikCekmece()?.yenile(); };
+const bitti = async yazi => { bildir(yazi); degisti(); await cekmeceTazele(); };
 const haber = v => { const g = (v.gonderim || [])[0]?.durum; return g === "gonderildi" ? "Bayiye haber gitti." : g === "bekliyor" ? "Bayiye gidecek mesaj, Mesaj Merkezi'nde gönderim onayınızı bekliyor." : "Bayiye haber gidemedi, Mesaj Merkezi'nden yeniden deneyebilirsiniz."; };
 const yolu = no => `/panel/siparis/${encodeURIComponent(no)}`;
 
@@ -120,9 +120,9 @@ eylem("siparis-yazdir", async b => {
 });
 
 /* ---------- çekmece ---------- */
-const kalemTablosu = s => h`<table><thead><tr><th scope="col">Ürün</th><th scope="col" class="sag">Miktar</th><th scope="col" class="sag">Birim fiyat</th><th scope="col" class="sag">Tutar</th></tr></thead><tbody>${s.kalemler.map(k => h`<tr><td>${k.ad}<span class="alt">${k.kod}</span>
+const kalemTablosu = s => h`<table><thead><tr><th scope="col">Ürün</th><th scope="col" class="sag">Miktar</th><th scope="col" class="sag dar-gizle">Birim fiyat</th><th scope="col" class="sag">Tutar</th></tr></thead><tbody>${s.kalemler.map(k => h`<tr><td>${k.ad}<span class="alt">${k.kod}<span class="dar-goster">${k.fiyat == null ? "" : `, birimi ${para(k.fiyat)}`}</span></span>
     ${k.olagan_disi ? h`<span class="alt asiri">Olağan dışı miktar${k.olagan_onceki != null ? `, daha önce en çok ${sayi(k.olagan_onceki)} ${k.birim}` : ""}</span>` : ""}${k.personel_duzeltti != null ? h`<span class="alt">Bayi ${sayi(k.personel_duzeltti)} ${k.birim} yazmıştı</span>` : ""}${k.stok_eksik ? h`<span class="alt eksik">Stok bilgisi yok</span>` : ""}</td>
-  <td class="sag ${k.olagan_disi ? "asiri" : ""}">${sayi(k.miktar)} ${k.birim}</td><td class="sag">${k.fiyat == null ? h`<span class="eksik">Eksik</span>` : para(k.fiyat)}</td><td class="sag">${k.fiyat == null ? "-" : para(k.tutar)}</td></tr>`)}</tbody></table>`;
+  <td class="sag ${k.olagan_disi ? "asiri" : ""}">${sayi(k.miktar)} ${k.birim}</td><td class="sag dar-gizle">${k.fiyat == null ? h`<span class="eksik">Eksik</span>` : para(k.fiyat)}</td><td class="sag">${k.fiyat == null ? h`<span class="eksik">Fiyat eksik</span>` : para(k.tutar)}</td></tr>`)}</tbody></table>`;
 const toplamlar = s => h`<div class="toplamlar"><div><span>Ara toplam</span><span>${para(s.ara_toplam)}</span></div><div><span>İskonto (%${sayi(s.iskonto_orani)})</span><span>${s.iskonto ? "-" : ""}${para(s.iskonto)}</span></div><div class="genel"><span>Genel toplam</span><span>${para(s.toplam)}</span></div>
   ${s.uyarilar.fiyat_eksik ? h`<div class="eksik kucuk">Fiyatı eksik ürün var, toplam kesin değil.</div>` : ""}</div>`;
 function gecmisSatiri(g) {
@@ -133,7 +133,7 @@ export const siparisAc = no => cekmece(async () => {
   const s = await api(yolu(no)), b = s.bayi, karar = bekliyor(s) && izinli("siparis.karar"), n = SONRAKI[durumSade(s.durum)], ileri = !bekliyor(s) && izinli("siparis.ilerlet"), iptal = durumSade(s.durum) === "iptal";
   return {baslik: s.siparis_no, alt: h`<span class="rozetler" style="margin-top:6px">${durumRozeti(s.durum)}${siparisSatirEtiketleri(s)}</span>`,
     govde: h`<section class="bolum"><dl class="bilgi"><div><dt>Bayi</dt><dd>${b && izinli("bayi.gor") ? h`<a href="#bayiler" data-eylem="bayi-ac" data-id="${s.bayi_id}">${s.bayi_adi}</a>` : s.bayi_adi}</dd></div><div><dt>Telefon</dt><dd class="sayi">${tel(b?.telefon || s.telefon)}</dd></div>
-        <div><dt>Sipariş zamanı</dt><dd class="sayi">${tarihSaat(s.tarih)}</dd></div><div><dt>${b?.yetkili ? "Yetkili" : "Bayinin bu ayki siparişi"}</dt><dd>${b?.yetkili || (b ? `${sayi(b.ay_adet)} sipariş, ${para(b.ay_tutar)}` : "Bayi kaydı bulunamadı")}</dd></div></dl></section>
+        <div><dt>Sipariş zamanı</dt><dd class="sayi">${tarihSaat(s.tarih)}</dd></div><div><dt>${b?.yetkili || (b && b.ay_adet == null) ? "Yetkili" : "Bayinin bu ayki siparişi"}</dt><dd>${b?.yetkili || (b ? b.ay_adet == null ? "-" : `${sayi(b.ay_adet)} sipariş, ${para(b.ay_tutar)}` : "Bayi kaydı bulunamadı")}</dd></div></dl></section>
       <section class="bolum"><h3>Ürünler</h3><div class="tablo-kap">${kalemTablosu(s)}</div>${toplamlar(s)}</section>
       <section class="bolum"><h3>Personel notu</h3>${s.personel_notu ? h`<p class="metin">${s.personel_notu}</p>` : h`<p class="soluk">Not yazılmamış.</p>`}${izinli("siparis.ilerlet") ? h`<div style="margin-top:8px">${B("siparis-not", s, s.personel_notu ? "Notu düzenle" : "Not ekle", "sticky-note", "k")}</div>` : ""}</section>
       <section class="bolum"><h3>Bayinin yazdıkları</h3>${s.mesajlar.length ? s.mesajlar.map(m => h`<div class="yazilan"><p class="metin">${m.metin}</p><small>${tarihSaat(m.tarih)}</small></div>`) : h`<p class="soluk">Bu sipariş için kayıtlı bir yazı yok. Bayi ürünleri düğmelerle seçmiş olabilir.</p>`}</section>

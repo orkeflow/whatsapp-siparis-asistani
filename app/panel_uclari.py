@@ -169,7 +169,8 @@ def yonlendirici(m: Baglanti) -> APIRouter:
                   for g in er.depo.denetim_kayitlari("siparis", siparis_no)]
         s = sorgular.siparis_satiri(ham)
         bayi = sorgular.bayi_listesi(er.depo, {"bayi_id": s["bayi_id"]}, er.asistan._simdi().strftime("%Y-%m-01"), 1, 1)["bayiler"]
-        s["bayi"] = {a: bayi[0][a] for a in ("bayi_adi", "yetkili", "telefon", "iskonto_orani", "aktif", "telegram", "ay_adet", "ay_tutar")} if bayi else None
+        s["bayi"] = {a: bayi[0][a] for a in ("bayi_adi", "yetkili", "telefon", "iskonto_orani", "aktif", "telegram", "ay_adet", "ay_tutar")
+                     if "bayi.gor" in er.izinler or a not in ("iskonto_orani", "ay_adet", "ay_tutar")} if bayi else None
         return {**s, "gecmis": gecmis, "mesajlar": sorgular.bayinin_yazdiklari(er.depo, ham)}
 
     @y.post("/panel/siparis/{siparis_no}/not")
@@ -204,7 +205,7 @@ def yonlendirici(m: Baglanti) -> APIRouter:
         liste = sorgular.bayi_listesi(er.depo, {"bayi_id": bayi_id}, an.strftime("%Y-%m-01"), 1, 1)["bayiler"]
         if not liste:
             raise HTTPException(404, "Bayi bulunamadı.")
-        v = {"bayi": liste[0]}
+        v = {"bayi": liste[0] if "siparis.gor" in er.izinler else sorgular.siparissiz(liste[0])}
         if "siparis.gor" in er.izinler:
             r, ek = raporlar.Raporlar(er.depo), {"bayi_id": bayi_id}
             d = raporlar.Donem("ozel", "2000-01-01", an.strftime("%Y-%m-%d"), "", "", None)

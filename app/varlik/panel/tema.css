@@ -148,7 +148,7 @@ button.kpi { cursor: pointer; }
 .rozetler { display: flex; flex-wrap: wrap; gap: 5px; }
 
 /* tablolar */
-.tablo-kap { overflow-x: auto; position: relative; }   /* gizli başlıklar kutudan taşmasın */
+.tablo-kap { overflow-x: auto; position: relative; container-type: inline-size; }   /* gizli başlıklar kutudan taşmasın */
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: 12.5px; font-weight: 550; color: var(--soluk); padding: 9px 12px; border-bottom: 1px solid var(--cizgi); white-space: nowrap; }
 td { padding: 9px 12px; border-bottom: 1px solid var(--cizgi); vertical-align: middle; }
@@ -159,6 +159,7 @@ td.sag { white-space: nowrap; }
 tbody tr.tik { cursor: pointer; }
 tbody tr.tik:hover { background: var(--ustune); }
 tr.pasif td { color: var(--soluk); }
+.dar-goster { display: none; }
 td .alt { display: block; font-size: 12.5px; color: var(--soluk); }
 td .kalemler { display: flex; justify-content: flex-end; gap: 4px; }
 td button.bag { background: none; border: 0; padding: 0; font-weight: 600; cursor: pointer; text-align: left; color: var(--yazi); }
@@ -331,6 +332,9 @@ details.sablon form { padding: 0 0 18px 28px; }
 .ayar-kart { max-width: 760px; }
 .ayar-kart .govde > .alanlar { margin-top: 0; }
 
+@media (max-width: 1400px) {
+  .rapor-duzen { grid-template-columns: minmax(0, 1fr); } .rapor-menu { display: none; } .rapor-sec { display: block; }
+}
 @media (max-width: 1180px) {
   .g3 { grid-column: span 6; } .g4 { grid-column: span 6; } .g8 { grid-column: span 12; }
   .izgara > .g4:last-child:nth-child(3) { grid-column: span 12; } [data-bot] .g4 { order: 1; }
@@ -345,7 +349,6 @@ details.sablon form { padding: 0 0 18px 28px; }
   .daralt { display: none !important; }
   .ust { padding: 10px 20px; } main { padding: 18px 20px 48px; } .bant { margin: 14px 20px 0; }
   .sakla { display: none; } td .alt.sayi, td .bag { min-width: 130px; } td .alt { white-space: nowrap; } table.kartli td .alt { white-space: normal; }
-  .rapor-duzen { grid-template-columns: minmax(0, 1fr); } .rapor-menu { display: none; } .rapor-sec { display: block; }
   .kpiler { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .kpi { border-top: 1px solid var(--cizgi); } .kpi:nth-child(-n+2) { border-top: 0; } .kpi:nth-child(odd) { border-left: 0; }
@@ -362,6 +365,12 @@ details.sablon form { padding: 0 0 18px 28px; }
   .cekmece > header, .cekmece > .govde, .cekmece > footer { padding-left: 16px; padding-right: 16px; }
   dialog.cekmece { border-radius: 0; }
   /* dar ekranda tablo satırı karta döner */
+  .dar-gizle { display: none; } .dar-goster { display: inline; }
+  .cekmece .bolum :is(th, td) { padding-left: 5px; padding-right: 5px; } .cekmece td .alt.sayi, .cekmece td .bag { min-width: 0; } .cekmece td:first-child .alt:not(.sayi) { white-space: normal; }
+  .sayfalama { padding: 10px 14px; flex-wrap: wrap; }
+}
+/* Liste tablosu sığmayınca satırlar karta döner: ekrana değil, tablonun kendi genişliğine bakılır. */
+@container (max-width: 900px) {
   table.kartli thead { display: none; }
   table.kartli, table.kartli tbody { display: block; }
   table.kartli tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 14px; border-bottom: 1px solid var(--cizgi); }
@@ -372,7 +381,6 @@ details.sablon form { padding: 0 0 18px 28px; }
   table.kartli td.tam { grid-column: 1 / -1; } table.kartli td.sakla { display: none; } table.kartli td.ilk { order: -1; } table.kartli td.sona { order: 1; }
   table.kartli td.islem { grid-column: 1 / -1; order: 2; }
   table.kartli td.islem .kalemler { justify-content: flex-start; margin-top: 6px; flex-wrap: wrap; }
-  .sayfalama { padding: 10px 14px; flex-wrap: wrap; }
 }
 @media (pointer: coarse) { .menu a { height: 42px; } .cip { height: 36px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

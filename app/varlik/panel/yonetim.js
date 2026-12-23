@@ -1,5 +1,5 @@
 /* Personel, Ayarlar ve Destek Merkezi. */
-import {$, $$, O, adres, alan, api, bildir, bosGenis, degerler, eylem, formBagla, gecikmeli, h, ikon, izinli, kopyala, listeSayfasi, pencere, sayi, sor, sorgu, tablo, tarihSaat, tel, yaz} from "./cekirdek.js";
+import {$, $$, O, adres, alan, api, bildir, bosGenis, degerler, eylem, formBagla, gecikmeli, h, hataKutusu, Hata, ikon, izinli, kopyala, listeSayfasi, pencere, sayi, sor, sorgu, tablo, tarihSaat, tel, yaz} from "./cekirdek.js";
 
 const degisti = () => window.dispatchEvent(new Event("tezgah:degisti"));
 
@@ -68,9 +68,9 @@ export function ayarlar(kok) {
         formBagla($("form", kok), async f => { await api("/panel/firma", oku(f)); bildir("Ayarlar kaydedildi."); degisti(); });
       } else if (s === "sablonlar") { const v = await api("/panel/mesajlar"); if (cizilen === s) sablonlar(cerceve, kok, v.mesajlar); }
       else if (s === "gonderim") gonderim(cerceve, kok);
-      else if (s === "bildirimler") bildirimAyari(cerceve, await api("/panel/firma"));
+      else if (s === "bildirimler") { const v = await api("/panel/firma"); if (cizilen === s) bildirimAyari(cerceve, v); }
       else cerceve(h`<div class="govde"><dl class="bilgi"><div><dt>E-posta</dt><dd>${O.veri.kullanici || "Tek şifreli kurulum"}</dd></div><div><dt>Rol</dt><dd>${O.veri.rol_adi}</dd></div></dl>${O.veri.cok_firma ? h`<div class="dizi" style="margin-top:18px"><a class="d" href="/sifre">${ikon("key-round")}Şifremi değiştir</a></div><p class="soluk kucuk" style="margin-top:14px">Şifreniz değişince diğer cihazlardaki oturumlarınız kapanır. ${izinli("personel") ? "Personelin şifresini Personel bölümünden yenilersiniz." : ""}</p>` : h`<p class="soluk kucuk" style="margin-top:14px">Şifre değişikliği için Orkeflow ile iletişime geçin.</p>`}</div>`);
-    } catch (x) { cizilen = null; throw x; }
+    } catch (x) { if (!(x instanceof Hata)) console.error(x); if (cizilen === s) { cizilen = null; cerceve(hataKutusu(x)); } }
   };
 }
 function gonderim(cerceve, kok) {
@@ -108,17 +108,19 @@ export async function ilkKurulum() {
 const acik = b => ["yeni", "inceleniyor"].includes(b.durum);
 const DSEKME = {acik: ["Açık", b => b.durum === "yeni" && !b.firmaya_cevap], incelenen: ["İncelenen", b => b.durum === "inceleniyor" && !b.firmaya_cevap], cevaplanan: ["Cevaplanan", b => acik(b) && !!b.firmaya_cevap], cozulen: ["Çözülen", b => b.durum === "cozuldu"], gecmis: ["Geçmiş", () => true]};
 let D = null;
+let ilkSekme = null;
 export function destek(kok) {
+  ilkSekme = null;
   return listeSayfasi(kok, {
     ust: h`<div class="filtre"><p class="soluk">Bir sorun yaşarsanız ya da bir isteğiniz varsa yazın. Cevap bu ekrana gelir.</p><span class="bosluk"></span><button type="button" class="d birincil" data-eylem="destek-yeni">${ikon("plus")}Yeni talep</button></div><nav class="sekmeler" aria-label="Talepler"></nav>`,
     yukle: () => api("/panel/hata-bildirimleri"),
     sonra: v => { const s = secim(v); yaz($(".sekmeler", kok), Object.entries(DSEKME).map(([k, [a, f]]) => { const n = sayi(v.bildirimler.filter(f).length); return k === s ? h`<a href="#destek/${k}" aria-current="page">${a}<span>${n}</span></a>` : h`<a href="#destek/${k}">${a}<span>${n}</span></a>`; }));
-      if (v.okunmamis) api("/panel/hata-bildirimleri/okundu", {}).catch(() => {}); },
+      if (v.okunmamis && izinli("ayarlar")) api("/panel/hata-bildirimleri/okundu", {}).catch(() => {}); },
     ciz: v => { D = v; const s = secim(v), l = v.bildirimler.filter(DSEKME[s][1]);
       return l.length ? h`<div>${l.map(b => h`<article class="govde" style="border-top:1px solid var(--cizgi)"><div class="dizi" style="justify-content:space-between"><b>${b.konu_adi}</b><span class="rozet ${b.durum === "cozuldu" ? "iyi" : b.durum === "inceleniyor" ? "uyari" : ""}">${b.durum_adi}</span></div><p class="soluk kucuk sayi">${tarihSaat(b.olusturma)}${b.bayi ? `, bayi ${tel(b.bayi)}` : ""}</p><p class="metin" style="margin-top:8px">${b.aciklama}</p>
         ${b.firmaya_cevap ? h`<div class="mesaj-metni" style="margin-top:10px"><b>Orkeflow'un cevabı${b.yeni_cevap ? " (yeni)" : ""}</b>\n${b.firmaya_cevap}</div>` : ""}</article>`)}</div>` : bosGenis(s === "gecmis" ? "Henüz talebiniz yok" : "Bu bölümde talep yok", s === "gecmis" ? "Yeni talep düğmesiyle bize yazabilirsiniz." : "Eski talepleriniz Geçmiş sekmesinde durur."); }});
 }
-function secim(v) { const a = adres().alt; return DSEKME[a] ? a : v.okunmamis ? "gecmis" : v.bildirimler.some(DSEKME.acik[1]) ? "acik" : "gecmis"; }
+function secim(v) { const a = adres().alt; return DSEKME[a] ? a : ilkSekme ??= v.okunmamis ? "gecmis" : v.bildirimler.some(DSEKME.acik[1]) ? "acik" : "gecmis"; }
 eylem("destek-yeni", async () => {
   const konular = D?.konular || (await api("/panel/hata-bildirimleri")).konular, secilen = new Map();
   const v = await pencere({baslik: "Yeni destek talebi", aciklama: "Ne olduğunu kısaca anlatın. Son kayıtlarınız incelemeyi hızlandırmak için talebe kendiliğinden eklenir.", dugme: "Gönder", genis: true,

@@ -192,8 +192,11 @@ def _excel(baslik: str, sutunlar: list[tuple[str, str]], satirlar: list[list], g
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="171717")
-    for r in satirlar:
+    for no, r in enumerate(satirlar, 2):
         ws.append(r)
+        for i, x in enumerate(r, 1):
+            if isinstance(x, str) and x.startswith("="):   # kullanıcı metni Excel'de formül olarak çalışmasın
+                ws.cell(no, i).data_type = "s"
     ws.freeze_panes = "A2"
     for i, (_, ad) in enumerate(sutunlar, 1):
         ws.column_dimensions[get_column_letter(i)].width = (genislik or {}).get(i, max(12, len(ad) + 4))

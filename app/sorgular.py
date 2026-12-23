@@ -202,6 +202,11 @@ def bayi_sayimlari(depo) -> dict:
     return {a: int(v or 0) for a, v in r.items()}
 
 
+def siparissiz(b: dict) -> dict:
+    """Bayi kaydı, sipariş bilgisi (tutar, adet, son sipariş) olmadan."""
+    return {k: v for k, v in b.items() if k not in ("son", "ay_tutar", "ay_adet")}
+
+
 BAYI_SIRALARI = {"ad": "b.bayi_adi", "son": "x.son", "ay": "x.ay_tutar", "iskonto": "b.iskonto_orani"}
 
 

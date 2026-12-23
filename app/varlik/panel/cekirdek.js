@@ -174,7 +174,7 @@ export async function cekmece(doldur) {
   await d.yenile();
   return d;
 }
-export const acikCekmece = () => $("dialog.cekmece[open]");
+export const cekmeceTazele = () => Promise.all($$("dialog.cekmece[open]").map(d => d.yenile()));   // üst üste açık olanların hepsi
 
 /* ---------- tablo ---------- */
 export const bos = (yazi, ek = "") => h`<div class="bos">${yazi}${ek}</div>`;
@@ -206,13 +206,14 @@ export function listeSayfasi(kok, {ust = "", yukle, ciz, sonra}) {
   return async (sessiz) => {
     const n = ++sira;
     if (!sessiz) kutu.classList.add("liste-yukleniyor");
+    const a = $("[data-ara]", kok); if (a && a !== document.activeElement) a.value = adres().p.ara || "";
     try { const v = await yukle(); if (n !== sira || !kutu.isConnected) return; yaz(kutu, ciz(v)); sonra?.(v); }
     catch (x) { if (!(x instanceof Hata)) console.error(x); if (n === sira && !sessiz) yaz(kutu, hataKutusu(x)); }
     finally { if (n === sira) kutu.classList.remove("liste-yukleniyor"); }
   };
 }
 export const aramaKutusu = (yer, deger) => h`<div class="arama">${ikon("search")}<input class="kutu" type="search" data-ara value="${deger || ""}" placeholder="${yer}" aria-label="${yer}"></div>`;
-document.addEventListener("input", gecikmeli(e => { if (e.target.matches?.("[data-ara]")) filtrele({ara: e.target.value.trim()}); }, 350));
+document.addEventListener("input", gecikmeli(e => { if (e.target.isConnected && e.target.matches?.("[data-ara]")) filtrele({ara: e.target.value.trim()}); }, 350));
 document.addEventListener("change", e => {
   const s = e.target.closest?.("[data-filtre]");
   if (s) filtrele({[s.dataset.filtre]: s.type === "checkbox" ? (s.checked ? "1" : "") : s.value});

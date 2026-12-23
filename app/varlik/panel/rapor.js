@@ -4,7 +4,7 @@ let LISTE = null, SON = null;
 const ONIZLEME = 200;
 const varsayilan = ad => ad === "aylik" ? "bu_ay" : ad === "haftalik" ? "son30" : ad === "gunluk" ? "son7" : "bu_ay";
 const param = () => { const a = adres(), ad = a.alt || LISTE.raporlar[0].ad; return {ad, ...(ad === "icmal" ? {donem: "ozel", bas: a.p.bas || O.veri.bugun, bit: a.p.bas || O.veri.bugun} : donemParam(a.p, varsayilan(ad))), bayi: LISTE.raporlar.find(r => r.ad === ad)?.bayi_filtresi ? a.p.ara : ""}; };
-const satir = (r, n) => r.satirlar.slice(0, n).map(s => h`<tr>${s.map((x, i) => h`<td class="${["para", "adet", "miktar"].includes(r.sutunlar[i].tur) ? "sag" : r.sutunlar[i].tur === "tarih" ? "tek sayi" : ""}">${r.sutunlar[i].ad === "Telefon" ? tel(x) : bicimle(x, r.sutunlar[i].tur)}</td>`)}</tr>`);
+const satir = (r, n) => r.satirlar.slice(0, n).map(s => h`<tr>${s.map((x, i) => h`<td class="${["para", "adet", "miktar"].includes(r.sutunlar[i].tur) ? "sag" : r.sutunlar[i].tur === "tarih" || r.sutunlar[i].ad === "Telefon" ? "tek sayi" : ""}">${r.sutunlar[i].ad === "Telefon" ? tel(x) : bicimle(x, r.sutunlar[i].tur)}</td>`)}</tr>`);
 const bas = r => r.sutunlar.map(s => h`<th scope="col" class="${["para", "adet", "miktar"].includes(s.tur) ? "sag" : ""}">${s.ad}</th>`);
 
 export async function raporlar(kok) {
@@ -18,8 +18,8 @@ export async function raporlar(kok) {
     if (!r0) { git("raporlar/" + LISTE.raporlar[0].ad); return; }
     kok.querySelectorAll("[data-r]").forEach(a => a.dataset.r === p.ad ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
     $(".rapor-sec select", kok).value = p.ad;
-    const f = $("[data-f]", kok), arama = document.activeElement?.matches("[data-ara]");
-    if (!arama) yaz(f, h`${p.ad === "icmal" ? h`<label class="dizi">Gün <input class="kutu" type="date" data-filtre="bas" value="${p.bas}" max="${O.veri.bugun}"></label>` : donemSecici(adres().p, varsayilan(p.ad))}${r0.bayi_filtresi ? aramaKutusu("Bayi adına göre daralt", adres().p.ara) : ""}`);
+    const f = $("[data-f]", kok), yaziyor = document.activeElement?.matches("[data-f] input");
+    if (!yaziyor) yaz(f, h`${p.ad === "icmal" ? h`<label class="dizi">Gün <input class="kutu" type="date" data-filtre="bas" value="${p.bas}" max="${O.veri.bugun}"></label>` : donemSecici(adres().p, varsayilan(p.ad))}${r0.bayi_filtresi ? aramaKutusu("Bayi adına göre daralt", adres().p.ara) : ""}`);
     if (!sessiz) { if (cizilen !== p.ad) yaz(kutu, h`<section class="kart">${iskeletTablo()}</section>`); else kutu.classList.add("liste-yukleniyor"); }
     const {ad, ...q} = p;
     try {
@@ -36,7 +36,7 @@ export async function raporlar(kok) {
   };
 }
 const icmalKarti = m => h`<section class="kart" style="margin-top:16px"><header><div><h2>Gönderilecek mesaj</h2><p>Bu bir önizlemedir, siz göndermeden kimseye gitmez.</p></div>${m.gonderebilir ? h`<button type="button" class="d birincil" data-eylem="icmal-gonder" data-gun="${m.gun}">${ikon("send")}Gönder</button>` : ""}</header>
-  <div class="govde"><p class="mesaj-metni">${m.metin}</p><p class="soluk kucuk" style="margin-top:10px">Rapor her çalışma günü ${m.saat} saatinde kendiliğinden gider. ${m.son_gonderim ? `Bu günün raporu en son ${tarihSaat(m.son_gonderim)} zamanında gönderildi.` : "Bu günün raporu henüz gönderilmedi."}</p></div></section>`;
+  <div class="govde"><p class="mesaj-metni">${m.metin}</p><p class="soluk kucuk" style="margin-top:10px">Rapor her çalışma günü ${m.saat} saatinde kendiliğinden gider. ${m.son_gonderim ? `Bu günün raporu en son ${tarihSaat(m.son_gonderim)} zamanında gönderildi, kendiliğinden ikinci kez gitmez.` : "Bu günün raporu henüz gönderilmedi."}</p></div></section>`;
 eylem("icmal-gonder", async b => {
   const m = await api("/panel/icmal/onizleme" + sorgu({gun: b.dataset.gun}));
   if (!m.gonderilebilir) { bildir("Raporun gideceği adres yazılmamış. Ayarlar, Gün sonu raporu bölümünden ekleyin.", "hata"); return; }

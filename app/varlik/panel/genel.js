@@ -1,4 +1,4 @@
-import {$, adres, api, baglanti, bos, donemParam, donemSecici, durumAdi, h, izinli, para, saat, sayi, sorgu, sure, tarih, tarihSaat, yaz} from "./cekirdek.js";
+import {$, adres, api, baglanti, bos, donemParam, donemSecici, durumAdi, h, hataKutusu, Hata, izinli, para, saat, sayi, sorgu, sure, tarih, tarihSaat, yaz} from "./cekirdek.js";
 import {cubukListe, grafik, seriHazirla} from "./grafik.js";
 import {siparisSatirEtiketleri} from "./siparis.js";
 
@@ -57,7 +57,7 @@ export function genel(kok) {
   let sira = 0;
   return async sessiz => {
     const p = adres().p, n = ++sira, kutu = $("[data-icerik]", kok);
-    if (!sessiz) { yaz($("[data-donem]", kok), izinli("siparis.gor") ? donemSecici(p) : ""); kutu.classList.add("liste-yukleniyor"); }
+    if (!sessiz) { if (!document.activeElement?.matches("[data-donem] input")) yaz($("[data-donem]", kok), izinli("siparis.gor") ? donemSecici(p) : ""); kutu.classList.add("liste-yukleniyor"); }
     try {
       const v = await api("/panel/genel" + sorgu(donemParam(p)));
       if (n !== sira || !kok.isConnected) return;
@@ -67,6 +67,7 @@ export function genel(kok) {
       if (g("tutar")) grafik(g("tutar"), {veri: v.hazir.veri, alan: "tutar", tur: "hat", bicim: para, etiket: `Sipariş tutarı grafiği, ${ozet}, toplam ${para(v.toplam.tutar)}`, yukseklik: 230});
       const satir = Math.max(v.bayiler?.filter(b => b.adet).length || 0, v.urunler?.length || 0);   // yanındaki listelerle aynı boyda
       if (g("adet")) grafik(g("adet"), {veri: v.hazir.veri, alan: "adet", tur: "sutun", bicim: x => `${sayi(x)} sipariş`, etiket: `Sipariş sayısı grafiği, ${ozet}, toplam ${sayi(v.toplam.adet)}`, yukseklik: innerWidth > 1180 ? Math.max(230, satir * 39 - 9) : 230});
-    } finally { if (n === sira) kutu.classList.remove("liste-yukleniyor"); }
+    } catch (x) { if (sessiz) throw x; if (!(x instanceof Hata)) console.error(x); if (n === sira) yaz(kutu, hataKutusu(x)); }
+    finally { if (n === sira) kutu.classList.remove("liste-yukleniyor"); }
   };
 }

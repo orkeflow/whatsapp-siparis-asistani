@@ -1,4 +1,4 @@
-import {$, adres, alan, api, acikCekmece, aramaKutusu, bildir, bosGenis, cekmece, degerler, dosyaYolu, excelYukle, eylem, girdi, gecikmeli, h, ikon, izinli, listeSayfasi, para, pencere, sayfalama, sayi, sorgu, tablo, tarihSaat, yaz} from "./cekirdek.js";
+import {$, adres, alan, api, cekmeceTazele, aramaKutusu, bildir, bosGenis, cekmece, degerler, dosyaYolu, excelYukle, eylem, girdi, gecikmeli, h, ikon, izinli, listeSayfasi, para, pencere, sayfalama, sayi, sorgu, tablo, tarihSaat, yaz} from "./cekirdek.js";
 
 const degisti = () => window.dispatchEvent(new Event("tezgah:degisti"));
 let META = {gruplar: [], birimler: []};
@@ -70,8 +70,8 @@ eylem("urun-duzenle", async b => {
       ${alan({ad: "es_anlamlilar", etiket: "Bayilerin kullandığı kısa isimler", deger: u?.es_anlamlilar, tam: true, ipucu: "Virgülle ayırın. Örnek: toz şeker, şeker 5 lik"})}${alan({ad: "aktif", etiket: "Durum", deger: u && !u.aktif ? "hayir" : "evet", secenekler: [["evet", "Aktif, bot satar"], ["hayir", "Pasif, bot satmaz"]]})}</div>`,
     hazir: d => { const i = $('[name="alternatif_kod"]', d); i.addEventListener("input", gecikmeli(async () => { if (i.value.trim().length < 2) return;
       try { const r = await api("/panel/urunler" + sorgu({ara: i.value.trim(), boyut: 12})); yaz($("#altlar", d), r.urunler.filter(x => x.kod !== kod).map(x => h`<option value="${x.kod}">${x.ad}</option>`)); } catch {} })); },
-    gonder: form => { const g = degerler(form); return api("/panel/urunler", u ? {...g, kod: u.kod, eski_kod: u.kod, onceki_stok: girdi(u.stok)} : g); }});
-  if (v) { bildir(`${v.ad} kaydedildi.`); degisti(); acikCekmece()?.yenile(); }
+    gonder: form => { const g = degerler(form); return api("/panel/urunler", u ? {...g, kod: u.kod, eski_kod: u.kod, onceki_stok: girdi(u.stok), onceki_fiyat: girdi(u.fiyat, 2)} : g); }});
+  if (v) { bildir(`${v.ad} kaydedildi.`); degisti(); cekmeceTazele(); }
 });
 eylem("urun-ac", b => cekmece(async () => {
   const u = await api("/panel/urun" + sorgu({kod: b.dataset.kod}));
@@ -82,4 +82,4 @@ eylem("urun-ac", b => cekmece(async () => {
         : h`<p class="soluk">Henüz kayıtlı hareket yok. Sipariş, iptal ve elle yapılan değişiklikler burada görünür.</p>`}</section>`,
     ayak: izinli("urun.duzenle") ? h`<button type="button" class="d birincil" data-eylem="urun-duzenle" data-kod="${u.kod}">${ikon("pencil")}Düzenle</button><button type="button" class="d ${u.aktif ? "tehlike" : ""}" data-eylem="urun-aktif" data-kod="${u.kod}" data-ac="${u.aktif ? "hayir" : "evet"}">${u.aktif ? "Satıştan kaldır" : "Yeniden satışa aç"}</button>` : ""};
 }));
-eylem("urun-aktif", async b => { const u = await api(`/panel/urunler/${encodeURIComponent(b.dataset.kod)}/hizli`, {alan: "aktif", deger: b.dataset.ac}); bildir(u.aktif ? `${u.ad} yeniden satışta.` : `${u.ad} satıştan kaldırıldı, kaydı duruyor.`); degisti(); await acikCekmece()?.yenile(); });
+eylem("urun-aktif", async b => { const u = await api(`/panel/urunler/${encodeURIComponent(b.dataset.kod)}/hizli`, {alan: "aktif", deger: b.dataset.ac}); bildir(u.aktif ? `${u.ad} yeniden satışta.` : `${u.ad} satıştan kaldırıldı, kaydı duruyor.`); degisti(); await cekmeceTazele(); });

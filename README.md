@@ -39,7 +39,7 @@ Canlıda (2026-11-15'ten beri) bu yapı çalışır; eski deneme verisi yedeklen
 | OpenAI | Bayi mesajını anlar (`gpt-5.4-mini`): kalemler, "geçen seferki" atfı, fiyat talebi, yazılı seçim, sohbet ve durum sorusu |
 | Telegram | Firma başına bot: gelen `/webhook/telegram/<anahtar>`, giden mesaj ve mesaj altı düğmeler (`app/telegram.py`) |
 | Kapso | (kenarda) WhatsApp: gelen mesaj `/webhook/kapso`, giden mesaj, müşteri bağlantı linki |
-| Panel | Müşteri her şeyi buradan yönetir: Özet, Siparişler, Ürünler, Bayiler, Mesaj metinleri, Firma bilgileri; Excel ile toplu yükleme/indirme |
+| Panel | Firmanın rollü iş ekranı: Genel Bakış, Siparişler, Onay Merkezi, Ürünler ve Stok, Bayiler, Raporlar, Mesaj Merkezi, Telegram Bağlantısı, Personel, Ayarlar, Destek (aşağıda "Panel") |
 
 ```
 app/
@@ -60,7 +60,13 @@ app/
   teshis.py       teknisyen bildirimi anlar: kayıtlardan gerçekler, yapay zeka (yoksa kural) teşhisi, ön koşullu onarım
                   (bot adresini yenile, gidemeyeni yeniden gönder, takılanı yeniden işle); tutarsa kendisi kapatıp firmaya yazar
   main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu ve teknisyen zamanlayıcısı
-  panel.html, giris.html
+  panel_uclari.py panelin okuma, rapor, dosya, personel ve Telegram uçları (main.py'deki kayıt uçlarının yanında)
+  yetki.py        roller ve tek izin tablosu
+  raporlar.py     dönem hesabı, Genel Bakış sayıları ve 9 rapor
+  sorgular.py     sayfalı ve filtreli listeler
+  pdf.py          sipariş ve rapor PDF'i, karekod
+  panel.html      panelin iskeleti; ekranlar varlik/panel/*.js, görünüm varlik/panel/tema.css
+  giris.html
 araclar/musteri_linki.py   yeni müşteri için Kapso WhatsApp bağlantı linki
 senaryolar.py           5 örnek konuşmayı baştan sona çalıştırır
 tests/                  otomatik denemeler
@@ -109,6 +115,20 @@ tests/                  otomatik denemeler
   Türkiye öneki eklenmez, bir bayinin yerine geçemez.
 - **Anahtarlar** yalnız `.env` (yerel) ve Railway değişkenlerinde.
 
+## Panel
+
+- **Roller** (`app/yetki.py`): firma yöneticisi, sipariş, depo, izleyici. İzin sunucuda denetlenir, menü yalnız görüneni çizer. Depo satış
+  fiyatını görür ama form, liste ve Excel dahil hiçbir yoldan değiştiremez. İzleyicinin bölümlerini yönetici tek tek seçer. `orkeflow` rolü
+  firma tarafından verilemez.
+- **Hesap kuralları** (`app/raporlar.py`): geçerli sipariş iptal dışındaki her şeydir. Personel onayı bekleyen sayısı tarih seçiminden
+  bağımsızdır. Önceki dönem boşsa yüzde gösterilmez. Fiyatı eksik sipariş varsa tutar "kesin değil" diye işaretlenir. Saat İstanbul'dur.
+- **Eşzamanlı değişiklik:** sipariş `surum` ile, stok ve fiyat formun açıldığı andaki değerle korunur; geç kalan 409 alır ve hiçbir şey yazılmaz.
+- **Kayıtlar:** kritik her işlem `denetim_kayitlari`, her stok değişimi `stok_hareketleri` tablosuna aynı işlemde yazılır (şema 12).
+- **Gün sonu raporu:** `GET /panel/icmal/onizleme` hiçbir şey göndermez; `POST /panel/icmal` gönderir. Elle gönderilen günün raporu kendiliğinden
+  ikinci kez gitmez.
+- **Dosya sürümü:** ekran dosyaları `/varlik/v-<sürüm>/` altından verilir, sürüm sunucu açılırken hesaplanır. Yerelde JS ya da CSS değişince
+  sunucuyu yeniden başlatın.
+
 ## Yerelde çalıştırma
 
 ```powershell
@@ -120,6 +140,9 @@ copy .env.example .env      # değerleri doldur
 .\.venv\Scripts\python -m uvicorn app.main:app --port 8077
 # panel: http://127.0.0.1:8077/panel  (şifre: PANEL_SIFRE)
 ```
+
+`.env` içindeki `DATABASE_URL` canlı veritabanını gösterebilir; denemeden önce SQLite adresi verin. Firma ayrımı (RLS) ve şema geçişi testleri
+yalnız `TEST_PG_ADMIN_URL` yerel bir Postgres'i gösterirse koşar, yoksa atlanır.
 
 ## Canlıya alma
 

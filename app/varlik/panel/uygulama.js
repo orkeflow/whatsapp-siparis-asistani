@@ -91,7 +91,7 @@ async function sayfaAc() {
     location.replace("#" + ilk); return;
   }
   const anahtar = (a.bolum || "genel") + "/" + (s.altSayfa ? a.alt : "");
-  if (simdiki.anahtar === anahtar && simdiki.tazele) { await simdiki.tazele(false); return; }   // yalnız filtre değişti
+  if (simdiki.anahtar === anahtar && simdiki.tazele) { try { await simdiki.tazele(false); } catch (x) { bildir(x.message, "hata"); } return; }   // yalnız filtre değişti
   simdiki = {anahtar, tazele: null};
   menuCiz(); ustCiz(s, a.bolum || "genel");
   // her sayfa kendi kutusunda: yavaş gelen eski sayfa yenisinin üstüne yazamaz
@@ -120,6 +120,7 @@ async function duzenli() {
 setInterval(duzenli, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) duzenli(); });
 window.addEventListener("hashchange", () => sayfaAc());
+$(".atla").addEventListener("click", e => { e.preventDefault(); $("#icerik").focus(); });
 
 try {
   await kabukYukle(); bantCiz(); await sayfaAc();

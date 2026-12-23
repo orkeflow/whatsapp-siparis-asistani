@@ -34,7 +34,7 @@ from starlette.concurrency import run_in_threadpool
 from .akis import miktar_yaz, para
 from .ayarlar import Ayar
 from .baglam import Baglam, Baglamlar
-from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, Depo, Kisi, SurumCakismasi
+from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, DegerDegisti, Depo, Kisi, SurumCakismasi
 from .katalog import gelen_numara, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
 from . import hata_bildirimi, kapso, kimlik, panel_uclari, raporlar, sorgular, telegram, yetki, yonetim
 from .menu import Menu
@@ -1908,15 +1908,37 @@ async def urun_kaydet(request: Request, er: Erisim = Depends(izin("urun.duzenle"
         _fiyat_yetkisi(er, g, u, er.depo.urun_al(u["kod"]))
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    # form açıkken sipariş stoktan düşmüş olabilir: kullanıcı stoğa dokunmadıysa güncel stok korunur
-    if eski_kod and "onceki_stok" in g and _ayni_sayi(g.get("onceki_stok"), u["stok"]):
-        u.pop("stok")
-    with er.depo.islem():
-        yeni = er.depo.urun_kaydet(u, er.kisi)
-        er.depo.denetim(er.kisi, "urun_ekle" if yeni else "urun_duzenle", "urun", u["kod"], {a: u[a] for a in ("ad", "fiyat", "stok", "aktif") if a in u})
+    # form açıkken sipariş stoktan düşmüş olabilir: dokunulmayan alan güncel haliyle kalır, dokunulan alan bu arada
+    # değiştiyse kayıt durur
+    beklenen = {}
+    for a in ("stok", "fiyat"):
+        if eski_kod and a in u and "onceki_" + a in g:
+            if _ayni_sayi(g["onceki_" + a], u[a]):
+                u.pop(a)
+            else:
+                beklenen[a] = _sayi_ya_da_bos(g["onceki_" + a])
+    try:
+        with er.depo.islem():
+            yeni = er.depo.urun_kaydet(u, er.kisi, beklenen=beklenen)
+            er.depo.denetim(er.kisi, "urun_ekle" if yeni else "urun_duzenle", "urun", u["kod"], {a: u[a] for a in ("ad", "fiyat", "stok", "aktif") if a in u})
+    except DegerDegisti as e:
+        return _deger_degisti(er, u["kod"], e)
     er.katalog.yenile()
     er.depo.log("urun_kaydet", {"rol": er.rol, "kod": u["kod"]}, "eklendi" if yeni else "guncellendi")
     return er.depo.urun_al(u["kod"])
+
+
+def _sayi_ya_da_bos(a) -> float | None:
+    try:
+        return yonetim._sayi(a)
+    except ValueError:
+        return None
+
+
+def _deger_degisti(er: Erisim, kod: str, e: DegerDegisti) -> JSONResponse:
+    u = er.depo.urun_al(kod)
+    return JSONResponse({"hata": f"{u['ad']}: {'stok' if e.alan == 'stok' else 'fiyat'} siz yazarken değişti (şimdi "
+                                 f"{'boş' if e.simdi is None else para(e.simdi)}). Kontrol edip yeniden kaydedin.", "urun": u}, status_code=409)
 
 
 def _ayni_sayi(a, b) -> bool:
@@ -1950,12 +1972,13 @@ async def urun_hizli(kod: str, request: Request, er: Erisim = Depends(izin("urun
         if alan == "fiyat" and "urun.fiyat" not in er.izinler:
             return JSONResponse({"hata": "Satış fiyatını değiştirme yetkiniz yok."}, status_code=403)
         yeni = yonetim.urun_dogrula({**u, alan: g.get("deger")})
-        if alan in ("fiyat", "stok") and "onceki" in g and not _ayni_sayi(g["onceki"], u[alan]):
-            return JSONResponse({"hata": f"{u['ad']}: değer siz yazarken değişti (şimdi {'boş' if u[alan] is None else para(u[alan])}). "
-                                         "Kontrol edip yeniden kaydedin.", "urun": u}, status_code=409)
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    er.depo.urun_alani_yaz(kod, alan, yeni[alan], er.kisi)
+    try:
+        er.depo.urun_alani_yaz(kod, alan, yeni[alan], er.kisi,
+                               {alan: _sayi_ya_da_bos(g["onceki"])} if alan in ("fiyat", "stok") and "onceki" in g else None)
+    except DegerDegisti as e:
+        return _deger_degisti(er, kod, e)
     er.katalog.yenile()
     er.depo.log("urun_hizli", {"rol": er.rol, "kod": kod, "alan": alan}, {"eski": u[alan], "yeni": yeni[alan]})
     return er.depo.urun_al(kod)
@@ -1966,10 +1989,10 @@ def urun_excel(er: Erisim = Depends(izin("urun.gor"))):
     return _xlsx(yonetim.urunler_excel(er.depo.urunler()), yonetim.dosya_adi("urunler"))
 
 
-def _toplu_kaydet(er: Erisim, satirlar: list[dict], kaydet, islem: str, tur: str) -> int:
+def _toplu_kaydet(er: Erisim, satirlar: list[dict], yaz, islem: str, tur: str) -> int:
     """Excel satırları tek işlemde yazılır: ya hepsi kaydolur ya hiçbiri. Yeni eklenen sayısını döner."""
     with er.depo.islem():
-        eklenen = sum(1 for x in satirlar if kaydet(x))
+        eklenen = yaz(satirlar)
         er.depo.denetim(er.kisi, islem, tur, None, {"eklenen": eklenen, "guncellenen": len(satirlar) - eklenen})
     return eklenen
 
@@ -1990,7 +2013,7 @@ async def urun_excel_yukle(request: Request, er: Erisim = Depends(izin("urun.duz
             raise DogrulamaHatasi(hatalar)
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    eklenen = await run_in_threadpool(_toplu_kaydet, er, urunler, lambda u: er.depo.urun_kaydet(u, er.kisi, "excel"), "urun_excel", "urun")
+    eklenen = await run_in_threadpool(_toplu_kaydet, er, urunler, lambda l: er.depo.urunler_toplu(l, er.kisi), "urun_excel", "urun")
     er.katalog.yenile()
     er.depo.log("urun_excel", {"rol": er.rol}, {"eklenen": eklenen, "guncellenen": len(urunler) - eklenen})
     return {"eklenen": eklenen, "guncellenen": len(urunler) - eklenen}
@@ -1999,8 +2022,12 @@ async def urun_excel_yukle(request: Request, er: Erisim = Depends(izin("urun.duz
 @app.get("/panel/bayiler")
 def bayi_listesi(sayfa: int = 1, boyut: int = sorgular.SAYFA_BOYU, ara: str = "", durum: str = "", telegram: str = "", sirala: str = "ad",
                  artan: bool = True, er: Erisim = Depends(izin("bayi.gor"))):
-    ay_basi = er.asistan._simdi().strftime("%Y-%m-01")
-    return {**sorgular.bayi_listesi(er.depo, {"ara": ara, "durum": durum, "telegram": telegram}, ay_basi, sayfa, boyut, sirala, artan),
+    ay_basi, gor = er.asistan._simdi().strftime("%Y-%m-01"), "siparis.gor" in er.izinler
+    v = sorgular.bayi_listesi(er.depo, {"ara": ara, "durum": durum, "telegram": telegram}, ay_basi, sayfa, boyut,
+                              sirala if gor else "ad", artan)
+    if not gor:   # sipariş bölümünü göremeyen, bayinin sipariş tutarını da göremez
+        v["bayiler"] = [sorgular.siparissiz(b) for b in v["bayiler"]]
+    return {**v,
             "sayimlar": sorgular.bayi_sayimlari(er.depo)}
 
 
@@ -2036,7 +2063,7 @@ async def bayi_excel_yukle(request: Request, er: Erisim = Depends(izin("bayi.duz
         bayiler = await run_in_threadpool(yonetim.excel_bayileri_oku, await _excel_govdesi(request))
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    eklenen = await run_in_threadpool(_toplu_kaydet, er, bayiler, er.depo.bayi_kaydet, "bayi_excel", "bayi")
+    eklenen = await run_in_threadpool(_toplu_kaydet, er, bayiler, er.depo.bayiler_toplu, "bayi_excel", "bayi")
     er.katalog.yenile()
     er.depo.log("bayi_excel", {"rol": er.rol}, {"eklenen": eklenen, "guncellenen": len(bayiler) - eklenen})
     return {"eklenen": eklenen, "guncellenen": len(bayiler) - eklenen}
@@ -2097,7 +2124,7 @@ def hata_bildirimleri_firma(er: Erisim = Depends(izin("destek"))):
 
 
 @app.post("/panel/hata-bildirimleri/okundu")
-def hata_cevaplari_okundu(er: Erisim = Depends(izin("destek"))):
+def hata_cevaplari_okundu(er: Erisim = Depends(izin("ayarlar"))):   # okundu işareti firmaya aittir: yöneticinin rozeti başkasınca silinmesin
     return {"okundu": er.depo.hata_cevaplari_okundu()}
 
 
