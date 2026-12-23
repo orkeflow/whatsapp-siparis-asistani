@@ -13,9 +13,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
-from datetime import datetime
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from urllib.parse import urlparse, unquote
 from zoneinfo import ZoneInfo
 
@@ -23,7 +26,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 11
+SEMA_SURUMU = 12
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -71,7 +74,8 @@ CREATE TABLE IF NOT EXISTS kullanicilar (
     iki_asama_gizli TEXT,
     iki_asama_acik INTEGER NOT NULL DEFAULT 0,
     iki_asama_son_adim INTEGER,
-    kurtarma_kodlari TEXT
+    kurtarma_kodlari TEXT,
+    izinler TEXT
 );
 CREATE TABLE IF NOT EXISTS sema_surumu (
     surum INTEGER PRIMARY KEY,
@@ -110,6 +114,10 @@ CREATE TABLE IF NOT EXISTS siparisler (
     toplam {PARA} NOT NULL,
     durum TEXT NOT NULL,
     sepet_hash TEXT NOT NULL,
+    bayi_id TEXT,
+    surum INTEGER NOT NULL DEFAULT 1,
+    personel_notu TEXT,
+    stok_izi INTEGER NOT NULL DEFAULT 0,
     CONSTRAINT siparisler_firma_no UNIQUE (firma_id, siparis_no),
     CONSTRAINT siparisler_firma_hash UNIQUE (firma_id, sepet_hash)
 );
@@ -135,7 +143,8 @@ CREATE TABLE IF NOT EXISTS taslaklar (
     durum TEXT NOT NULL,
     hata TEXT,
     butonlar TEXT,
-    ek TEXT
+    ek TEXT,
+    son_deneme TEXT
 );
 CREATE TABLE IF NOT EXISTS islem_log (
     id {ID},
@@ -159,6 +168,7 @@ CREATE TABLE IF NOT EXISTS urunler (
     grup TEXT NOT NULL DEFAULT '',
     aktif INTEGER NOT NULL DEFAULT 1,
     guncellendi TEXT NOT NULL,
+    kritik_stok {PARA},
     PRIMARY KEY (firma_id, kod)
 );
 CREATE TABLE IF NOT EXISTS bayiler (
@@ -168,6 +178,8 @@ CREATE TABLE IF NOT EXISTS bayiler (
     iskonto_orani {PARA} NOT NULL DEFAULT 0,
     aktif INTEGER NOT NULL DEFAULT 1,
     guncellendi TEXT NOT NULL,
+    bayi_id TEXT,
+    yetkili TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (firma_id, telefon)
 );
 CREATE TABLE IF NOT EXISTS mesaj_metinleri (
@@ -264,6 +276,38 @@ CREATE TABLE IF NOT EXISTS hata_bildirimleri (
     inceleme_tarihi TEXT,
     inceleme_deneme INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS stok_hareketleri (
+    id {ID},
+    firma_id TEXT NOT NULL {FK},
+    tarih TEXT NOT NULL,
+    kod TEXT NOT NULL,
+    onceki {PARA},
+    sonraki {PARA},
+    degisim {PARA},
+    sebep TEXT NOT NULL,
+    siparis_no TEXT,
+    kisi TEXT
+);
+CREATE TABLE IF NOT EXISTS denetim_kayitlari (
+    id {ID},
+    firma_id TEXT NOT NULL {FK},
+    tarih TEXT NOT NULL,
+    kisi TEXT NOT NULL,
+    rol TEXT NOT NULL,
+    islem TEXT NOT NULL,
+    nesne_turu TEXT NOT NULL,
+    nesne TEXT,
+    ayrinti TEXT
+);
+CREATE INDEX IF NOT EXISTS stok_hareket_firma_kod ON stok_hareketleri (firma_id, kod, id);
+CREATE INDEX IF NOT EXISTS stok_hareket_firma_siparis ON stok_hareketleri (firma_id, siparis_no);
+CREATE INDEX IF NOT EXISTS stok_hareket_firma_tarih ON stok_hareketleri (firma_id, tarih);
+CREATE INDEX IF NOT EXISTS denetim_firma_nesne ON denetim_kayitlari (firma_id, nesne_turu, nesne);
+CREATE INDEX IF NOT EXISTS denetim_firma_tarih ON denetim_kayitlari (firma_id, tarih);
+CREATE INDEX IF NOT EXISTS siparisler_firma_durum_gun ON siparisler (firma_id, durum, gun);
+CREATE INDEX IF NOT EXISTS siparisler_firma_bayi_gun ON siparisler (firma_id, bayi_id, gun);
+CREATE INDEX IF NOT EXISTS siparisler_firma_tarih ON siparisler (firma_id, tarih);
+CREATE UNIQUE INDEX IF NOT EXISTS bayiler_firma_kimlik ON bayiler (firma_id, bayi_id);
 CREATE INDEX IF NOT EXISTS hata_bildirimi_firma_durum ON hata_bildirimleri (firma_id, durum);
 CREATE INDEX IF NOT EXISTS telegram_baglar_telefon ON telegram_baglar (firma_id, telefon);
 CREATE UNIQUE INDEX IF NOT EXISTS firmalar_telegram_anahtar ON firmalar (telegram_anahtar);
@@ -289,12 +333,28 @@ VERI_TABLOLARI = {
     "telegram_baglar": None,
     # sürüm 10: firmanın panelden Orkeflow'a yazdığı hata bildirimleri (yeni tablo; _SEMA kurar, taşıma gerekmez)
     "hata_bildirimleri": None,
+    # sürüm 12: stok hareketleri ve panelde kimin ne yaptığı (yeni tablolar)
+    "stok_hareketleri": None, "denetim_kayitlari": None,
 }
 DISA_AKTARILMAZ = ("urun_vektorleri",)   # müşteriye teslim dosyasına girmez (yalnız hesaplanmış veri)
 SISTEM_SATIRLI = ("islem_log", "teknisyen_bulgulari")   # firma_id boş olabilen tablolar
 
 FIRMA_KIMLIGI = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
 _ROL_ADI = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+
+
+@dataclass(frozen=True)
+class Kisi:
+    """İşlemi yapan: panel kullanıcısının e-postası, Telegram düğmesi ya da sistemin kendisi."""
+    ad: str
+    rol: str
+
+
+SISTEM = Kisi("Sistem", "sistem")
+
+
+class SurumCakismasi(RuntimeError):
+    """Kayıt, ekrandaki halinden sonra başka biri tarafından değiştirildi; hiçbir şey yazılmadı."""
 
 
 class FirmaSecilmedi(RuntimeError):
@@ -304,6 +364,21 @@ class FirmaSecilmedi(RuntimeError):
 def _simdi() -> str:
     # sunucu UTC çalışır; kayıtlar Türkiye saatiyle tutulur
     return datetime.now(ZoneInfo(os.getenv("SAAT_DILIMI", "Europe/Istanbul"))).replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+def _miktarlar(kalemler: list[dict]) -> dict[str, float]:
+    m: dict[str, float] = {}
+    for k in kalemler:
+        m[k["kod"]] = m.get(k["kod"], 0) + float(k["miktar"])
+    return m
+
+
+def _sayilar(r: dict, *alanlar: str) -> dict:
+    """Postgres'in Decimal değerlerini sayıya çevirir (boş kalan boş kalır)."""
+    for a in alanlar:
+        if r.get(a) is not None:
+            r[a] = float(r[a])
+    return r
 
 
 def _baglanti_bilgisi(database_url: str) -> dict:
@@ -329,6 +404,9 @@ def _pg_baglan(bilgi: dict):
     return pg8000.dbapi.connect(**bilgi, ssl_context=ctx, timeout=15)
 
 
+PARALAR = ("ara_toplam", "iskonto_orani", "iskonto", "toplam")
+
+
 class _Baglanti:
     """Tek veritabanı bağlantısı; bütün firma görünümleri bunu paylaşır (kilitle sıralı)."""
 
@@ -336,6 +414,8 @@ class _Baglanti:
         self.kilit = threading.RLock()
         self.pg = bool(database_url) and database_url.startswith("postgres")
         self.rls = rls and self.pg
+        self._derinlik = 0      # açık işlem (transaction) sayısı; yalnız kilidi tutan iş parçacığı artırır
+        self._bozuk = False     # işlem içindeki bir sorgu hata verdi (kayıt noktasına dönülmedikçe kaydedilemez)
         if self.pg:
             self.bilgi = _baglanti_bilgisi(database_url)
             self.con = None
@@ -350,6 +430,8 @@ class _Baglanti:
 
     def calistir(self, sql: str, params: tuple, getir: str | None, firma_id: str | None):
         with self.kilit:
+            if self._derinlik:
+                return self._islemde_calistir(sql, params, getir)
             for deneme in range(2):
                 con = self.baglan()
                 try:
@@ -358,17 +440,7 @@ class _Baglanti:
                         # yalnız bu işlem için geçerli; commit'le birlikte silinir, başka isteğe sızmaz
                         cur.execute("SELECT set_config('app.firma_id', ?, true)", (firma_id or "",))
                     cur.execute(sql, params)
-                    sonuc = None
-                    if getir == "bir":
-                        sonuc = cur.fetchone()
-                    elif getir == "hepsi":
-                        sonuc = cur.fetchall()
-                    if getir and cur.description:
-                        adlar = [d[0] for d in cur.description]
-                        if getir == "bir":
-                            sonuc = dict(zip(adlar, sonuc)) if sonuc else None
-                        else:
-                            sonuc = [dict(zip(adlar, r)) for r in sonuc]
+                    sonuc = self._sonuc(cur, getir)
                     con.commit()
                     return sonuc
                 except (pg8000.dbapi.InterfaceError, OSError):
@@ -381,6 +453,72 @@ class _Baglanti:
                     con.rollback()
                     raise
 
+    @staticmethod
+    def _sonuc(cur, getir: str | None):
+        if not getir:
+            return None
+        satirlar = [cur.fetchone()] if getir == "bir" else cur.fetchall()
+        adlar = [d[0] for d in cur.description or []]
+        liste = [dict(zip(adlar, r)) for r in satirlar if r is not None]
+        return (liste[0] if liste else None) if getir == "bir" else liste
+
+    def _islemde_calistir(self, sql: str, params: tuple, getir: str | None):
+        cur = self.con.cursor()
+        try:
+            cur.execute(sql, params)
+            return self._sonuc(cur, getir)
+        except Exception:
+            self._bozuk = True
+            raise
+
+    @contextmanager
+    def islem(self, firma_id: str | None):
+        """İçindeki bütün sorgular birlikte kaydedilir ya da hiçbiri kaydedilmez. İç içe çağrı dıştakine katılır."""
+        with self.kilit:
+            if self._derinlik:
+                self._derinlik += 1
+                try:
+                    yield
+                finally:
+                    self._derinlik -= 1
+                return
+            self.calistir("SELECT 1 AS v", (), "bir", firma_id)   # kopmuş bağlantı işlemden önce yenilensin
+            cur = self.con.cursor()
+            if not self.pg:
+                cur.execute("BEGIN IMMEDIATE")
+            elif self.rls:
+                cur.execute("SELECT set_config('app.firma_id', ?, true)", (firma_id or "",))
+            self._derinlik, self._bozuk = 1, False
+            try:
+                yield
+                if self._bozuk:   # hata yutulduysa yarım kayıt bırakma
+                    raise RuntimeError("işlem içinde hata oldu, değişiklikler geri alındı")
+                self.con.commit()
+            except BaseException as e:
+                try:
+                    self.con.rollback()
+                except Exception:
+                    if self.pg:
+                        self.con = None
+                if self.pg and isinstance(e, (pg8000.dbapi.InterfaceError, OSError)):
+                    self.con = None
+                raise
+            finally:
+                self._derinlik, self._bozuk = 0, False
+
+    @contextmanager
+    def kayit_noktasi(self):
+        """İşlem içinde vazgeçilebilir bölüm: hata olursa yalnız bu bölüm geri alınır ve hata yine yükselir."""
+        cur = self.con.cursor()
+        cur.execute("SAVEPOINT bolum")
+        try:
+            yield
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT bolum")
+            cur.execute("RELEASE SAVEPOINT bolum")
+            self._bozuk = False
+            raise
+        cur.execute("RELEASE SAVEPOINT bolum")
 
     def firma_sil(self, firma_id: str, sistem_satirlari: list[tuple[str, tuple]]) -> dict[str, int]:
         """Firmanın bütün satırlarını TEK işlemde siler. RLS açıkken işlem boyunca app.firma_id silinen firmadır, veritabanı
@@ -579,6 +717,53 @@ def _goc_10_11(con, pg: bool) -> None:
         _toplu(con, pg, k)
 
 
+# sürüm 12: panel v2. Kalıcı bayi kimliği, sipariş sürümü ve notu, kritik stok, personel rolleri. Yalnız sütun eklenir.
+_EK_SUTUNLAR_12 = {
+    "bayiler": (("bayi_id", "TEXT"), ("yetkili", "TEXT NOT NULL DEFAULT ''")),
+    "siparisler": (("bayi_id", "TEXT"), ("surum", "INTEGER NOT NULL DEFAULT 1"), ("personel_notu", "TEXT"),
+                   ("stok_izi", "INTEGER NOT NULL DEFAULT 0")),
+    "urunler": (("kritik_stok", "{PARA}"),),
+    "taslaklar": (("son_deneme", "TEXT"),),
+    "kullanicilar": (("izinler", "TEXT"),),
+}
+
+
+def _goc_11_12(con, pg: bool) -> None:
+    k = []
+    for t, sutunlar in _EK_SUTUNLAR_12.items():
+        var = _sutunlar(con, pg, t)
+        if var:
+            k += [f"ALTER TABLE {t} ADD COLUMN {ad} {tur.format(PARA='NUMERIC(14,2)' if pg else 'REAL')}"
+                  for ad, tur in sutunlar if ad not in var]
+    if k:
+        _toplu(con, pg, k)
+
+
+def _bayi_kimlikleri(con, pg: bool) -> None:
+    """Kimliği olmayan bayiye kalıcı kimlik verir, eski siparişi telefonuyla o kimliğe bağlar. Her açılışta güvenle
+    yeniden çalışır (yayın sırasında eski sürümün eklediği bayi de kimlik alsın). RLS sahibine de uygulandığı için
+    firma firma ilerler."""
+    uret = "md5(random()::text || clock_timestamp()::text || telefon)" if pg else "lower(hex(randomblob(16)))"
+    cur = con.cursor()
+    try:
+        cur.execute("SELECT id FROM firmalar")
+        firmalar = [r[0] for r in cur.fetchall()]
+        if not pg:
+            con.commit()
+            cur.execute("BEGIN")
+        for f in firmalar:
+            if pg:
+                cur.execute("SELECT set_config('app.firma_id', ?, true)", (f,))
+            cur.execute(f"UPDATE bayiler SET bayi_id = {uret} WHERE firma_id = ? AND bayi_id IS NULL", (f,))
+            cur.execute("UPDATE siparisler SET bayi_id = (SELECT b.bayi_id FROM bayiler b WHERE b.firma_id = siparisler.firma_id "
+                        "AND b.telefon = siparisler.telefon) WHERE firma_id = ? AND bayi_id IS NULL AND EXISTS "
+                        "(SELECT 1 FROM bayiler b WHERE b.firma_id = siparisler.firma_id AND b.telefon = siparisler.telefon)", (f,))
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+
+
 KORUNAN_FIRMA = "orkeflow-test"   # telefon testlerinin firması; veritabanı da silinmesine izin vermez
 
 
@@ -662,7 +847,10 @@ def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None,
         _goc_8_9(con, pg)
     if (surum or 0) < 11:
         _goc_10_11(con, pg)
+    if (surum or 0) < 12:
+        _goc_11_12(con, pg)
     _toplu(con, pg, _komutlar(_SEMA, pg))
+    _bayi_kimlikleri(con, pg)
     if (surum or 0) < SEMA_SURUMU:
         _toplu(con, pg, [f"INSERT INTO sema_surumu (surum, uygulandi) VALUES ({SEMA_SURUMU}, '{_simdi()}') ON CONFLICT (surum) DO NOTHING"])
     _tetikleyiciler(con, pg)
@@ -714,6 +902,25 @@ class Depo:
 
     def _calistir(self, sql: str, params: tuple = (), getir: str | None = None):
         return self._b.calistir(sql, params, getir, self.firma_id)
+
+    def islem(self):
+        """with depo.islem(): içindeki kayıtlar birlikte yazılır ya da hiçbiri yazılmaz."""
+        return self._b.islem(self.firma_id)
+
+    # --- denetim: panelde kim, ne yaptı ---
+    def denetim(self, kisi: "Kisi | None", islem: str, nesne_turu: str, nesne=None, ayrinti: dict | None = None) -> None:
+        kisi = kisi or SISTEM
+        self._calistir("INSERT INTO denetim_kayitlari (firma_id, tarih, kisi, rol, islem, nesne_turu, nesne, ayrinti) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       (self._f(), _simdi(), kisi.ad, kisi.rol, islem, nesne_turu, None if nesne is None else str(nesne),
+                        json.dumps(ayrinti, ensure_ascii=False, default=str) if ayrinti else None))
+
+    def denetim_kayitlari(self, nesne_turu: str, nesne: str, limit: int = 100) -> list[dict]:
+        rows = self._calistir("SELECT tarih, kisi, rol, islem, ayrinti FROM denetim_kayitlari WHERE firma_id = ? AND nesne_turu = ? "
+                              "AND nesne = ? ORDER BY id LIMIT ?", (self._f(), nesne_turu, str(nesne), limit), getir="hepsi")
+        for r in rows:
+            r["ayrinti"] = json.loads(r["ayrinti"]) if r["ayrinti"] else {}
+        return rows
 
     # --- firmalar ve kullanıcılar (RLS dışı; yalnız sunucu kodu erişir) ---
     def firma_ekle(self, firma_id: str, ad: str, plan: str = "suresiz", deneme_bitis: str | None = None) -> bool:
@@ -824,11 +1031,11 @@ class Depo:
         return r
 
     def kullanici_ekle(self, firma_id: str | None, eposta: str, sifre_ozeti: str, rol: str, ad: str = "",
-                       sifre_degismeli: bool = True, gecici_bitis: str | None = None) -> int:
+                       sifre_degismeli: bool = True, gecici_bitis: str | None = None, izinler: str | None = None) -> int:
         r = self._calistir(
-            "INSERT INTO kullanicilar (firma_id, eposta, ad, sifre_ozeti, rol, sifre_degismeli, gecici_bitis, olusturuldu) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-            (firma_id, eposta.strip().lower(), ad, sifre_ozeti, rol, 1 if sifre_degismeli else 0, gecici_bitis, _simdi()), getir="bir")
+            "INSERT INTO kullanicilar (firma_id, eposta, ad, sifre_ozeti, rol, sifre_degismeli, gecici_bitis, olusturuldu, izinler) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            (firma_id, eposta.strip().lower(), ad, sifre_ozeti, rol, 1 if sifre_degismeli else 0, gecici_bitis, _simdi(), izinler), getir="bir")
         return int(r["id"])
 
     def kullanici_eposta(self, eposta: str) -> dict | None:
@@ -854,6 +1061,25 @@ class Depo:
     def kullanici_aktif_yap(self, kullanici_id: int, aktif: bool) -> None:
         self._calistir("UPDATE kullanicilar SET aktif = ?, oturum_surumu = oturum_surumu + 1 WHERE id = ?",
                        (1 if aktif else 0, kullanici_id))
+
+    def personel_guncelle(self, kullanici_id: int, firma_id: str, ad: str, rol: str, izinler: str | None, aktif: bool) -> bool:
+        """Firmanın kendi personeli. Rol, izin ya da açıklık değişirse açık oturumları düşer. En az bir açık firma
+        yöneticisi kalmalıdır; kalmayacaksa hiçbir şey yazılmaz ve False döner."""
+        with self.islem():
+            if self.pg:   # aynı firmada aynı anda iki yöneticinin birbirini kapatması da sıraya girsin
+                self._calistir("SELECT id FROM firmalar WHERE id = ? FOR UPDATE", (firma_id,), getir="bir")
+            k = self._calistir("SELECT * FROM kullanicilar WHERE id = ? AND firma_id = ? AND rol <> 'orkeflow'", (kullanici_id, firma_id), getir="bir")
+            if not k:
+                return False
+            if k["rol"] == "firma" and k["aktif"] and (rol != "firma" or not aktif):
+                n = self._calistir("SELECT COUNT(*) AS n FROM kullanicilar WHERE firma_id = ? AND rol = 'firma' AND aktif = 1 AND id <> ?",
+                                   (firma_id, kullanici_id), getir="bir")["n"]
+                if not int(n):
+                    return False
+            degisti = (rol, izinler, bool(aktif)) != (k["rol"], k["izinler"], bool(k["aktif"]))
+            self._calistir("UPDATE kullanicilar SET ad = ?, rol = ?, izinler = ?, aktif = ?, oturum_surumu = oturum_surumu + ? "
+                           "WHERE id = ? AND firma_id = ?", (ad, rol, izinler, 1 if aktif else 0, 1 if degisti else 0, kullanici_id, firma_id))
+            return True
 
     def iki_asama_yaz(self, kullanici_id: int, **alanlar) -> None:
         """İki aşamalı doğrulama alanları: iki_asama_gizli (şifreli), iki_asama_acik, iki_asama_son_adim, kurtarma_kodlari."""
@@ -921,40 +1147,42 @@ class Depo:
     def siparis_kaydet(self, s: dict) -> tuple[str, bool]:
         """Siparişi yazar. Aynı sepet daha önce yazıldıysa (mükerrer) eski numarayı ve False döner."""
         f = self._f()
-        with self._kilit:
+        stok_hatasi = None
+        with self.islem():
             eski = self._calistir("SELECT siparis_no FROM siparisler WHERE firma_id = ? AND sepet_hash = ?", (f, s["sepet_hash"]), getir="bir")
             if eski:
                 return eski["siparis_no"], False
             on_ek = "SP-" + s["gun"].replace("-", "")[2:] + "-"
             r = self._calistir("SELECT COUNT(*) AS n FROM siparisler WHERE firma_id = ? AND gun = ?", (f, s["gun"]), getir="bir")
-            sira = int(r["n"]) + 1
-            for _ in range(100):
+            bayi = self._calistir("SELECT bayi_id FROM bayiler WHERE firma_id = ? AND telefon = ?", (f, s["telefon"]), getir="bir")
+            for sira in range(int(r["n"]) + 1, int(r["n"]) + 101):
                 no = f"{on_ek}{sira:03d}"
-                try:
-                    self._calistir(
-                        "INSERT INTO siparisler (firma_id, siparis_no, gun, tarih, telefon, bayi_adi, kalemler, ara_toplam, iskonto_orani, "
-                        "iskonto, toplam, durum, sepet_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (f, no, s["gun"], s["tarih"], s["telefon"], s["bayi_adi"], json.dumps(s["kalemler"], ensure_ascii=False),
-                         s["ara_toplam"], s["iskonto_orani"], s["iskonto"], s["toplam"], s["durum"], s["sepet_hash"]))
-                except Exception as e:  # numara çakışması: sıradakini dene; hash çakışması: mükerrer
-                    eski = self._calistir("SELECT siparis_no FROM siparisler WHERE firma_id = ? AND sepet_hash = ?",
-                                          (f, s["sepet_hash"]), getir="bir")
-                    if eski:
-                        return eski["siparis_no"], False
-                    # yalnız benzersizlik çakışması yeniden denenir; "siparis" geçen başka bir hata (ör. boş toplam)
-                    # eskiden çakışma sanılıp ortak kilit tutulurken sonsuza kadar deneniyordu
-                    if "UNIQUE" not in str(e).upper() and "23505" not in str(e):
-                        raise
-                    sira += 1
-                    continue
-                # sipariş yazıldı: stok düşümü hata verirse sipariş "mükerrer" sanılmaz, yeni kayıt olarak döner
-                try:
-                    self._stok_uygula(s["kalemler"], -1)
-                except Exception as e:
-                    print(f"[depo] {no} stok düşülemedi: {type(e).__name__}", flush=True)
-                    self.log("stok_dusulemedi", {"siparis_no": no}, None, hata=f"{type(e).__name__}: {e}")
-                return no, True
-            raise RuntimeError("Sipariş numarası üretilemedi (100 deneme).")
+                yazildi = self._calistir(
+                    "INSERT INTO siparisler (firma_id, siparis_no, gun, tarih, telefon, bayi_adi, kalemler, ara_toplam, iskonto_orani, "
+                    "iskonto, toplam, durum, sepet_hash, bayi_id, surum, stok_izi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1) "
+                    "ON CONFLICT DO NOTHING RETURNING siparis_no",
+                    (f, no, s["gun"], s["tarih"], s["telefon"], s["bayi_adi"], json.dumps(s["kalemler"], ensure_ascii=False),
+                     s["ara_toplam"], s["iskonto_orani"], s["iskonto"], s["toplam"], s["durum"], s["sepet_hash"],
+                     bayi["bayi_id"] if bayi else None), getir="bir")
+                if yazildi:
+                    break
+                # numara çakışması: sıradakini dene; sepet çakışması (başka örnek aynı anda yazdı): mükerrer
+                eski = self._calistir("SELECT siparis_no FROM siparisler WHERE firma_id = ? AND sepet_hash = ?",
+                                      (f, s["sepet_hash"]), getir="bir")
+                if eski:
+                    return eski["siparis_no"], False
+            else:
+                raise RuntimeError("Sipariş numarası üretilemedi (100 deneme).")
+            # sipariş yazıldı: stok düşümü hata verirse sipariş "mükerrer" sanılmaz, yeni kayıt olarak döner
+            try:
+                with self._b.kayit_noktasi():
+                    self._stok_uygula(s["kalemler"], -1, "siparis", no)
+            except Exception as e:
+                stok_hatasi = e
+        if stok_hatasi is not None:
+            print(f"[depo] {no} stok düşülemedi: {type(stok_hatasi).__name__}", flush=True)
+            self.log("stok_dusulemedi", {"siparis_no": no}, None, hata=f"{type(stok_hatasi).__name__}: {stok_hatasi}")
+        return no, True
 
     def siparisler(self, gun: str | None = None, baslangic: str | None = None, bitis: str | None = None,
                    ara: str = "", durum: str = "", limit: int = 2000) -> list[dict]:
@@ -972,60 +1200,130 @@ class Depo:
                               tuple(p) + (limit,), getir="hepsi")
         for r in rows:
             r["kalemler"] = json.loads(r["kalemler"])
-            for k in ("ara_toplam", "iskonto_orani", "iskonto", "toplam"):
-                r[k] = float(r[k])
+            _sayilar(r, *PARALAR)
         return rows
 
     def siparis_al(self, siparis_no: str) -> dict | None:
         r = self._calistir("SELECT * FROM siparisler WHERE firma_id = ? AND siparis_no = ?", (self._f(), siparis_no), getir="bir")
         if r:
             r["kalemler"] = json.loads(r["kalemler"])
-            for k in ("ara_toplam", "iskonto_orani", "iskonto", "toplam"):
-                r[k] = float(r[k])
+            _sayilar(r, *PARALAR)
         return r
 
-    def siparis_durum_degistir(self, siparis_no: str, durum: str, yalniz_onek: str | None = None) -> str | None:
+    def _siparis_kilitle(self, siparis_no: str) -> dict | None:
+        """İşlem içinde siparişi okur; Postgres'te satır işlem bitene kadar kilitli kalır (iki sunucu örneği de sıraya girer)."""
+        r = self._calistir("SELECT * FROM siparisler WHERE firma_id = ? AND siparis_no = ?" + (" FOR UPDATE" if self.pg else ""),
+                           (self._f(), siparis_no), getir="bir")
+        if r:
+            r["kalemler"] = json.loads(r["kalemler"])
+        return r
+
+    def siparis_durum_degistir(self, siparis_no: str, durum: str, yalniz_onek: str | None = None, surum: int | None = None,
+                               kisi: Kisi | None = None, sebep: str = "") -> str | None:
         """Durumu değiştirir. İptale geçen siparişin stoğu geri eklenir, iptalden çıkanınki yeniden düşülür.
         Eski durumu döner (sipariş yoksa None). yalniz_onek verilirse durum yalnız eski durum bu önekle başlıyorsa
-        değişir (personel kararı: iki eşzamanlı karar ikisi de geçmesin); değişmediyse yine eski durum döner."""
-        f = self._f()
-        with self._kilit:
-            r = self._calistir("SELECT durum, kalemler FROM siparisler WHERE firma_id = ? AND siparis_no = ?", (f, siparis_no), getir="bir")
+        değişir (personel kararı: iki eşzamanlı karar ikisi de geçmesin); değişmediyse yine eski durum döner.
+        surum verilirse ve sipariş o günden beri değiştiyse SurumCakismasi. Durum, stok ve denetim birlikte yazılır."""
+        with self.islem():
+            r = self._siparis_kilitle(siparis_no)
             if not r:
                 return None
             eski = r["durum"]
             if yalniz_onek and not eski.startswith(yalniz_onek):
                 return eski
-            self._calistir("UPDATE siparisler SET durum = ? WHERE firma_id = ? AND siparis_no = ?", (durum, f, siparis_no))
+            if surum is not None and int(r["surum"]) != surum:
+                raise SurumCakismasi(siparis_no)
+            if durum == eski:
+                return eski
+            self._calistir("UPDATE siparisler SET durum = ?, surum = surum + 1 WHERE firma_id = ? AND siparis_no = ?",
+                           (durum, self._f(), siparis_no))
             eski_iptal, yeni_iptal = eski.startswith("iptal"), durum.startswith("iptal")
-            if yeni_iptal != eski_iptal:
-                self._stok_uygula(json.loads(r["kalemler"]), +1 if yeni_iptal else -1)
+            if yeni_iptal and not eski_iptal:
+                self._stok_geri(r, kisi)
+            elif eski_iptal and not yeni_iptal:
+                self._stok_uygula(r["kalemler"], -1, "siparis", siparis_no, kisi)
+            self.denetim(kisi, "siparis_durum", "siparis", siparis_no, {"eski": eski, "yeni": durum, **({"sebep": sebep} if sebep else {})})
             return eski
 
     def siparis_kalemleri_degistir(self, siparis_no: str, kalemler: list[dict], ara_toplam: float, iskonto: float,
-                                   toplam: float) -> None:
-        """Personel düzeltmesi: kalemleri ve tutarları yazar, miktar farkı kadar stoğu düzeltir."""
-        f = self._f()
-        with self._kilit:
-            r = self._calistir("SELECT kalemler FROM siparisler WHERE firma_id = ? AND siparis_no = ?", (f, siparis_no), getir="bir")
+                                   toplam: float, surum: int | None = None, yalniz_onek: str | None = None,
+                                   kisi: Kisi | None = None) -> bool:
+        """Personel düzeltmesi: kalemleri ve tutarları yazar, miktar farkı kadar stoğu düzeltir. Bu arada sipariş
+        değiştiyse (sürüm) ya da durumu yalniz_onek ile başlamıyorsa SurumCakismasi; hiçbir şey yazılmaz."""
+        with self.islem():
+            r = self._siparis_kilitle(siparis_no)
             if not r:
-                return
-            fark: dict[str, float] = {}
-            for k in json.loads(r["kalemler"]):
-                fark[k["kod"]] = fark.get(k["kod"], 0) - float(k["miktar"])
-            for k in kalemler:
-                fark[k["kod"]] = fark.get(k["kod"], 0) + float(k["miktar"])
-            self._calistir("UPDATE siparisler SET kalemler = ?, ara_toplam = ?, iskonto = ?, toplam = ? WHERE firma_id = ? AND siparis_no = ?",
-                           (json.dumps(kalemler, ensure_ascii=False), ara_toplam, iskonto, toplam, f, siparis_no))
-            self._stok_uygula([{"kod": kod, "miktar": fk} for kod, fk in fark.items() if fk], -1)
+                return False
+            if (surum is not None and int(r["surum"]) != surum) or (yalniz_onek and not r["durum"].startswith(yalniz_onek)):
+                raise SurumCakismasi(siparis_no)
+            eski, yeni = _miktarlar(r["kalemler"]), _miktarlar(kalemler)
+            self._calistir("UPDATE siparisler SET kalemler = ?, ara_toplam = ?, iskonto = ?, toplam = ?, surum = surum + 1 "
+                           "WHERE firma_id = ? AND siparis_no = ?",
+                           (json.dumps(kalemler, ensure_ascii=False), ara_toplam, iskonto, toplam, self._f(), siparis_no))
+            dusulen = self._stoktan_dusulen(siparis_no) if r["stok_izi"] else {}
+            for kod in sorted(eski | yeni):
+                if eski.get(kod, 0) == yeni.get(kod, 0):
+                    continue
+                # stok sipariş sırasında sıfırda kaldıysa istenenden az düşülmüştür; fark gerçekten düşülene göre alınır
+                fark = yeni.get(kod, 0) - dusulen.get(kod, eski.get(kod, 0))
+                self._stok_oynat(kod, -fark, "duzeltme", siparis_no, kisi)
+            self.denetim(kisi, "siparis_duzelt", "siparis", siparis_no,
+                         {"degisen": [{"kod": kod, "eski": eski.get(kod, 0), "yeni": yeni.get(kod, 0)}
+                                      for kod in sorted(eski | yeni) if eski.get(kod, 0) != yeni.get(kod, 0)]})
+            return True
 
-    def _stok_uygula(self, kalemler: list[dict], yon: int) -> None:
+    def siparis_notu_yaz(self, siparis_no: str, metin: str, kisi: Kisi | None = None) -> bool:
+        with self.islem():
+            r = self._calistir("UPDATE siparisler SET personel_notu = ? WHERE firma_id = ? AND siparis_no = ? RETURNING siparis_no",
+                               (metin or None, self._f(), siparis_no), getir="bir")
+            if r:
+                self.denetim(kisi, "siparis_notu", "siparis", siparis_no, {"not": metin})
+            return r is not None
+
+    # --- stok ---
+    def _stoktan_dusulen(self, siparis_no: str) -> dict[str, float]:
+        """Siparişin stoktan gerçekten düştüğü miktar (stok sıfırda kaldıysa istenenden azdır)."""
+        return {r["kod"]: -float(r["net"] or 0) for r in self._calistir(
+            "SELECT kod, SUM(degisim) AS net FROM stok_hareketleri WHERE firma_id = ? AND siparis_no = ? GROUP BY kod",
+            (self._f(), siparis_no), getir="hepsi")}
+
+    def _stok_geri(self, siparis: dict, kisi: Kisi | None) -> None:
+        """İptal: hareketi izlenen siparişte yalnız gerçekten düşülen, eski siparişte yazılı miktar geri eklenir."""
+        no = siparis["siparis_no"]
+        geri = self._stoktan_dusulen(no) if siparis["stok_izi"] else _miktarlar(siparis["kalemler"])
+        for kod in sorted(geri):
+            self._stok_oynat(kod, geri[kod], "iptal", no, kisi)
+
+    def _stok_uygula(self, kalemler: list[dict], yon: int, sebep: str = "siparis", siparis_no: str | None = None,
+                     kisi: Kisi | None = None) -> None:
         """yon=-1: stoktan düş, yon=+1: stoğa geri ekle. Stok bilgisi boş ürünlere dokunulmaz, stok eksiye inmez."""
+        # ürünler hep aynı sırayla kilitlenir: iki örnek birbirini beklerken kilitlenmesin
+        for kod, miktar in sorted(_miktarlar(kalemler).items()):
+            self._stok_oynat(kod, yon * miktar, sebep, siparis_no, kisi)
+
+    def _stok_oynat(self, kod: str, degisim: float, sebep: str, siparis_no: str | None = None, kisi: Kisi | None = None) -> None:
         f = self._f()
-        for k in kalemler:
-            self._calistir("UPDATE urunler SET stok = stok + ?, guncellendi = ? WHERE firma_id = ? AND kod = ? AND stok IS NOT NULL",
-                           (yon * float(k["miktar"]), _simdi(), f, k["kod"]))
-            self._calistir("UPDATE urunler SET stok = 0 WHERE firma_id = ? AND kod = ? AND stok < 0", (f, k["kod"]))
+        with self.islem():
+            r = self._calistir("SELECT stok FROM urunler WHERE firma_id = ? AND kod = ?" + (" FOR UPDATE" if self.pg else ""),
+                               (f, kod), getir="bir")
+            if not r or r["stok"] is None or not degisim:
+                return
+            onceki = float(r["stok"])
+            sonraki = max(0.0, round(onceki + degisim, 2))
+            self._calistir("UPDATE urunler SET stok = ?, guncellendi = ? WHERE firma_id = ? AND kod = ?", (sonraki, _simdi(), f, kod))
+            self._stok_hareketi(kod, onceki, sonraki, sebep, siparis_no, kisi)
+
+    def _stok_hareketi(self, kod: str, onceki: float | None, sonraki: float | None, sebep: str, siparis_no: str | None = None,
+                       kisi: Kisi | None = None) -> None:
+        self._calistir("INSERT INTO stok_hareketleri (firma_id, tarih, kod, onceki, sonraki, degisim, sebep, siparis_no, kisi) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (self._f(), _simdi(), kod, onceki, sonraki, round((sonraki or 0) - (onceki or 0), 2), sebep, siparis_no,
+                        (kisi or SISTEM).ad))
+
+    def stok_hareketleri(self, kod: str, limit: int = 50) -> list[dict]:
+        return [_sayilar(r, "onceki", "sonraki", "degisim") for r in self._calistir(
+            "SELECT tarih, onceki, sonraki, degisim, sebep, siparis_no, kisi FROM stok_hareketleri WHERE firma_id = ? AND kod = ? "
+            "ORDER BY id DESC LIMIT ?", (self._f(), kod, limit), getir="hepsi")]
 
     # --- stok yok talepleri ---
     def stok_yok_ekle(self, gun: str, telefon: str, bayi_adi: str, urun: dict, istenen: float, stok: float) -> None:
@@ -1066,6 +1364,26 @@ class Depo:
         r = self._calistir("UPDATE taslaklar SET durum = ?, hata = ? WHERE firma_id = ? AND id = ? RETURNING id",
                            (durum, hata, self._f(), taslak_id), getir="bir")
         return r is not None
+
+    TASLAK_TAKILMA_DK = 10   # gönderim ortasında kalan mesaj bu süreden sonra yeniden denenebilir
+
+    def taslak_sahiplen(self, taslak_id: int) -> bool:
+        """Mesajı bu istek gönderecek: koşullu tek sorgu, aynı anda basılan iki "Gönder"den yalnız biri alır."""
+        an = _simdi()
+        eski = (datetime.fromisoformat(an) - timedelta(minutes=self.TASLAK_TAKILMA_DK)).isoformat(timespec="seconds")
+        r = self._calistir("UPDATE taslaklar SET durum = 'gonderiliyor', son_deneme = ? WHERE firma_id = ? AND id = ? AND "
+                           "(durum IN ('bekliyor', 'hata', 'alici_eksik') OR (durum = 'gonderiliyor' AND COALESCE(son_deneme, tarih) < ?)) "
+                           "RETURNING id", (an, self._f(), taslak_id, eski), getir="bir")
+        return r is not None
+
+    def taslak_iptal(self, taslak_id: int) -> bool:
+        """Yalnız gönderilmemiş mesaj iptal edilir; gönderilmiş ya da şu an gönderilen mesaja dokunulmaz."""
+        r = self._calistir("UPDATE taslaklar SET durum = 'iptal' WHERE firma_id = ? AND id = ? AND durum IN ('bekliyor', 'hata', 'alici_eksik') "
+                           "RETURNING id", (self._f(), taslak_id), getir="bir")
+        return r is not None
+
+    def taslak_alici_yaz(self, taslak_id: int, alici: str) -> None:
+        self._calistir("UPDATE taslaklar SET alici = ? WHERE firma_id = ? AND id = ?", (alici, self._f(), taslak_id))
 
     def taslaklar(self, durum: str | None = None, limit: int = 100) -> list[dict]:
         if durum:
@@ -1347,6 +1665,7 @@ class Depo:
         r.pop("firma_id", None)
         r["fiyat"] = None if r["fiyat"] is None else float(r["fiyat"])
         r["stok"] = None if r["stok"] is None else float(r["stok"])
+        r["kritik_stok"] = None if r.get("kritik_stok") is None else float(r["kritik_stok"])
         r["aktif"] = bool(r["aktif"])
         return r
 
@@ -1357,21 +1676,42 @@ class Depo:
         r = self._calistir("SELECT * FROM urunler WHERE firma_id = ? AND kod = ?", (self._f(), kod), getir="bir")
         return self._urun_satiri(r) if r else None
 
-    def urun_kaydet(self, u: dict) -> bool:
-        """Ürünü ekler ya da günceller. Yeni eklendiyse True."""
+    def urun_kaydet(self, u: dict, kisi: Kisi | None = None, sebep: str = "elle") -> bool:
+        """Ürünü ekler ya da günceller. Yeni eklendiyse True. Verilmeyen grup, fiyat, stok ve kritik seviye (ör. o sütunu
+        olmayan eski Excel, fiyat yetkisi olmayan personel) kayıtlı değerini korur. Stok değişirse hareketi yazılır."""
         f = self._f()
-        with self._kilit:
-            vardi = self._calistir("SELECT 1 AS v FROM urunler WHERE firma_id = ? AND kod = ?", (f, u["kod"]), getir="bir") is not None
-            # grup verilmezse (ör. grup sütunu olmayan eski Excel) mevcut grup korunur
-            grup_guncelle = ", grup = EXCLUDED.grup" if "grup" in u else ""
+        with self.islem():
+            eski = self._calistir("SELECT stok FROM urunler WHERE firma_id = ? AND kod = ?" + (" FOR UPDATE" if self.pg else ""),
+                                  (f, u["kod"]), getir="bir")
+            korunan = "".join(f", {a} = EXCLUDED.{a}" for a in ("grup", "fiyat", "stok", "kritik_stok") if a in u)
             self._calistir(
-                "INSERT INTO urunler (firma_id, kod, ad, birim, fiyat, stok, es_anlamlilar, alternatif_kod, grup, aktif, guncellendi) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (firma_id, kod) DO UPDATE SET ad = EXCLUDED.ad, birim = EXCLUDED.birim, "
-                "fiyat = EXCLUDED.fiyat, stok = EXCLUDED.stok, es_anlamlilar = EXCLUDED.es_anlamlilar, "
-                f"alternatif_kod = EXCLUDED.alternatif_kod, aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi{grup_guncelle}",
+                "INSERT INTO urunler (firma_id, kod, ad, birim, fiyat, stok, es_anlamlilar, alternatif_kod, grup, aktif, guncellendi, "
+                "kritik_stok) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (firma_id, kod) DO UPDATE SET ad = EXCLUDED.ad, "
+                "birim = EXCLUDED.birim, es_anlamlilar = EXCLUDED.es_anlamlilar, "
+                f"alternatif_kod = EXCLUDED.alternatif_kod, aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi{korunan}",
                 (f, u["kod"], u["ad"], u["birim"], u.get("fiyat"), u.get("stok"), u.get("es_anlamlilar", ""),
-                 u.get("alternatif_kod", ""), u.get("grup", ""), 1 if u.get("aktif", True) else 0, _simdi()))
-            return not vardi
+                 u.get("alternatif_kod", ""), u.get("grup", ""), 1 if u.get("aktif", True) else 0, _simdi(), u.get("kritik_stok")))
+            onceki = None if not eski or eski["stok"] is None else float(eski["stok"])
+            if "stok" in u and u["stok"] != onceki:
+                self._stok_hareketi(u["kod"], onceki, u["stok"], sebep, kisi=kisi)
+            return eski is None
+
+    def urun_alani_yaz(self, kod: str, alan: str, deger, kisi: Kisi | None = None) -> dict | None:
+        """Tek alanı değiştirir (listede hızlı düzenleme); ürünün diğer alanlarına dokunmaz. Eski kaydı döner."""
+        if alan not in ("fiyat", "stok", "kritik_stok", "aktif"):
+            raise ValueError("geçersiz ürün alanı")
+        f = self._f()
+        with self.islem():
+            r = self._calistir("SELECT * FROM urunler WHERE firma_id = ? AND kod = ?" + (" FOR UPDATE" if self.pg else ""), (f, kod), getir="bir")
+            if not r:
+                return None
+            eski = self._urun_satiri(r)
+            self._calistir(f"UPDATE urunler SET {alan} = ?, guncellendi = ? WHERE firma_id = ? AND kod = ?",
+                           ((1 if deger else 0) if alan == "aktif" else deger, _simdi(), f, kod))
+            if alan == "stok" and deger != eski["stok"]:
+                self._stok_hareketi(kod, eski["stok"], deger, "elle", kisi=kisi)
+            self.denetim(kisi, "urun_" + alan, "urun", kod, {"eski": eski[alan], "yeni": deger})
+            return eski
 
     # --- ürün araması vektörleri ---
     def urun_vektorleri(self) -> list[dict]:
@@ -1396,14 +1736,18 @@ class Depo:
         return rows
 
     def bayi_kaydet(self, b: dict) -> bool:
+        """Bayiyi ekler ya da günceller. Kimliği (bayi_id) ilk kayıtta verilir ve bir daha değişmez."""
         f = self._f()
-        with self._kilit:
+        with self.islem():
             vardi = self._calistir("SELECT 1 AS v FROM bayiler WHERE firma_id = ? AND telefon = ?", (f, b["telefon"]), getir="bir") is not None
+            yetkili = ", yetkili = EXCLUDED.yetkili" if "yetkili" in b else ""   # sütunu olmayan eski Excel yetkiliyi silmesin
             self._calistir(
-                "INSERT INTO bayiler (firma_id, telefon, bayi_adi, iskonto_orani, aktif, guncellendi) VALUES (?, ?, ?, ?, ?, ?) "
+                "INSERT INTO bayiler (firma_id, telefon, bayi_adi, iskonto_orani, aktif, guncellendi, bayi_id, yetkili) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (firma_id, telefon) DO UPDATE SET bayi_adi = EXCLUDED.bayi_adi, iskonto_orani = EXCLUDED.iskonto_orani, "
-                "aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi",
-                (f, b["telefon"], b["bayi_adi"], b.get("iskonto_orani", 0), 1 if b.get("aktif", True) else 0, _simdi()))
+                "aktif = EXCLUDED.aktif, guncellendi = EXCLUDED.guncellendi, bayi_id = COALESCE(bayiler.bayi_id, EXCLUDED.bayi_id)" + yetkili,
+                (f, b["telefon"], b["bayi_adi"], b.get("iskonto_orani", 0), 1 if b.get("aktif", True) else 0, _simdi(),
+                 secrets.token_hex(16), b.get("yetkili", "")))
             return not vardi
 
     # --- muhasebe bağlantıları (gizli alan şifreli metin olarak gelir, burada çözülmez)
@@ -1452,7 +1796,7 @@ class Depo:
         """Yalnız demo sıfırlaması için: bu firmanın işlem kaydı dışındaki bütün verisini siler."""
         f = self._f()
         with self._kilit:
-            for t in ("siparisler", "stok_yok_talepler", "taslaklar", "konusmalar", "islenen_mesajlar",
+            for t in ("siparisler", "stok_hareketleri", "denetim_kayitlari", "stok_yok_talepler", "taslaklar", "konusmalar", "islenen_mesajlar",
                       "urunler", "bayiler", "mesaj_metinleri", "ayarlar"):
                 self._calistir(f"DELETE FROM {t} WHERE firma_id = ?", (f,))
 

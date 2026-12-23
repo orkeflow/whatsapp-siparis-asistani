@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import math
 import re
 import zipfile
 from datetime import datetime
@@ -17,9 +18,11 @@ from .katalog import telefon_normalize
 BIRIMLER = ["koli", "adet", "kg", "kasa", "paket", "çuval", "teneke", "bidon"]
 SIPARIS_DURUMLARI = {"kontrol_bekliyor": "Kontrol bekliyor", "yeni": "Yeni", "sabah_islenecek": "Sabah işlenecek", "hazirlaniyor": "Hazırlanıyor",
                      "yolda": "Yolda", "teslim": "Teslim edildi", "iptal": "İptal"}
+# siparişin olağan yolculuğu; depo personeli yalnız ileri götürür
+DURUM_SIRASI = {"yeni": 1, "sabah_islenecek": 1, "hazirlaniyor": 2, "yolda": 3, "teslim": 4}
 EXCEL_SINIRI = 5 * 1024 * 1024
 EXCEL_ACIK_SINIRI = 50 * 1024 * 1024  # dosyanın açılmış (sıkıştırılmamış) hali; şişirilmiş dosya belleği doldurmasın
-SATIR_SINIRI = 5000
+SATIR_SINIRI = 10_000
 # Bayt sınırı yetmez: openpyxl her biçim (<xf/>) için ~600, her ortak metin (<si/>) için ~90 bayt ayırır ve bu
 # bölümleri bütünüyle belleğe alır. Her bölümün etiket ("<") sayısı açılmadan önce sayılır. Gerçek 5000 satırlık
 # liste: sayfa ~260 bin, ortak metin ~180 bin, biçim birkaç yüz, diğer bölümler birkaç yüz etiket.
@@ -31,9 +34,9 @@ _SAYFA_TURU = "application/vnd.openxmlformats-officedocument.spreadsheetml.works
 _ORTAK_METIN_TURU = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
 
 URUN_SUTUNLARI = [("kod", "Kod"), ("ad", "Ürün adı"), ("grup", "Grup"), ("birim", "Birim"), ("fiyat", "Fiyat (TL)"), ("stok", "Stok"),
-                  ("es_anlamlilar", "Kısa isimler"), ("alternatif_kod", "Alternatif kod"), ("aktif", "Aktif")]
+                  ("es_anlamlilar", "Kısa isimler"), ("alternatif_kod", "Alternatif kod"), ("aktif", "Aktif"), ("kritik_stok", "Kritik stok")]
 GRUP_SINIRI = 40
-BAYI_SUTUNLARI = [("telefon", "Telefon"), ("bayi_adi", "Bayi adı"), ("iskonto_orani", "İskonto (%)"), ("aktif", "Aktif")]
+BAYI_SUTUNLARI = [("telefon", "Telefon"), ("bayi_adi", "Bayi adı"), ("iskonto_orani", "İskonto (%)"), ("aktif", "Aktif"), ("yetkili", "Yetkili")]
 
 MESAJ_ACIKLAMALARI = {
     "kayitsiz": ("Kayıtlı olmayan numaraya", ""),
@@ -86,14 +89,17 @@ class DogrulamaHatasi(Exception):
 def _sayi(x) -> float | None:
     if x is None:
         return None
-    if isinstance(x, (int, float)):
+    if isinstance(x, (int, float)) and math.isfinite(x):
         return float(x)
     s = str(x).strip().replace("TL", "").replace("%", "").replace(" ", "")
     if not s:
         return None
     if "," in s:                       # Türkçe biçim: 1.250,50
         s = s.replace(".", "").replace(",", ".")
-    return float(s)
+    v = float(s)
+    if not math.isfinite(v):           # "nan" ve "inf" sayı değildir
+        raise ValueError("sayı değil")
+    return v
 
 
 def _evet(x, varsayilan=True) -> bool:
@@ -121,7 +127,9 @@ def urun_dogrula(g: dict) -> dict:
     u["birim"] = birim_duzelt(str(g.get("birim") or ""))
     if not u["birim"]:
         h["birim"] = "Birim şunlardan biri olmalı: " + ", ".join(BIRIMLER) + "."
-    for alan, etiket in (("fiyat", "Fiyat"), ("stok", "Stok")):
+    for alan, etiket in (("fiyat", "Fiyat"), ("stok", "Stok"), ("kritik_stok", "Kritik stok")):
+        if alan == "kritik_stok" and alan not in g:
+            continue   # verilmezse kayıtlı seviye korunur
         try:
             u[alan] = _sayi(g.get(alan))
             if u[alan] is not None and (u[alan] < 0 or u[alan] > 1e9):
@@ -159,6 +167,10 @@ def bayi_dogrula(g: dict) -> dict:
             h["iskonto_orani"] = "İskonto 0 ile 100 arasında olmalı."
     except ValueError:
         h["iskonto_orani"] = "İskonto bir sayı olmalı."
+    if "yetkili" in g:   # verilmezse kayıtlı yetkili korunur
+        b["yetkili"] = " ".join(str(g.get("yetkili") or "").split())
+        if len(b["yetkili"]) > 80:
+            h["yetkili"] = "Yetkili adı en fazla 80 karakter olabilir."
     b["aktif"] = _evet(g.get("aktif"))
     if h:
         raise DogrulamaHatasi(h)
@@ -174,7 +186,7 @@ def _excel(baslik: str, sutunlar: list[tuple[str, str]], satirlar: list[list], g
     ws.append([s[1] for s in sutunlar])
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
-        c.fill = PatternFill("solid", fgColor="128C7E")
+        c.fill = PatternFill("solid", fgColor="171717")
     for r in satirlar:
         ws.append(r)
     ws.freeze_panes = "A2"
@@ -187,12 +199,12 @@ def _excel(baslik: str, sutunlar: list[tuple[str, str]], satirlar: list[list], g
 
 def urunler_excel(urunler: list[dict]) -> bytes:
     satirlar = [[u["kod"], u["ad"], u.get("grup", ""), u["birim"], u["fiyat"], u["stok"], u["es_anlamlilar"], u["alternatif_kod"],
-                 "evet" if u["aktif"] else "hayır"] for u in urunler]
+                 "evet" if u["aktif"] else "hayır", u.get("kritik_stok")] for u in urunler]
     return _excel("Urunler", URUN_SUTUNLARI, satirlar, {2: 34, 3: 18, 7: 48})
 
 
 def bayiler_excel(bayiler: list[dict]) -> bytes:
-    satirlar = [["0" + b["telefon"][2:], b["bayi_adi"], b["iskonto_orani"], "evet" if b["aktif"] else "hayır"] for b in bayiler]
+    satirlar = [["0" + b["telefon"][2:], b["bayi_adi"], b["iskonto_orani"], "evet" if b["aktif"] else "hayır", b.get("yetkili", "")] for b in bayiler]
     return _excel("Bayiler", BAYI_SUTUNLARI, satirlar, {1: 16, 2: 30})
 
 
@@ -297,6 +309,9 @@ def excel_urunleri_oku(veri: bytes, mevcut_kodlar: set[str]) -> list[dict]:
     for no, g in _excel_oku(veri, URUN_SUTUNLARI):
         try:
             u = urun_dogrula(g)
+            for alan in ("fiyat", "stok"):   # dosyada bu sütun hiç yoksa kayıtlı değer silinmez
+                if alan not in g:
+                    u.pop(alan)
             if u["kod"] in gorulen:
                 raise DogrulamaHatasi({"kod": f"{u['kod']} kodu dosyada birden fazla kez geçiyor."})
             gorulen.add(u["kod"])

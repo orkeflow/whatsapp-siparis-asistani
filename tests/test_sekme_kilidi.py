@@ -170,7 +170,7 @@ def test_bozuk_hedef_tasinmaz(sistem, kotu):
 def test_yonetici_seridi(sistem):
     _gec(sistem.yon, "b-gida")
     s = sistem.yon.get("/panel").text
-    assert "B Gıda" in s and 'id="yonetici-seridi"' in s and "firmasını yönetiyorsunuz" in s
+    assert "B Gıda" in s and 'id="yonetici-seridi"' in s and "firmasının panelini yönetiyorsunuz" in s
     assert 'id="yonetici-seridi"' not in _giris(sistem, "a-gida").get("/panel").text
 
 

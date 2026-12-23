@@ -8,10 +8,12 @@
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import hmac
 import html
 import json
+import math
 import os
 import re
 import secrets
@@ -32,9 +34,9 @@ from starlette.concurrency import run_in_threadpool
 from .akis import miktar_yaz, para
 from .ayarlar import Ayar
 from .baglam import Baglam, Baglamlar
-from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, Depo
+from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, Depo, Kisi, SurumCakismasi
 from .katalog import gelen_numara, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
-from . import hata_bildirimi, kapso, kimlik, telegram, yonetim
+from . import hata_bildirimi, kapso, kimlik, panel_uclari, raporlar, sorgular, telegram, yetki, yonetim
 from .menu import Menu
 from .eposta import Postane, giris_bilgisi_metni
 from .yonetim import DogrulamaHatasi
@@ -42,6 +44,7 @@ from .oturum import CEREZ, SURE_SN, Oturum, sekme_anahtari
 from .urun_arama import Gomucu
 from .yapay_zeka import YapayZeka
 from .kasa import Kasa
+from .mesajlasma import sade_hata
 from .mesajlasma import gelen_mesajlar, imza_dogru, kapso_gelen_mesajlar, kapso_imza_dogru
 from .teknisyen import SahipPostasi, Teknisyen, hata_kaydet
 
@@ -96,13 +99,13 @@ if COK:
     _yonetici_hesabi_kur()
 
 
-def icmal_kontrol(b: Baglam | None = None, zorla: bool = False) -> dict | None:
+def icmal_kontrol(b: Baglam | None = None, zorla: bool = False, gun: str | None = None) -> dict | None:
     """Her dakika çalışır; icmal saati geldiyse ve bugün hazırlanmadıysa icmali hazırlar.
     Sipariş olmayan gün rapor gönderilmez (panelden elle istenirse gider). b verilmezse tek firmanın bağlamı."""
     b = b or baglamlar.al(VARSAYILAN_FIRMA)
     try:
         an = b.asistan._simdi()
-        gun = an.strftime("%Y-%m-%d")
+        gun = gun or an.strftime("%Y-%m-%d")
         saat = b.katalog.ayar_degeri("icmal_saati", "18:30")
         if not zorla and (an.strftime("%H:%M") < saat or b.depo.log_var_mi("icmal", gun)):
             return None
@@ -357,6 +360,19 @@ class Erisim:
         return self.rol == "yonetici"
 
     @property
+    def personel_rolu(self) -> str:
+        """İzin tablosundaki rol (bkz. yetki.py). Tek firmalı kurulumda müşteri şifresi firma yöneticisidir."""
+        return "orkeflow" if self.orkeflow else (self.kullanici or {}).get("rol") or "firma"
+
+    @property
+    def izinler(self) -> set[str]:
+        return yetki.izinler(self.personel_rolu, (self.kullanici or {}).get("izinler"))
+
+    @property
+    def kisi(self) -> Kisi:
+        return Kisi((self.kullanici or {}).get("eposta") or yetki.rol_adi(self.personel_rolu), self.personel_rolu)
+
+    @property
     def depo(self):
         return self.baglam.depo
 
@@ -427,6 +443,25 @@ def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guven
     return Erisim("yonetici" if kul["rol"] == "orkeflow" else "musteri", baglamlar.al(firma_id), kul)
 
 
+class IzinYok(Exception):
+    pass
+
+
+@functools.lru_cache(maxsize=None)
+def izin(*adlar: str):
+    """Panel adresinin izni: Depends(izin("siparis.gor")). Birden çok yazılırsa biri yeter. Rolü yetmeyen kullanıcı 403
+    alır, hiçbir işlem yapılmaz."""
+    if not adlar or not set(adlar) <= yetki.izinler("orkeflow"):
+        raise ValueError(f"tanımsız izin: {adlar}")
+
+    def _denetle(er: Erisim = Depends(panel_yetki)) -> Erisim:
+        if not er.izinler & set(adlar):
+            raise IzinYok()
+        return er
+    _denetle.izin_adi = adlar
+    return _denetle
+
+
 def yonetici_yetki(er: Erisim = Depends(panel_yetki)) -> Erisim:
     if er.rol != "yonetici":
         raise HTTPException(403, "Bu işlem yalnız yönetici içindir.")
@@ -479,9 +514,20 @@ async def firma_secilmeli(request: Request, exc: FirmaSecilmeli):
                         status_code=409)
 
 
+@app.exception_handler(IzinYok)
+async def izin_yok(request: Request, exc: IzinYok):
+    return JSONResponse({"hata": "Bu işlem için yetkiniz yok. Firma yöneticinizden isteyebilirsiniz."}, status_code=403)
+
+
+@app.exception_handler(SurumCakismasi)
+async def surum_cakismasi(request: Request, exc: SurumCakismasi):
+    return JSONResponse({"hata": "Bu siparişi az önce başka biri değiştirdi. İşlem yapılmadı, güncel halini kontrol edin.",
+                         "guncel_degil": True}, status_code=409)
+
+
 @app.exception_handler(SekmeKilidi)
 async def sekme_kilidi(request: Request, exc: SekmeKilidi):
-    if request.url.path.endswith(".xlsx"):  # bağlantıya tıklanarak açılır, okunur bir sayfa gerekir
+    if request.url.path.endswith((".xlsx", ".pdf", ".png")):  # bağlantıya tıklanarak açılır, okunur bir sayfa gerekir
         return HTMLResponse(_bilgi_sayfasi("Dosya indirilmedi", html.escape(exc.hata)).body, status_code=exc.kod)
     return JSONResponse({"hata": exc.hata, "sekme_kilidi": True}, status_code=exc.kod)
 
@@ -1264,13 +1310,13 @@ async def test_mesaj(request: Request, er: Erisim = Depends(yonetici_yetki)):
 
 # ------------------------------------------------------------------- panel
 @app.get("/panel", response_class=HTMLResponse)
-def panel(er: Erisim = Depends(panel_yetki)):
+def panel(er: Erisim = Depends(izin("panel"))):
     if not COK:
         return _sekmeli_sayfa(PANEL_HTML)
     f = _er_firmasi(er)
     serit = ""
     if er.orkeflow:
-        serit = ('<div id="yonetici-seridi" role="status"><span>YÖNETİCİ</span> <b>' + html.escape(f["ad"]) + '</b> firmasını yönetiyorsunuz '
+        serit = ('<div id="yonetici-seridi" role="status"><p><b>' + html.escape(f["ad"]) + '</b> firmasının panelini yönetiyorsunuz.</p>'
                  '<a href="/yonetim">Firma değiştir</a></div>')
     return _sekmeli_sayfa(PANEL_HTML, f["id"], _sekme_anahtari(er.kullanici, "panel", f["id"]), serit)
 
@@ -1282,7 +1328,7 @@ def _sekmeli_sayfa(sayfa: str, firma: str = "", anahtar: str = "", serit: str = 
 
 
 @app.get("/panel/sekme")
-def panel_sekme(er: Erisim = Depends(panel_yetki)):
+def panel_sekme(er: Erisim = Depends(izin("panel"))):
     """Oturum çerezi ilk istekte gelmeyen dönüş sayfası (/baglandi) içindir."""
     if not COK:
         return {"firma": "", "anahtar": ""}
@@ -1353,44 +1399,60 @@ def _firmaya_gec(yanit: Response, request: Request, kul: dict, v: dict, f: dict)
 
 
 @app.get("/panel/veri")
-def panel_veri(er: Erisim = Depends(panel_yetki)):
-    an = er.asistan._simdi()
-    gun = an.strftime("%Y-%m-%d")
-    bugun = er.depo.siparisler(gun=gun)
-    ay = er.depo.siparisler(baslangic=an.strftime("%Y-%m-01"))
-    bayi_toplam: dict[str, dict] = {}
-    for s in ay:
-        if s["durum"].startswith("iptal"):
-            continue
-        b = bayi_toplam.setdefault(s["bayi_adi"], {"bayi": s["bayi_adi"], "bugun_adet": 0, "bugun_tutar": 0.0, "ay_adet": 0, "ay_tutar": 0.0})
-        b["ay_adet"] += 1; b["ay_tutar"] += s["toplam"]
-        if s["gun"] == gun:
-            b["bugun_adet"] += 1; b["bugun_tutar"] += s["toplam"]
-    stok_yok = er.depo.stok_yok_talepler(gun)
-    bekleyen = []
-    for k in er.depo.bekleyen_konusmalar():
-        bayi = er.katalog.bayi(k["telefon"]) or {"bayi_adi": "?"}
-        bekleyen.append({"telefon": k["telefon"], "bayi": bayi["bayi_adi"], "durum": k["durum"], "guncellendi": k["guncellendi"],
-                         "kalem_sayisi": len(k["veri"].get("sepet", [])), "soru_sayisi": len(k["veri"].get("sorular", []))})
+def panel_veri(er: Erisim = Depends(izin("panel"))):
+    """Panelin çerçevesi: kim, hangi firma, izinler, menü işaretleri ve bildirimler. Ekran bunu düzenli aralıkla yeniler.
+    Ham teknik hata dönmez; onlar kayıtta durur, teknisyen ve Orkeflow yönetim ekranı görür."""
+    an, izinler = er.asistan._simdi(), er.izinler
+    f = _er_firmasi(er) if COK else {}
+    abonelik = _abonelik(f) if COK else None
+    onay = raporlar.Raporlar(er.depo).onay_bekleyen() if "siparis.gor" in izinler else {"adet": 0}
+    mesaj = sorgular.mesaj_sayimlari(er.depo) if "mesaj" in izinler else {}
+    uyarilar = _uyarilar(er) if "ayarlar" in izinler else []
+    cevap = _hata_cevabi(er)
     return {
-        "rol": er.rol, "firma": er.katalog.ayar_degeri("firma_adi", "Sipariş Paneli"),
-        "zaman": an.strftime("%d.%m.%Y %H:%M"), "mesai": er.asistan.mesai_icinde(an), "gonderim_modu": er.postaci.mod(),
-        "whatsapp": er.postaci.gonderici is not None, "katalog": er.katalog.kaynak,
+        "rol": er.rol, "personel_rolu": er.personel_rolu, "rol_adi": yetki.rol_adi(er.personel_rolu), "izinler": sorted(izinler),
+        "firma": er.katalog.ayar_degeri("firma_adi", "Sipariş Paneli"),
+        "zaman": an.strftime("%d.%m.%Y %H:%M"), "bugun": an.strftime("%Y-%m-%d"), "mesai": er.asistan.mesai_icinde(an),
+        "gonderim_modu": er.postaci.mod(), "mesaj_hatti": er.postaci.gonderici is not None,
         # çok firmalı: Orkeflow yöneticisi bir firmanın panelindeyken üstte uyarı ve Firmalar bağlantısı görünür
         "cok_firma": COK, "yonetim": er.orkeflow, "kullanici": (er.kullanici or {}).get("eposta", ""),
-        "abonelik": _abonelik(_er_firmasi(er)) if COK else None,
-        "whatsapp_hat": _whatsapp_durumu(_er_firmasi(er)) if COK else None,
-        "kanal": (_er_firmasi(er).get("kanal") or "telegram") if COK else "whatsapp",
-        "telegram_hat": _telegram_durumu(_er_firmasi(er)) if COK else None,
-        "ozet": {"siparis": len(bugun), "tutar": round(sum(s["toplam"] for s in bugun if not s["durum"].startswith("iptal")), 2),
-                 "bekleyen": len(bekleyen), "stok_yok": len(stok_yok)},
-        "siparisler": bugun, "bekleyen": bekleyen, "stok_yok": stok_yok,
-        "bayiler": sorted(bayi_toplam.values(), key=lambda b: -b["ay_tutar"]),
-        "taslaklar": er.depo.taslaklar("bekliyor") + er.depo.taslaklar("hata", 20) + er.depo.taslaklar("alici_eksik", 20),
-        "hatalar": er.depo.son_hatalar(10),
-        "uyarilar": _uyarilar(er),
-        "hata_cevabi": _hata_cevabi(er),
+        "kullanici_adi": (er.kullanici or {}).get("ad", ""),
+        "abonelik": abonelik, "kanal": (f.get("kanal") or "telegram") if COK else "whatsapp",
+        "whatsapp_hat": {a: v for a, v in _whatsapp_durumu(f).items() if a != "waba"} if COK and "telegram" in izinler else None,
+        "rozet": {"onay": onay["adet"], "mesaj": mesaj.get("bekleyen", 0) + mesaj.get("basarisiz", 0), "destek": cevap},
+        "kurulum_tamam": er.katalog.ayar_degeri("kurulum_tamam", "") == "evet",
+        "uyarilar": uyarilar, "bildirimler": _bildirimler(er, onay, mesaj, uyarilar, cevap, abonelik),
+        "hata_cevabi": cevap, "durumlar": yonetim.SIPARIS_DURUMLARI, "birimler": yonetim.BIRIMLER,
     }
+
+
+def _bildirimler(er: Erisim, onay: dict, mesaj: dict, uyarilar: list[dict], cevap: int, abonelik: dict | None) -> list[dict]:
+    """Bildirim merkezi: şu an ilgilenilmesi gerekenler. Her satır kaydın kendisinden hesaplanır, düzelince kalkar."""
+    b = []
+    if abonelik and abonelik["kalan_gun"] is not None and abonelik["kalan_gun"] < 3:
+        ne = "Deneme süreniz" if abonelik["plan"] == "deneme" else "Aboneliğiniz"
+        b.append({"tur": "abonelik", "onem": "hata" if not abonelik["aktif"] else "uyari", "hedef": "destek",
+                  "baslik": f"{ne} {'doldu' if not abonelik['aktif'] else 'bitiyor'}",
+                  "metin": f"Bitiş: {_tarih_tr(abonelik['bitis'])}. Devam etmek için Orkeflow ile iletişime geçin."})
+    if onay["adet"] and "siparis.karar" in er.izinler:
+        b.append({"tur": "onay", "onem": "uyari", "hedef": "onay", "baslik": f"{onay['adet']} sipariş onayınızı bekliyor",
+                  "metin": f"En eskisi {onay['en_eski'][8:10]}.{onay['en_eski'][5:7]}.{onay['en_eski'][:4]} {onay['en_eski'][11:16]}"})
+    if mesaj.get("bekleyen"):
+        b.append({"tur": "mesaj", "onem": "bilgi", "hedef": "mesajlar", "baslik": f"{mesaj['bekleyen']} mesaj gönderim onayı bekliyor", "metin": ""})
+    if mesaj.get("basarisiz"):
+        b.append({"tur": "mesaj_hata", "onem": "hata", "hedef": "mesajlar/basarisiz", "baslik": f"{mesaj['basarisiz']} mesaj gönderilemedi", "metin": ""})
+    if "urun.gor" in er.izinler:
+        u = sorgular.urun_sayimlari(er.depo)
+        for ad, yazi in (("tukenen", "ürünün stoğu tükendi"), ("kritik", "ürün kritik stok seviyesinde")):
+            if u[ad]:
+                b.append({"tur": "stok", "onem": "uyari", "hedef": f"urunler/{ad}", "baslik": f"{u[ad]} {yazi}", "metin": ""})
+    if cevap:
+        b.append({"tur": "destek", "onem": "bilgi", "hedef": "destek", "baslik": "Destek talebinize cevap geldi", "metin": ""})
+    hedefler = {"urunler": "urunler", "firma": "ayarlar", "whatsapp": "telegram", "taslaklar": "mesajlar"}
+    b += [{"tur": u["tur"], "onem": "uyari", "hedef": hedefler.get(u.get("yer") or u.get("duzeltme_yeri") or "", "ayarlar"),
+           "baslik": u.get("baslik") or "Tamamlanması gereken bir ayar var", "metin": u["aciklama"]}
+          for u in uyarilar if u["tur"] not in ("pencere_kapali", "bekleyen_taslak")]
+    return b
 
 
 def _hata_cevabi(er: Erisim) -> int:
@@ -1468,27 +1530,34 @@ def firma_dogrula(g: dict) -> tuple[dict, dict]:
 
 
 @app.get("/panel/firma")
-def firma_getir(er: Erisim = Depends(panel_yetki)):
+def firma_getir(er: Erisim = Depends(izin("ayarlar"))):
     return _firma_bilgisi(er)
 
 
 @app.post("/panel/firma")
-async def firma_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
+async def firma_kaydet(request: Request, er: Erisim = Depends(izin("ayarlar"))):
     try:
         gelen = await request.json()
     except ValueError:
         return JSONResponse({"hatalar": {"genel": "Form okunamadı."}}, status_code=400)
-    temiz, hatalar = firma_dogrula(gelen if isinstance(gelen, dict) else {})
+    gelen = gelen if isinstance(gelen, dict) else {}
+    eski = _firma_bilgisi(er)
+    kismi = bool(gelen.get("kismi"))   # Ayarlar ekranında her sekme yalnız kendi alanlarını gönderir, öbürlerine dokunulmaz
+    temiz, hatalar = firma_dogrula({**eski, **gelen} if kismi else gelen)
+    tamam = not hatalar
+    if kismi:
+        temiz, hatalar = ({a: v for a, v in x.items() if a in gelen} for x in (temiz, hatalar))
     if hatalar:
         return JSONResponse({"hatalar": hatalar}, status_code=422)
-    eski = _firma_bilgisi(er)
     try:
-        er.katalog.ayarlari_kaydet({**temiz, "kurulum_tamam": "evet"})
+        er.katalog.ayarlari_kaydet({**temiz, **({"kurulum_tamam": "evet"} if tamam else {})})
     except Exception as e:
         er.depo.log("firma_bilgisi", {"rol": er.rol}, None, hata=f"{type(e).__name__}: {e}")
         return JSONResponse({"hatalar": {"genel": "Bilgiler kaydedilemedi, lütfen biraz sonra tekrar deneyin."}}, status_code=502)
     degisen = {k: v for k, v in temiz.items() if str(eski.get(k, "")) != v}
     er.depo.log("firma_bilgisi", {"rol": er.rol}, degisen)
+    if degisen:
+        er.depo.denetim(er.kisi, "ayar_kaydet", "ayar", None, degisen)
     return _firma_bilgisi(er)
 
 
@@ -1503,7 +1572,7 @@ def _cok_firma_gerekli() -> None:
 
 
 @app.get("/panel/kanal")
-def panel_kanal(er: Erisim = Depends(panel_yetki)):
+def panel_kanal(er: Erisim = Depends(izin("telegram"))):
     """Firma panelindeki mesaj hattı kutusu: kanal ve botun durumu."""
     _cok_firma_gerekli()
     f = _er_firmasi(er)
@@ -1511,13 +1580,13 @@ def panel_kanal(er: Erisim = Depends(panel_yetki)):
 
 
 @app.get("/panel/whatsapp")
-def whatsapp_durumu(er: Erisim = Depends(panel_yetki)):
+def whatsapp_durumu(er: Erisim = Depends(izin("telegram"))):
     _cok_firma_gerekli()
     return _whatsapp_durumu(_er_firmasi(er))
 
 
 @app.post("/panel/whatsapp/baglanti-linki")
-def whatsapp_baglanti_linki(request: Request, er: Erisim = Depends(panel_yetki)):
+def whatsapp_baglanti_linki(request: Request, er: Erisim = Depends(izin("telegram"))):
     """Firma her zaman oturumdan gelir. Numarası bağlı firmada (test firması dahil) link üretilmez."""
     _cok_firma_gerekli()
     f = _er_firmasi(er)
@@ -1547,7 +1616,7 @@ def whatsapp_baglanti_linki(request: Request, er: Erisim = Depends(panel_yetki))
 
 
 @app.post("/panel/whatsapp/kontrol")
-async def whatsapp_kontrol(request: Request, er: Erisim = Depends(panel_yetki)):
+async def whatsapp_kontrol(request: Request, er: Erisim = Depends(izin("telegram"))):
     _cok_firma_gerekli()
     f = _er_firmasi(er)
     try:
@@ -1560,53 +1629,112 @@ async def whatsapp_kontrol(request: Request, er: Erisim = Depends(panel_yetki)):
 
 
 @app.post("/panel/taslak/{taslak_id}/gonder")
-def taslak_gonder(taslak_id: int, er: Erisim = Depends(panel_yetki)):
+def taslak_gonder(taslak_id: int, er: Erisim = Depends(izin("mesaj"))):
     sonuc = er.postaci.taslak_gonder(taslak_id)
     if sonuc.get("durum") == "bulunamadi":
         return JSONResponse({"hata": "Mesaj bulunamadı."}, status_code=404)
-    return sonuc
+    if sonuc.get("durum") in ("gonderiliyor", "iptal"):
+        return JSONResponse({"id": taslak_id, "durum": sonuc["durum"], "hata": "Bu mesaj şu an gönderiliyor." if sonuc["durum"] == "gonderiliyor"
+                             else "Bu mesaj iptal edilmiş, gönderilemez."}, status_code=409)
+    if not sonuc.get("zaten"):
+        er.depo.denetim(er.kisi, "mesaj_gonder", "mesaj", taslak_id, {"sonuc": sonuc["durum"]})
+    return {**sonuc, "hata": sade_hata(sonuc["hata"])} if sonuc.get("hata") else sonuc
 
 
 @app.post("/panel/taslak/{taslak_id}/iptal")
-def taslak_iptal(taslak_id: int, er: Erisim = Depends(panel_yetki)):
-    if not er.depo.taslak_guncelle(taslak_id, "iptal"):
-        return JSONResponse({"hata": "Mesaj bulunamadı."}, status_code=404)
+def taslak_iptal(taslak_id: int, er: Erisim = Depends(izin("mesaj"))):
+    if not er.depo.taslak_iptal(taslak_id):
+        t = er.depo.taslak_al(taslak_id)
+        if not t:
+            return JSONResponse({"hata": "Mesaj bulunamadı."}, status_code=404)
+        if t["durum"] != "iptal":
+            return JSONResponse({"hata": "Bu mesaj gönderildi ya da şu an gönderiliyor, iptal edilemez.", "durum": t["durum"]}, status_code=409)
+        return {"id": taslak_id, "durum": "iptal"}
+    er.depo.denetim(er.kisi, "mesaj_iptal", "mesaj", taslak_id)
     return {"id": taslak_id, "durum": "iptal"}
 
 
+_icmal_gonderimleri: dict[str, float] = {}
+_ICMAL_KILIDI = threading.Lock()
+
+
 @app.post("/panel/icmal")
-def icmal_simdi(er: Erisim = Depends(panel_yetki)):
-    return icmal_kontrol(er.baglam, zorla=True) or {"hata": "icmal hazırlanamadı"}
+async def icmal_simdi(request: Request, er: Erisim = Depends(izin("icmal.gonder"))):
+    """Gün sonu raporunu GÖNDERİR. Önizleme için /panel/icmal/onizleme kullanılır; o hiçbir şey göndermez."""
+    try:
+        g = await request.json()
+    except ValueError:
+        g = {}
+    try:
+        gun = panel_uclari.gun_oku((g if isinstance(g, dict) else {}).get("gun"), er.asistan._simdi())
+    except DogrulamaHatasi as e:
+        return _dogrulama_cevabi(e)
+    anahtar = f"{er.depo.firma_id}:{gun}"
+    with _ICMAL_KILIDI:   # çift basış aynı raporu iki kez göndermesin
+        if time.time() - _icmal_gonderimleri.get(anahtar, 0) < 60:
+            return JSONResponse({"hata": "Bu rapor az önce gönderildi. Yeniden göndermek için bir dakika bekleyin."}, status_code=409)
+        _icmal_gonderimleri[anahtar] = time.time()
+    r = await run_in_threadpool(icmal_kontrol, er.baglam, True, gun)
+    if not r:
+        _icmal_gonderimleri.pop(anahtar, None)
+        return JSONResponse({"hata": "Rapor hazırlanamadı. Kaydettik, ekibimiz inceleyecek."}, status_code=502)
+    er.depo.denetim(er.kisi, "icmal_gonder", "rapor", gun, {"sonuc": [x.get("durum") for x in r["sonuc"]]})
+    return {**r, "sonuc": [{**x, "hata": sade_hata(x["hata"])} if x.get("hata") else x for x in r["sonuc"]]}
 
 
 @app.post("/panel/yenile")
-def katalog_yenile(er: Erisim = Depends(panel_yetki)):
+def katalog_yenile(er: Erisim = Depends(izin("ayarlar"))):
     v = er.katalog.veri(zorla=True)
     return {"urun": len(v["urunler"]), "bayi": len(v["bayiler"]), "mesaj": len(v["mesajlar"])}
 
 
 @app.post("/panel/siparis/{siparis_no}/durum")
-async def siparis_durum(siparis_no: str, request: Request, er: Erisim = Depends(panel_yetki)):
-    v = await request.json()
-    durum = str(v.get("durum", ""))
-    if durum not in yonetim.SIPARIS_DURUMLARI:
+async def siparis_durum(siparis_no: str, request: Request, er: Erisim = Depends(izin("siparis.ilerlet"))):
+    """Onaylanmış siparişin yolculuğu: Hazırlanıyor → Yolda → Teslim. Personel onayı bekleyen sipariş buradan geçemez,
+    kararı yalnız /karar verir (bayiye haber de oradan gider). İptal sebep ve sipariş yetkisi ister."""
+    v = await _govde_ya_bos(request)
+    durum, sebep, surum = str(v.get("durum", "")), " ".join(str(v.get("sebep") or "").split()), _surum(v)
+    if durum not in yonetim.SIPARIS_DURUMLARI or durum == "kontrol_bekliyor":
         return JSONResponse({"hata": "Geçersiz durum."}, status_code=422)
-    eski = er.depo.siparis_durum_degistir(siparis_no, durum)
-    if eski is None:
+    s = er.depo.siparis_al(siparis_no)
+    if not s:
         return JSONResponse({"hata": "Sipariş bulunamadı."}, status_code=404)
+    if s["durum"].startswith("kontrol_bekliyor"):
+        return JSONResponse({"hata": "Bu sipariş personel onayı bekliyor. Önce Onay Merkezi'nden onaylayın ya da reddedin."}, status_code=409)
+    eski = s["durum"].removesuffix("_fiyat_eksik")
+    karar_yetkisi = "siparis.karar" in er.izinler
+    ileri = yonetim.DURUM_SIRASI.get(durum, 0) > yonetim.DURUM_SIRASI.get(eski, 0) > 0
+    if not karar_yetkisi and not ileri:
+        return JSONResponse({"hata": "Siparişi yalnız ileri taşıyabilirsiniz. İptal ve geri alma için sipariş yetkisi gerekir."}, status_code=403)
+    if durum == "iptal" and not 3 <= len(sebep) <= 300:
+        return JSONResponse({"hata": "İptal sebebini yazın (en az 3 karakter)."}, status_code=422)
+    # okunan sürüm her zaman denetlenir: iki kişi aynı anda değiştirirse ikincisi uyarılır
+    er.depo.siparis_durum_degistir(siparis_no, durum, surum=s["surum"] if surum is None else surum, kisi=er.kisi, sebep=sebep)
     er.katalog.yenile()  # iptalde stok geri eklenir
-    er.depo.log("siparis_durum", {"siparis_no": siparis_no, "rol": er.rol}, {"eski": eski, "yeni": durum})
+    er.depo.log("siparis_durum", {"siparis_no": siparis_no, "rol": er.rol}, {"eski": s["durum"], "yeni": durum})
     return {"siparis_no": siparis_no, "durum": durum}
 
 
-@app.post("/panel/siparis/{siparis_no}/duzelt")
-async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends(panel_yetki)):
-    """Personel kontrol bekleyen siparişte miktar düzeltir (0 kalemi çıkarır). Tutarlar ve stok yeniden hesaplanır;
-    eski miktar kalemde personel_duzeltti olarak kalır, onay mesajında bayiye gösterilir."""
+def _surum(v: dict) -> int | None:
+    try:
+        return int(v["surum"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+async def _govde_ya_bos(request: Request) -> dict:
     try:
         v = await request.json()
     except ValueError:
         v = {}
+    return v if isinstance(v, dict) else {}
+
+
+@app.post("/panel/siparis/{siparis_no}/duzelt")
+async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends(izin("siparis.karar"))):
+    """Personel kontrol bekleyen siparişte miktar düzeltir (0 kalemi çıkarır). Tutarlar ve stok yeniden hesaplanır;
+    eski miktar kalemde personel_duzeltti olarak kalır, onay mesajında bayiye gösterilir."""
+    v = await _govde_ya_bos(request)
     s = er.depo.siparis_al(siparis_no)
     if not s:
         return JSONResponse({"hata": "Sipariş bulunamadı."}, status_code=404)
@@ -1618,6 +1746,8 @@ async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends
             istenen[str(k["kod"])] = float(str(k["miktar"]).replace(",", "."))
         except (KeyError, TypeError, ValueError):
             return JSONResponse({"hata": "Miktarlar rakam olmalı."}, status_code=422)
+        if not math.isfinite(istenen[str(k["kod"])]):
+            return JSONResponse({"hata": "Miktarlar rakam olmalı."}, status_code=422)
     eski = {k["kod"]: k for k in s["kalemler"]}
     if set(istenen) - set(eski):
         return JSONResponse({"hata": "Siparişte olmayan bir ürün gönderildi."}, status_code=422)
@@ -1628,7 +1758,7 @@ async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends
             return JSONResponse({"hata": f"{k['ad']}: geçersiz miktar."}, status_code=422)
         if miktar == 0:
             continue
-        urun = er.katalog.urun(kod)
+        urun = er.depo.urun_al(kod)
         artis = miktar - float(k["miktar"])
         if urun and urun.get("stok") is not None and artis > urun["stok"]:
             return JSONResponse({"hata": f"{k['ad']}: stokta yalnız {miktar_yaz(urun['stok'])} {k['birim']} daha var."}, status_code=422)
@@ -1644,7 +1774,9 @@ async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends
     if not yeni:
         return JSONResponse({"hata": "Bütün kalemler çıkarılamaz; siparişi iptal etmek için Reddet'i kullanın."}, status_code=422)
     iskonto = round(ara * float(s["iskonto_orani"]) / 100, 2)
-    er.depo.siparis_kalemleri_degistir(siparis_no, yeni, round(ara, 2), iskonto, round(ara - iskonto, 2))
+    surum = _surum(v)
+    er.depo.siparis_kalemleri_degistir(siparis_no, yeni, round(ara, 2), iskonto, round(ara - iskonto, 2),
+                                       surum=s["surum"] if surum is None else surum, yalniz_onek="kontrol_bekliyor", kisi=er.kisi)
     er.katalog.yenile()
     er.depo.log("siparis_duzelt", {"siparis_no": siparis_no, "rol": er.rol},
              {"eski": {kod: k["miktar"] for kod, k in eski.items()}, "yeni": {k["kod"]: k["miktar"] for k in yeni}})
@@ -1652,25 +1784,23 @@ async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends
 
 
 @app.post("/panel/siparis/{siparis_no}/karar")
-async def siparis_karar(siparis_no: str, request: Request, er: Erisim = Depends(panel_yetki)):
+async def siparis_karar(siparis_no: str, request: Request, er: Erisim = Depends(izin("siparis.karar"))):
     """Personel kontrolü: kontrol bekleyen siparişi onaylar (hazırlanıyor) ya da sebeple reddeder (iptal, stok geri).
     Sonuç bayiye WhatsApp'tan doğrudan gider."""
-    try:
-        v = await request.json()
-    except ValueError:
-        v = {}
+    v = await _govde_ya_bos(request)
     karar, sebep = str(v.get("karar", "")), " ".join(str(v.get("sebep", "")).split())
     if karar not in ("onay", "ret"):
         return JSONResponse({"hata": "Geçersiz karar."}, status_code=422)
     if karar == "ret" and not 3 <= len(sebep) <= 300:
         return JSONResponse({"hata": "Ret sebebini yazın (en az 3 karakter)."}, status_code=422)
-    sonuc, hata, kod = _karar_ver(er.depo, er.katalog, er.postaci, siparis_no, karar, sebep, er.rol)
+    sonuc, hata, kod = _karar_ver(er.depo, er.katalog, er.postaci, siparis_no, karar, sebep, er.rol, er.kisi, _surum(v))
     if hata:
         return JSONResponse({"hata": hata}, status_code=kod)
     return sonuc
 
 
-def _karar_ver(depo, katalog, postaci, siparis_no: str, karar: str, sebep: str, kim: str) -> tuple[dict | None, str | None, int]:
+def _karar_ver(depo, katalog, postaci, siparis_no: str, karar: str, sebep: str, kim: str, kisi: Kisi | None = None,
+               surum: int | None = None) -> tuple[dict | None, str | None, int]:
     """Personel kararı (panelden ya da Telegram bildirimindeki düğmeden): (sonuç, hata, http kodu)."""
     s = depo.siparis_al(siparis_no)
     if not s:
@@ -1678,9 +1808,11 @@ def _karar_ver(depo, katalog, postaci, siparis_no: str, karar: str, sebep: str, 
     if not s["durum"].startswith("kontrol_bekliyor"):
         return None, "Bu sipariş kontrol beklemiyor, karar zaten verilmiş.", 409
     # kontrol + değişiklik tek kilit altında: aynı anda basılan iki karar (Onayla + Reddet) ikisi de uygulanmaz
-    eski = depo.siparis_durum_degistir(siparis_no, "hazirlaniyor" if karar == "onay" else "iptal", yalniz_onek="kontrol_bekliyor")
+    eski = depo.siparis_durum_degistir(siparis_no, "hazirlaniyor" if karar == "onay" else "iptal", yalniz_onek="kontrol_bekliyor",
+                                        surum=surum, kisi=kisi or Kisi("Telegram (rapor kişisi)", "telegram"), sebep=sebep)
     if not eski or not eski.startswith("kontrol_bekliyor"):
         return None, "Bu sipariş kontrol beklemiyor, karar zaten verilmiş.", 409
+    s = depo.siparis_al(siparis_no) or s   # karar anındaki son hal: araya giren düzeltme bayiye giden mesajda da görünsün
     katalog.yenile()  # retde stok geri eklenir
     if karar == "onay":
         kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" + (
@@ -1729,26 +1861,36 @@ async def _govde(request: Request) -> dict:
     return v
 
 
+def _siparis_filtresi(request: Request) -> dict:
+    q = request.query_params
+    f = {a: q.get(a, "")[:80] for a in ("ara", "no", "bayi", "telefon", "bas", "bit", "durum", "bayi_id")}
+    return f | {a: q.get(a) in ("1", "evet", "true") for a in ("olagan", "fiyat_eksik", "stok_sorunu", "kontrol", "gecerli")}
+
+
 @app.get("/panel/siparisler")
-def siparis_ara(bas: str = "", bit: str = "", ara: str = "", durum: str = "", er: Erisim = Depends(panel_yetki)):
-    liste = er.depo.siparisler(baslangic=bas[:10] or None, bitis=bit[:10] or None, ara=ara[:60], durum=durum[:30], limit=1000)
-    return {"siparisler": liste, "toplam": round(sum(s["toplam"] for s in liste if not s["durum"].startswith("iptal")), 2),
-            "durumlar": yonetim.SIPARIS_DURUMLARI}
+def siparis_ara(request: Request, sayfa: int = 1, boyut: int = sorgular.SAYFA_BOYU, sirala: str = "tarih", artan: bool = False,
+                er: Erisim = Depends(izin("siparis.gor"))):
+    v = sorgular.siparis_listesi(er.depo, _siparis_filtresi(request), sayfa, boyut, sirala, artan)
+    return {**v, "toplam": v["tutar"], "durumlar": yonetim.SIPARIS_DURUMLARI}
 
 
 @app.get("/panel/siparisler.xlsx")
-def siparis_excel(bas: str = "", bit: str = "", ara: str = "", durum: str = "", er: Erisim = Depends(panel_yetki)):
-    liste = er.depo.siparisler(baslangic=bas[:10] or None, bitis=bit[:10] or None, ara=ara[:60], durum=durum[:30], limit=20000)
+def siparis_excel(request: Request, er: Erisim = Depends(izin("siparis.gor"))):
+    kosul, p = sorgular.siparis_kosulu(er.depo._f(), _siparis_filtresi(request))
+    liste = [sorgular.siparis_satiri(r) for r in er.depo._calistir(
+        f"SELECT s.* FROM siparisler s WHERE {kosul} ORDER BY s.tarih DESC LIMIT 20000", tuple(p), getir="hepsi")]
     return _xlsx(yonetim.siparisler_excel(liste), yonetim.dosya_adi("siparisler"))
 
 
 @app.get("/panel/urunler")
-def urun_listesi(er: Erisim = Depends(panel_yetki)):
-    return {"urunler": er.depo.urunler(), "birimler": yonetim.BIRIMLER}
+def urun_listesi(sayfa: int = 1, boyut: int = sorgular.SAYFA_BOYU, ara: str = "", grup: str = "", durum: str = "", sirala: str = "ad",
+                 artan: bool = True, er: Erisim = Depends(izin("urun.gor"))):
+    return {**sorgular.urun_listesi(er.depo, {"ara": ara, "grup": grup, "durum": durum}, sayfa, boyut, sirala, artan),
+            "sayimlar": sorgular.urun_sayimlari(er.depo), "gruplar": sorgular.urun_gruplari(er.depo), "birimler": yonetim.BIRIMLER}
 
 
 @app.post("/panel/urunler")
-async def urun_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
+async def urun_kaydet(request: Request, er: Erisim = Depends(izin("urun.duzenle"))):
     """Ekleme ve düzenleme. Düzenlemede 'eski_kod' gelirse kod değiştirilemez (siparişlerle bağı korunur)."""
     try:
         g = await _govde(request)
@@ -1760,16 +1902,39 @@ async def urun_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
             raise DogrulamaHatasi({"kod": f"{u['kod']} kodlu bir ürün zaten var."})
         if u["alternatif_kod"] and not er.depo.urun_al(u["alternatif_kod"]):
             raise DogrulamaHatasi({"alternatif_kod": f"{u['alternatif_kod']} kodlu ürün yok."})
+        _fiyat_yetkisi(er, g, u, er.depo.urun_al(u["kod"]))
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    yeni = er.depo.urun_kaydet(u)
+    # form açıkken sipariş stoktan düşmüş olabilir: kullanıcı stoğa dokunmadıysa güncel stok korunur
+    if eski_kod and "onceki_stok" in g and _ayni_sayi(g.get("onceki_stok"), u["stok"]):
+        u.pop("stok")
+    with er.depo.islem():
+        yeni = er.depo.urun_kaydet(u, er.kisi)
+        er.depo.denetim(er.kisi, "urun_ekle" if yeni else "urun_duzenle", "urun", u["kod"], {a: u[a] for a in ("ad", "fiyat", "stok", "aktif") if a in u})
     er.katalog.yenile()
     er.depo.log("urun_kaydet", {"rol": er.rol, "kod": u["kod"]}, "eklendi" if yeni else "guncellendi")
     return er.depo.urun_al(u["kod"])
 
 
+def _ayni_sayi(a, b) -> bool:
+    try:
+        return yonetim._sayi(a) == b
+    except ValueError:
+        return False
+
+
+def _fiyat_yetkisi(er: Erisim, g: dict, u: dict, mevcut: dict | None) -> None:
+    """Fiyat yetkisi olmayan personel (depo) kayıtlı fiyatı değiştiremez, yeni ürüne fiyat yazamaz. Aynı fiyatı geri
+    göndermek (form ya da indirilen Excel) serbesttir; fiyat hiç yazılmaz, kayıtlı hali korunur."""
+    if "urun.fiyat" in er.izinler or "fiyat" not in u:
+        return
+    if "fiyat" in g and u["fiyat"] != (mevcut or {}).get("fiyat"):
+        raise DogrulamaHatasi({"fiyat": f"{u['kod']}: satış fiyatını değiştirme yetkiniz yok. Fiyatı firma yöneticisi değiştirir."})
+    u.pop("fiyat")
+
+
 @app.post("/panel/urunler/{kod}/hizli")
-async def urun_hizli(kod: str, request: Request, er: Erisim = Depends(panel_yetki)):
+async def urun_hizli(kod: str, request: Request, er: Erisim = Depends(izin("urun.duzenle"))):
     """Listede fiyat ya da stoğu tek alan olarak değiştirir."""
     u = er.depo.urun_al(kod)
     if not u:
@@ -1777,43 +1942,67 @@ async def urun_hizli(kod: str, request: Request, er: Erisim = Depends(panel_yetk
     try:
         g = await _govde(request)
         alan = g.get("alan")
-        if alan not in ("fiyat", "stok", "aktif"):
+        if alan not in ("fiyat", "stok", "kritik_stok", "aktif"):
             raise DogrulamaHatasi({"alan": "Geçersiz alan."})
+        if alan == "fiyat" and "urun.fiyat" not in er.izinler:
+            return JSONResponse({"hata": "Satış fiyatını değiştirme yetkiniz yok."}, status_code=403)
         yeni = yonetim.urun_dogrula({**u, alan: g.get("deger")})
+        if alan in ("fiyat", "stok") and "onceki" in g and not _ayni_sayi(g["onceki"], u[alan]):
+            return JSONResponse({"hata": f"{u['ad']}: değer siz yazarken değişti (şimdi {'boş' if u[alan] is None else para(u[alan])}). "
+                                         "Kontrol edip yeniden kaydedin.", "urun": u}, status_code=409)
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    er.depo.urun_kaydet(yeni)
+    er.depo.urun_alani_yaz(kod, alan, yeni[alan], er.kisi)
     er.katalog.yenile()
     er.depo.log("urun_hizli", {"rol": er.rol, "kod": kod, "alan": alan}, {"eski": u[alan], "yeni": yeni[alan]})
     return er.depo.urun_al(kod)
 
 
 @app.get("/panel/urunler.xlsx")
-def urun_excel(er: Erisim = Depends(panel_yetki)):
+def urun_excel(er: Erisim = Depends(izin("urun.gor"))):
     return _xlsx(yonetim.urunler_excel(er.depo.urunler()), yonetim.dosya_adi("urunler"))
 
 
+def _toplu_kaydet(er: Erisim, satirlar: list[dict], kaydet, islem: str, tur: str) -> int:
+    """Excel satırları tek işlemde yazılır: ya hepsi kaydolur ya hiçbiri. Yeni eklenen sayısını döner."""
+    with er.depo.islem():
+        eklenen = sum(1 for x in satirlar if kaydet(x))
+        er.depo.denetim(er.kisi, islem, tur, None, {"eklenen": eklenen, "guncellenen": len(satirlar) - eklenen})
+    return eklenen
+
+
 @app.post("/panel/urunler/yukle")
-async def urun_excel_yukle(request: Request, er: Erisim = Depends(panel_yetki)):
+async def urun_excel_yukle(request: Request, er: Erisim = Depends(izin("urun.duzenle"))):
     try:
         # okuma ayrı iş parçacığında: büyük dosya diğer firmaların isteklerini ve webhook'ları bekletmesin
-        urunler = await run_in_threadpool(yonetim.excel_urunleri_oku, await _excel_govdesi(request), {u["kod"] for u in er.depo.urunler()})
+        mevcut = {u["kod"]: u for u in er.depo.urunler()}
+        urunler = await run_in_threadpool(yonetim.excel_urunleri_oku, await _excel_govdesi(request), set(mevcut))
+        hatalar = {}
+        for u in urunler:
+            try:
+                _fiyat_yetkisi(er, u, u, mevcut.get(u["kod"]))
+            except DogrulamaHatasi as e:
+                hatalar[f"Kod {u['kod']}"] = e.hatalar["fiyat"]
+        if hatalar:
+            raise DogrulamaHatasi(hatalar)
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    eklenen = sum(er.depo.urun_kaydet(u) for u in urunler)
+    eklenen = await run_in_threadpool(_toplu_kaydet, er, urunler, lambda u: er.depo.urun_kaydet(u, er.kisi, "excel"), "urun_excel", "urun")
     er.katalog.yenile()
     er.depo.log("urun_excel", {"rol": er.rol}, {"eklenen": eklenen, "guncellenen": len(urunler) - eklenen})
     return {"eklenen": eklenen, "guncellenen": len(urunler) - eklenen}
 
 
 @app.get("/panel/bayiler")
-def bayi_listesi(er: Erisim = Depends(panel_yetki)):
-    bagli = er.depo.telegram_telefonlari()
-    return {"bayiler": [{**b, "telegram": b["telefon"] in bagli} for b in er.depo.bayiler()]}
+def bayi_listesi(sayfa: int = 1, boyut: int = sorgular.SAYFA_BOYU, ara: str = "", durum: str = "", telegram: str = "", sirala: str = "ad",
+                 artan: bool = True, er: Erisim = Depends(izin("bayi.gor"))):
+    ay_basi = er.asistan._simdi().strftime("%Y-%m-01")
+    return {**sorgular.bayi_listesi(er.depo, {"ara": ara, "durum": durum, "telegram": telegram}, ay_basi, sayfa, boyut, sirala, artan),
+            "sayimlar": sorgular.bayi_sayimlari(er.depo)}
 
 
 @app.post("/panel/bayiler")
-async def bayi_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
+async def bayi_kaydet(request: Request, er: Erisim = Depends(izin("bayi.duzenle"))):
     try:
         g = await _govde(request)
         b = yonetim.bayi_dogrula(g)
@@ -1823,26 +2012,28 @@ async def bayi_kaydet(request: Request, er: Erisim = Depends(panel_yetki)):
             raise DogrulamaHatasi({"telefon": "Bu telefonla kayıtlı bir bayi zaten var."})
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    if eski and eski != b["telefon"] and eski in mevcut:
-        er.depo.bayi_telefon_degistir(eski, b["telefon"])
-    yeni = er.depo.bayi_kaydet(b)
+    with er.depo.islem():
+        if eski and eski != b["telefon"] and eski in mevcut:
+            er.depo.bayi_telefon_degistir(eski, b["telefon"])   # sipariş geçmişi bayi kimliğinde durur, kopmaz
+        yeni = er.depo.bayi_kaydet(b)
+        er.depo.denetim(er.kisi, "bayi_ekle" if yeni else "bayi_duzenle", "bayi", b["telefon"], {k: b[k] for k in ("bayi_adi", "iskonto_orani", "aktif")})
     er.katalog.yenile()
     er.depo.log("bayi_kaydet", {"rol": er.rol, "telefon": b["telefon"]}, "eklendi" if yeni else "guncellendi")
     return b
 
 
 @app.get("/panel/bayiler.xlsx")
-def bayi_excel(er: Erisim = Depends(panel_yetki)):
+def bayi_excel(er: Erisim = Depends(izin("bayi.gor"))):
     return _xlsx(yonetim.bayiler_excel(er.depo.bayiler()), yonetim.dosya_adi("bayiler"))
 
 
 @app.post("/panel/bayiler/yukle")
-async def bayi_excel_yukle(request: Request, er: Erisim = Depends(panel_yetki)):
+async def bayi_excel_yukle(request: Request, er: Erisim = Depends(izin("bayi.duzenle"))):
     try:
         bayiler = await run_in_threadpool(yonetim.excel_bayileri_oku, await _excel_govdesi(request))
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    eklenen = sum(er.depo.bayi_kaydet(b) for b in bayiler)
+    eklenen = await run_in_threadpool(_toplu_kaydet, er, bayiler, er.depo.bayi_kaydet, "bayi_excel", "bayi")
     er.katalog.yenile()
     er.depo.log("bayi_excel", {"rol": er.rol}, {"eklenen": eklenen, "guncellenen": len(bayiler) - eklenen})
     return {"eklenen": eklenen, "guncellenen": len(bayiler) - eklenen}
@@ -1868,7 +2059,7 @@ def _hata_haberi_gonder(firma_id: str | None = None, bildirim_id: int | None = N
 
 
 @app.post("/panel/hata-bildir")
-async def hata_bildir(request: Request, arka: BackgroundTasks, er: Erisim = Depends(panel_yetki)):
+async def hata_bildir(request: Request, arka: BackgroundTasks, er: Erisim = Depends(izin("destek"))):
     an_dt = er.asistan._simdi()
     an = _an_yazi(an_dt)
     try:
@@ -1896,19 +2087,19 @@ async def hata_bildir(request: Request, arka: BackgroundTasks, er: Erisim = Depe
 
 
 @app.get("/panel/hata-bildirimleri")
-def hata_bildirimleri_firma(er: Erisim = Depends(panel_yetki)):
-    liste = [hata_bildirimi.firmaya_gorunen(r) for r in er.depo.hata_bildirimleri(limit=50)]
+def hata_bildirimleri_firma(er: Erisim = Depends(izin("destek"))):
+    liste = [hata_bildirimi.firmaya_gorunen(r) for r in er.depo.hata_bildirimleri(limit=500)]
     return {"bildirimler": liste, "konular": hata_bildirimi.KONULAR, "okunmamis": sum(1 for r in liste if r["yeni_cevap"]),
             "sinirlar": {"en_az": hata_bildirimi.EN_AZ, "en_cok": hata_bildirimi.EN_COK}}
 
 
 @app.post("/panel/hata-bildirimleri/okundu")
-def hata_cevaplari_okundu(er: Erisim = Depends(panel_yetki)):
+def hata_cevaplari_okundu(er: Erisim = Depends(izin("destek"))):
     return {"okundu": er.depo.hata_cevaplari_okundu()}
 
 
 @app.get("/panel/mesajlar")
-def mesaj_listesi(er: Erisim = Depends(panel_yetki)):
+def mesaj_listesi(er: Erisim = Depends(izin("ayarlar"))):
     metinler, varsayilan = er.katalog.veri()["mesajlar"], varsayilan_mesajlar()
     return {"mesajlar": [{"anahtar": k, "baslik": bas, "degiskenler": deg, "metin": metinler.get(k, ""),
                           "varsayilan": varsayilan.get(k, ""), "degisti": metinler.get(k, "") != varsayilan.get(k, "")}
@@ -1916,7 +2107,7 @@ def mesaj_listesi(er: Erisim = Depends(panel_yetki)):
 
 
 @app.post("/panel/mesajlar/{anahtar}")
-async def mesaj_kaydet(anahtar: str, request: Request, er: Erisim = Depends(panel_yetki)):
+async def mesaj_kaydet(anahtar: str, request: Request, er: Erisim = Depends(izin("ayarlar"))):
     if anahtar not in yonetim.MESAJ_ACIKLAMALARI:
         return JSONResponse({"hata": "Böyle bir mesaj yok."}, status_code=404)
     try:
@@ -1933,6 +2124,7 @@ async def mesaj_kaydet(anahtar: str, request: Request, er: Erisim = Depends(pane
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
     er.depo.mesaj_kaydet(anahtar, metin)
+    er.depo.denetim(er.kisi, "sablon_kaydet", "ayar", anahtar)
     er.katalog.yenile()
     er.depo.log("mesaj_kaydet", {"rol": er.rol, "anahtar": anahtar}, None)
     return {"anahtar": anahtar, "metin": metin}
@@ -2006,7 +2198,8 @@ def _telegram_durumu(f: dict) -> dict:
             rapor = telefon_normalize(d.ayarlar().get("toptanci_telefon", "") or "")
             v.update(bagli_bayi=sum(1 for t in bayiler if t in tel), bayi=len(bayiler), rapor_bagli=bool(rapor) and rapor in tel)
         except Exception as e:  # sayım bozulsa da durum görünsün
-            v["hata"] = type(e).__name__
+            hata_kaydet(kok_depo, exc=e, nerede="sunucu")
+            v["hata"] = "Bayi sayıları şu an okunamadı."
     return v
 
 
@@ -2100,8 +2293,7 @@ def _firma_ozeti(f: dict) -> dict:
     try:
         d = kok_depo.firma(f["id"])
         bugun = _tr_simdi().strftime("%Y-%m-%d")
-        siparisler = d.siparisler(gun=bugun, limit=500)
-        v["bugun_siparis"] = len(siparisler)
+        v["bugun_siparis"] = raporlar.Raporlar(d).toplam(bugun, bugun)["adet"]
         v["bayi_sayisi"] = len(d.bayiler())
         v["urun_sayisi"] = len(d.urunler())
     except Exception as e:  # tek firmanın sorunu listeyi bozmasın
@@ -2111,12 +2303,13 @@ def _firma_ozeti(f: dict) -> dict:
     return v
 
 
-def _gecici_sifre_ver(kul_id: int | None, firma: dict, eposta: str, ad: str, yeni_hesap: bool) -> dict:
+def _gecici_sifre_ver(kul_id: int | None, firma: dict, eposta: str, ad: str, yeni_hesap: bool, rol: str = "firma",
+                      izinler: str | None = None) -> dict:
     """Geçici şifre üretir, yazar, e-postayla gönderir. E-posta gitmezse şifre yalnız bu cevapta (bir kez) döner."""
     sifre = kimlik.gecici_sifre()
     bitis = (_tr_simdi() + timedelta(days=kimlik.GECICI_SIFRE_GUN)).isoformat(timespec="seconds")
     if kul_id is None:
-        kul_id = kok_depo.kullanici_ekle(firma["id"], eposta, kimlik.sifre_ozeti(sifre), "firma", ad=ad, gecici_bitis=bitis)
+        kul_id = kok_depo.kullanici_ekle(firma["id"], eposta, kimlik.sifre_ozeti(sifre), rol, ad=ad, gecici_bitis=bitis, izinler=izinler)
     else:
         kok_depo.kullanici_sifre_yaz(kul_id, kimlik.sifre_ozeti(sifre), sifre_degismeli=True, gecici_bitis=bitis)
     sonuc = {"kullanici_id": kul_id, "eposta": eposta, "eposta_gonderildi": False}
@@ -2285,7 +2478,7 @@ async def yonetim_kullanici_ekle(firma_id: str, request: Request, kul: dict = De
 @app.post("/yonetim/kullanicilar/{kullanici_id}/sifre-sifirla")
 def yonetim_sifre_sifirla(kullanici_id: int, kul: dict = Depends(orkeflow_yetki)):
     k = kok_depo.kullanici_al(kullanici_id)
-    if not k or k["rol"] != "firma":
+    if not k or k["rol"] not in yetki.ROLLER:
         raise HTTPException(404, "Kullanıcı bulunamadı.")
     return _gecici_sifre_ver(k["id"], _firma_bul(k["firma_id"]), k["eposta"], k["ad"], yeni_hesap=False)
 
@@ -2293,7 +2486,7 @@ def yonetim_sifre_sifirla(kullanici_id: int, kul: dict = Depends(orkeflow_yetki)
 @app.post("/yonetim/kullanicilar/{kullanici_id}/durum")
 async def yonetim_kullanici_durum(kullanici_id: int, request: Request, kul: dict = Depends(orkeflow_yetki)):
     k = kok_depo.kullanici_al(kullanici_id)
-    if not k or k["rol"] != "firma":
+    if not k or k["rol"] not in yetki.ROLLER:
         raise HTTPException(404, "Kullanıcı bulunamadı.")
     aktif = bool((await _govde(request)).get("aktif"))
     kok_depo.kullanici_aktif_yap(k["id"], aktif)
@@ -2717,6 +2910,13 @@ def yonetim_firmaya_gec(firma_id: str, request: Request, kul: dict = Depends(ork
     """Firmalar ekranındaki geçiş; anahtar orkeflow_yetki'de denetlenir."""
     _, v = _oturum_kullanicisi(request)
     return _firmaya_gec(JSONResponse({"git": "/panel"}), request, kul, v, _firma_bul(firma_id))
+
+
+app.include_router(panel_uclari.yonlendirici(panel_uclari.Baglanti(
+    izin=izin, ayar=ayar, cok=COK, kok_depo=kok_depo, kasa=kasa, postane=postane, er_firmasi=_er_firmasi, telegram_durumu=_telegram_durumu,
+    whatsapp_durumu=_whatsapp_durumu, firma_bilgisi=_firma_bilgisi, firma_dogrula=firma_dogrula, gecici_sifre_ver=_gecici_sifre_ver,
+    yeni_kullanici_dogrula=_yeni_kullanici_dogrula, siparis_filtresi=_siparis_filtresi)))
+panel_uclari.varliklari_bagla(app)
 
 
 if ayar.DEMO_MODU:

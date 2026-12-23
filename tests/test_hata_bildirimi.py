@@ -32,7 +32,7 @@ def _bildir(c, **ek):
 
 
 def test_sema_ve_tablo_rls_listesinde():
-    assert SEMA_SURUMU == 11 and "hata_bildirimleri" in VERI_TABLOLARI
+    assert SEMA_SURUMU >= 11 and "hata_bildirimleri" in VERI_TABLOLARI
     d = Depo("sqlite:///:memory:")
     r = d.hata_bildirimi_ekle("x@y.z", "diger", None, "bir şey oldu burada", None, {"a": 1}, "2026-11-05T11:00:00")
     assert r["durum"] == "yeni" and r["baglam"] == {"a": 1} and r["firma_okudu"] is True and r["bildirim_gitti"] is False
@@ -48,7 +48,7 @@ def test_dolu_veritabaninda_goc_iki_kez_guvenli(tmp_path):
         d = Depo(f"sqlite:///{yol}")
     assert [b["bayi_adi"] for b in d.bayiler()] == ["Eski Bayi"] and d.hata_bildirimleri() == []
     con = sqlite3.connect(yol)
-    assert con.execute("SELECT MAX(surum) FROM sema_surumu").fetchone()[0] == 11
+    assert con.execute("SELECT MAX(surum) FROM sema_surumu").fetchone()[0] == SEMA_SURUMU
     con.close()
 
 
@@ -223,7 +223,7 @@ def test_kapanan_bildirimin_cevabi_rapor_kisisine_gider(sistem):
     # yalnız not ya da cevap düzeltmesi yeniden mesaj göndermez
     assert sistem.yon.post(adres, json={"yonetici_notu": "tamam"}).json()["firmaya_mesaj"] is None
     assert len(sistem.kayit.giden) == 1
-    assert a.get("/panel/veri").json()["taslaklar"] == []    # gönderildi, bekleyenlerde görünmez
+    assert a.get("/panel/mesaj-merkezi").json()["mesajlar"] == []    # gönderildi, bekleyenlerde görünmez
 
 
 def test_sema_10_dan_11_e_sutunlar_eklenir(tmp_path):
@@ -233,7 +233,7 @@ def test_sema_10_dan_11_e_sutunlar_eklenir(tmp_path):
     con = sqlite3.connect(yol)
     for c in ("inceleme_durumu", "inceleme", "inceleme_tarihi", "inceleme_deneme"):
         con.execute(f"ALTER TABLE hata_bildirimleri DROP COLUMN {c}")
-    con.execute("DELETE FROM sema_surumu WHERE surum = 11"); con.execute("INSERT INTO sema_surumu VALUES (10, '2026')"); con.commit(); con.close()
+    con.execute("DELETE FROM sema_surumu WHERE surum >= 11"); con.execute("INSERT INTO sema_surumu VALUES (10, '2026')"); con.commit(); con.close()
     d = Depo(f"sqlite:///{yol}")
     r = d.hata_bildirimleri()[0]
     assert r["aciklama"] == "eski sürümdeki bildirim" and r["inceleme"] == {} and r["inceleme_deneme"] == 0

@@ -28,7 +28,7 @@ def _yaz(c, metin, tel="905301110001"):
 
 
 def _urun(c, kod):
-    return next(u for u in c.get("/panel/urunler").json()["urunler"] if u["kod"] == kod)
+    return next(u for u in c.get("/panel/urunler?boyut=100").json()["urunler"] if u["kod"] == kod)
 
 
 def test_urun_ekle_duzenle_ve_hatalar(ist):
@@ -65,7 +65,11 @@ def test_onaylanan_siparis_stoktan_duser_iptalde_geri_gelir(ist):
     _yaz(ist, "10 koli spagetti"); _yaz(ist, "onay")
     assert _urun(ist, "MAK-SPG")["stok"] == 190
     no = ist.get("/panel/siparisler").json()["siparisler"][0]["siparis_no"]
-    assert ist.post(f"/panel/siparis/{no}/durum", json={"durum": "iptal"}).status_code == 200
+    # onay adımı durum listesinden atlanamaz; karar verilince bayiye haber de gider
+    assert ist.post(f"/panel/siparis/{no}/durum", json={"durum": "hazirlaniyor"}).status_code == 409
+    assert ist.post(f"/panel/siparis/{no}/karar", json={"karar": "onay"}).status_code == 200
+    assert ist.post(f"/panel/siparis/{no}/durum", json={"durum": "iptal"}).status_code == 422   # sebep zorunlu
+    assert ist.post(f"/panel/siparis/{no}/durum", json={"durum": "iptal", "sebep": "bayi vazgeçti"}).status_code == 200
     assert _urun(ist, "MAK-SPG")["stok"] == 200
     ist.post(f"/panel/siparis/{no}/durum", json={"durum": "hazirlaniyor"})
     assert _urun(ist, "MAK-SPG")["stok"] == 190
@@ -119,7 +123,7 @@ def test_urun_excel_hatali_satirlar_hicbirini_kaydetmez(ist):
                     ["YENI-2", "Kötü ürün", "litre", "on"]])
     r = ist.post("/panel/urunler/yukle", content=hatali)
     assert r.status_code == 422 and "Satır 3" in r.json()["hatalar"]
-    assert all(u["kod"] != "YENI-1" for u in ist.get("/panel/urunler").json()["urunler"])
+    assert all(u["kod"] != "YENI-1" for u in ist.get("/panel/urunler?boyut=100").json()["urunler"])
     assert ist.post("/panel/urunler/yukle", content=b"bozuk dosya").status_code == 422
 
 

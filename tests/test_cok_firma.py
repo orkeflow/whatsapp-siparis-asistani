@@ -207,10 +207,10 @@ def test_iki_firma_birbirinin_verisini_goremez(sistem):
     assert a.post(f"/panel/siparis/{no}/durum", json={"durum": "iptal"}).status_code == 404
     assert a.post(f"/panel/siparis/{no}/karar", json={"karar": "onay"}).status_code == 404
     assert a.post(f"/panel/siparis/{no}/duzelt", json={"kalemler": []}).status_code == 404
-    b_taslak = b.get("/panel/veri").json()["taslaklar"][0]["id"]
+    b_taslak = b.get("/panel/mesaj-merkezi").json()["mesajlar"][0]["id"]
     assert a.post(f"/panel/taslak/{b_taslak}/iptal").status_code == 404
     assert a.post(f"/panel/taslak/{b_taslak}/gonder").status_code == 404
-    assert any(t["id"] == b_taslak and t["durum"] == "bekliyor" for t in b.get("/panel/veri").json()["taslaklar"])
+    assert any(t["id"] == b_taslak and t["durum"] == "bekliyor" for t in b.get("/panel/mesaj-merkezi").json()["mesajlar"])
     # A aynı kodlu ürünü değiştirince B'nin ürünü değişmez
     a.post("/panel/urunler/UN-50/hizli", json={"alan": "fiyat", "deger": "999"})
     assert b.get("/panel/urunler").json()["urunler"][0]["fiyat"] == 100

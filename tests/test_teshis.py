@@ -50,6 +50,7 @@ def _kur(sistem, monkeypatch, yz=None):
     m = sistem.main
     m.teknisyen.yz = yz
     m.teknisyen.telegram = AdminTelegram()
+    monkeypatch.setattr(m.teknisyen, "sessiz_mi", lambda an: False)   # test gece de koşar; gece sessizliği test_teknisyen'de
     sistem.depo.telegram_bagla("7001", "7001", RAPOR)      # rapor kişisi botu başlatmış
     return m
 

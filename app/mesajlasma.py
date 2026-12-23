@@ -193,6 +193,20 @@ TOPTANCIYA = ("icmal", "yeni_siparis", "abonelik_hatirlatma")
 DOGRUDAN = ("personel_karari", "hata_cevabi")   # hata_cevabi: Orkeflow'un hata bildirimine cevabı, rapor kişisine
 
 
+ALICI_YOK = "Alıcı numarası tanımlı değil. Ayarlar bölümünden rapor numarasını yazın."
+
+
+def sade_hata(hata: str | None) -> str | None:
+    """Gönderim hatasının panelde görünen hali. Kullanıcının çözebileceği uyarılar aynen, teknik metin sade cümleyle."""
+    if not hata:
+        return None
+    if hata.startswith(PENCERE_UYARISI):
+        return f"{PENCERE_UYARISI}. Alıcı yazınca yeniden gönderebilirsiniz."
+    if hata.startswith("Alıcı Telegram botunu henüz başlatmadı") or hata in (BAGLANTI_YOK, ALICI_YOK):
+        return hata
+    return "Mesaj şu an gönderilemedi. Biraz sonra yeniden deneyin; sürerse Destek Merkezi'nden bize yazın."
+
+
 class Postaci:
     """Asistanın ürettiği cevapları gönderim moduna göre taslağa koyar ya da gönderir.
 
@@ -266,14 +280,24 @@ class Postaci:
 
     def _gonder_ve_kaydet(self, alici: str, metin: str, tur: str, butonlar: dict | None = None, ek: dict | None = None) -> dict:
         tid = self.depo.taslak_ekle(alici, metin, tur, "gonderiliyor", butonlar, ek)
-        return self.taslak_gonder(tid)
+        return self.taslak_gonder(tid, sahipli=True)
 
-    def taslak_gonder(self, taslak_id: int) -> dict:
+    def taslak_gonder(self, taslak_id: int, sahipli: bool = False) -> dict:
+        """Kayıtlı mesajı gönderir. Önce koşullu tek sorguyla sahiplenir: aynı anda iki istek (panel + panel ya da panel +
+        teknisyen) gelirse yalnız biri gönderir. sahipli: mesajı az önce bu akış oluşturdu, başkası göremez."""
+        if not sahipli and not self.depo.taslak_sahiplen(taslak_id):
+            t = self.depo.taslak_al(taslak_id)
+            return {"id": taslak_id, "durum": t["durum"], "zaten": True} if t else {"id": taslak_id, "durum": "bulunamadi"}
         t = self.depo.taslak_al(taslak_id)
         if not t:
             return {"id": taslak_id, "durum": "bulunamadi"}
-        if t["durum"] == "gonderildi":
-            return {"id": taslak_id, "durum": "gonderildi"}  # iki kez gönderme
+        if t["alici"] == "eksik":   # rapor numarası yokken hazırlanmıştı; şimdi yazıldıysa ona gider
+            alici = (self.k.ayar_degeri("toptanci_telefon") or self.ayar.YONETICI_TELEFON) if t["tur"] in TOPTANCIYA else ""
+            if not alici:
+                self.depo.taslak_guncelle(taslak_id, "alici_eksik", ALICI_YOK)
+                return {"id": taslak_id, "durum": "alici_eksik", "hata": ALICI_YOK}
+            self.depo.taslak_alici_yaz(taslak_id, alici)
+            t["alici"] = alici
         if not self.gonderici:
             self.depo.taslak_guncelle(taslak_id, "bekliyor", BAGLANTI_YOK)
             return {"id": taslak_id, "durum": "bekliyor", "hata": BAGLANTI_YOK}

@@ -1121,21 +1121,22 @@ class Asistan:
     def icmal_hazirla(self, gun: str | None = None) -> dict:
         """Gün sonu raporu: tam metin + şablonla gidecek özet."""
         gun = gun or self._gun()
-        siparisler = [s for s in self.depo.siparisler(gun=gun) if not s["durum"].startswith("iptal")]
-        bayi_toplam: dict[str, list] = {}
-        urun_sayac: dict[str, list] = {}
-        for s in siparisler:
-            b = bayi_toplam.setdefault(s["bayi_adi"], [0, 0.0])
-            b[0] += 1; b[1] += s["toplam"]
-            for k in s["kalemler"]:
-                u = urun_sayac.setdefault(k["ad"], [0, 0.0, k["birim"]])
-                u[0] += 1; u[1] += k["miktar"]
-        if urun_sayac:
-            ad, (adet, miktar, birim) = max(urun_sayac.items(), key=lambda x: (x[1][0], x[1][1]))
-            en_cok = f"{ad} ({adet} siparişte, toplam {miktar_yaz(miktar)} {birim})"
+        from .raporlar import Raporlar, donem_hesapla
+        r = Raporlar(self.depo)
+        d = donem_hesapla("ozel", self._simdi(), gun, gun)
+        t = r.toplam(gun, gun)
+        urunler = r.urunler(d, limit=100_000)
+        if urunler:
+            u = max(urunler, key=lambda x: (x["adet"], x["miktar"]))
+            en_cok = f"{u['ad']} ({u['adet']} siparişte, toplam {miktar_yaz(u['miktar'])} {u['birim']})"
         else:
             en_cok = "yok"
-        bayiler = "\n".join(f"- {ad}: {v[0]} sipariş, {para(v[1])} TL" for ad, v in sorted(bayi_toplam.items(), key=lambda x: -x[1][1])) or "- sipariş yok"
-        ozet = {"tarih": gun, "siparis_sayisi": str(len(siparisler)), "toplam": para(sum(s["toplam"] for s in siparisler))}
-        return {"metin": self.k.mesaj("icmal", en_cok_urun=en_cok, bayiler=bayiler, **ozet), "ozet": ozet,
-                "siparis_sayisi": len(siparisler)}
+        liste = [b for b in r.bayiler(d, limit=100_000) if b["adet"]]   # bayi kimliğine göre: aynı adlı iki bayi birleşmez
+        adlar = [b["bayi"] for b in liste]
+        bayiler = "\n".join(f"- {b['bayi']}{' (' + b['telefon'][-4:] + ')' if adlar.count(b['bayi']) > 1 else ''}: "
+                            f"{b['adet']} sipariş, {para(b['tutar'])} TL" for b in liste) or "- sipariş yok"
+        ozet = {"tarih": gun, "siparis_sayisi": str(t["adet"]), "toplam": para(t["tutar"])}
+        ek = (f"\n\nPersonel onayı bekleyen: {t['bekleyen_adet']} sipariş, {para(t['bekleyen_tutar'])} TL (toplama dahildir, henüz kesinleşmedi)"
+              if t["bekleyen_adet"] else "")
+        return {"metin": self.k.mesaj("icmal", en_cok_urun=en_cok, bayiler=bayiler, **ozet) + ek, "ozet": ozet,
+                "siparis_sayisi": t["adet"]}

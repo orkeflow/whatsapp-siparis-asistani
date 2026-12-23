@@ -150,7 +150,7 @@ def firmaya_mesaj(r: dict) -> str:
     ozet = r["aciklama"] if len(r["aciklama"]) <= 120 else r["aciklama"][:119] + "…"
     bas = "✅ Hata bildiriminiz çözüldü." if r["durum"] == "cozuldu" else "Hata bildiriminiz kapatıldı."
     return "\n".join([bas, f"Konu: {KONULAR.get(r['konu'], r['konu'])}", f"Bildiriminiz: {ozet}", "",
-                      f"Orkeflow'un cevabı: {r['firmaya_cevap']}", "", "Ayrıntı panelinizde, \"Hata bildir\" bölümünde."])
+                      f"Orkeflow'un cevabı: {r['firmaya_cevap']}", "", "Ayrıntı panelinizde, Destek Merkezi bölümünde."])
 
 
 def cevabi_gonder(b, r: dict) -> str:
