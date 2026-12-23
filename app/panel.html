@@ -172,6 +172,9 @@
   .hb-cevap { border-left: 3px solid var(--turuncu); padding: 4px 0 4px 10px; }
   .hb-cevap b { display: block; font-size: 12px; color: var(--soluk); }
   .rozet.soluk { background: var(--kart); color: var(--soluk); }
+  #yonetici-seridi { position: sticky; top: 0; z-index: 20; background: var(--turuncu); color: #141416; padding: 9px 16px; text-align: center; font-size: 15px; overflow-wrap: anywhere; }
+  #yonetici-seridi span { font: 700 12px/1 var(--mono); background: #141416; color: #fff; padding: 4px 8px; border-radius: 6px; margin-right: 6px; }
+  #yonetici-seridi a { color: inherit; font-weight: 600; margin-left: 10px; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; animation: none !important; } }
 </style>
 </head>
@@ -439,7 +442,7 @@ async function yukle() {
     const v = await r.json();
     ROL = v.rol; GONDERIM_MODU = v.gonderim_modu;
     document.getElementById("baslik").textContent = v.firma + " · Sipariş Paneli";
-    document.title = v.firma + " · Sipariş Paneli";
+    document.title = (v.yonetim && v.cok_firma ? "YÖNETİCİ: " : "") + v.firma + " · Sipariş Paneli";
     document.getElementById("durum").innerHTML =
       `<span>${esc(v.zaman)}</span>` +
       `<span class="rozet ${v.mesai ? "" : "uyari"}">${v.mesai ? "Çalışma saatinde" : "Çalışma saati dışında"}</span>` +
@@ -765,7 +768,7 @@ function siparisParam() {
 }
 async function siparisYukle() {
   const q = siparisParam();
-  document.getElementById("s-excel").href = "/panel/siparisler.xlsx?" + q;
+  document.getElementById("s-excel").href = sekmeYolu("/panel/siparisler.xlsx?" + q);
   const {v} = await istek("/panel/siparisler?" + q);
   DURUMLAR = v.durumlar;
   const sec = document.getElementById("s-durum");
@@ -1083,6 +1086,8 @@ retForm.addEventListener("submit", async e => {
   retPencere.close();
 });
 
+document.querySelectorAll('a[href$=".xlsx"]').forEach(a => { a.href = sekmeYolu(a.getAttribute("href")); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) yukle(); });  // firma başka sekmede değiştiyse hemen kilitlen
 sekmeAc();
 </script>
 </body>
