@@ -73,10 +73,16 @@ PDF, XLSX = "application/pdf", "application/vnd.openxmlformats-officedocument.sp
 
 
 class _Varliklar(StaticFiles):
-    """Adreste sürüm varsa uzun süre saklanır, yoksa her seferinde sorulur."""
+    """/varlik/v-<sürüm>/panel/x.js: sürüm yolun içindedir, dosyaların birbirini çağırdığı adresler de onu taşır.
+    Güncel sürümle istenen dosya uzun süre saklanır, başka sürümle istenen saklanmaz."""
+    surum = ""
+
     async def get_response(self, path, scope):
+        bas, _, kalan = path.replace("\\", "/").partition("/")
+        if bas.startswith("v-"):
+            path = kalan
         r = await super().get_response(path, scope)
-        r.headers["Cache-Control"] = "public, max-age=31536000, immutable" if b"v=" in scope.get("query_string", b"") else "no-cache"
+        r.headers["Cache-Control"] = "public, max-age=31536000, immutable" if bas == self.surum else "no-cache"
         return r
 
 
@@ -89,7 +95,9 @@ def varlik_surumu() -> str:
 
 
 def varliklari_bagla(app) -> None:
-    app.mount("/varlik", _Varliklar(directory=VARLIK), name="varlik")
+    v = _Varliklar(directory=VARLIK)
+    v.surum = "v-" + varlik_surumu()
+    app.mount("/varlik", v, name="varlik")
 
 
 def yonlendirici(m: Baglanti) -> APIRouter:
@@ -210,7 +218,7 @@ def yonlendirici(m: Baglanti) -> APIRouter:
     def _rapor(er, ad: str, donem: str, bas: str, bit: str, bayi: str) -> dict:
         if ad not in raporlar.RAPORLAR:
             raise HTTPException(404, "Böyle bir rapor yok.")
-        if raporlar.RAPORLAR[ad][2] not in er.izinler:
+        if not er.izinler & set(raporlar.RAPORLAR[ad][2]):
             raise HTTPException(403, "Bu raporu görme yetkiniz yok.")
         if ad == "icmal":   # tek günlük rapor
             try:
@@ -222,7 +230,7 @@ def yonlendirici(m: Baglanti) -> APIRouter:
 
     @y.get("/panel/raporlar")
     def rapor_listesi(er=Depends(RAPOR_IZNI)):
-        return {"raporlar": [{"ad": a, "baslik": b, "aciklama": c, "bayi_filtresi": f} for a, (b, c, i, f) in raporlar.RAPORLAR.items() if i in er.izinler],
+        return {"raporlar": [{"ad": a, "baslik": b, "aciklama": c, "bayi_filtresi": f} for a, (b, c, i, f) in raporlar.RAPORLAR.items() if er.izinler & set(i)],
                 "donemler": raporlar.DONEMLER}
 
     @y.get("/panel/rapor/{ad}.xlsx")

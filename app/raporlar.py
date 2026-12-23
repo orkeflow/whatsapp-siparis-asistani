@@ -232,15 +232,15 @@ class Raporlar:
 
 # ------------------------------------------------------------------ panelde ve dosyada aynı görünen dokuz rapor
 RAPORLAR = {   # ad: (başlık, açıklama, izin, bayi filtresi var mı)
-    "gunluk": ("Günlük sipariş raporu", "Her günün sipariş sayısı ve tutarı", "rapor.siparis", True),
-    "haftalik": ("Haftalık sipariş raporu", "Pazartesiden pazara hafta hafta toplamlar", "rapor.siparis", True),
-    "aylik": ("Aylık sipariş raporu", "Ay ay toplamlar", "rapor.siparis", True),
-    "bayi": ("Bayi performans raporu", "Hangi bayi ne kadar sipariş verdi", "rapor.siparis", True),
-    "urun": ("Ürün performans raporu", "Hangi üründen ne kadar istendi", "rapor.stok", True),
-    "iptal": ("İptal edilen siparişler", "İptaller, sebepleri ve işlemi yapan", "rapor.siparis", True),
-    "karsilanamayan": ("Stokta karşılanamayan talepler", "Bayinin istediği, stokta yetmeyen ürünler", "rapor.stok", True),
-    "personel": ("Personel işlem raporu", "Kim kaç onay, ret, düzeltme yaptı", "rapor.personel", False),
-    "icmal": ("Gün sonu icmali", "Seçilen günün bayi bayi özeti", "rapor.siparis", False),
+    "gunluk": ("Günlük sipariş raporu", "Her günün sipariş sayısı ve tutarı", ("rapor.siparis",), True),
+    "haftalik": ("Haftalık sipariş raporu", "Pazartesiden pazara hafta hafta toplamlar", ("rapor.siparis",), True),
+    "aylik": ("Aylık sipariş raporu", "Ay ay toplamlar", ("rapor.siparis",), True),
+    "bayi": ("Bayi performans raporu", "Hangi bayi ne kadar sipariş verdi", ("rapor.siparis",), True),
+    "urun": ("Ürün performans raporu", "Hangi üründen ne kadar istendi", ("rapor.stok",), True),
+    "iptal": ("İptal edilen siparişler", "İptaller, sebepleri ve işlemi yapan", ("rapor.siparis",), True),
+    "karsilanamayan": ("Stokta karşılanamayan talepler", "Bayinin istediği, stokta yetmeyen ürünler", ("rapor.stok", "rapor.siparis"), True),
+    "personel": ("Personel işlem raporu", "Kim kaç onay, ret, düzeltme yaptı", ("rapor.personel",), False),
+    "icmal": ("Gün sonu icmali", "Seçilen günün bayi bayi özeti", ("rapor.siparis",), False),
 }
 ROL_ADLARI = {"telegram": "Telegram"}
 

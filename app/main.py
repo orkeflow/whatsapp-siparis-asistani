@@ -74,7 +74,7 @@ else:
     depo, katalog, asistan, postaci = _b.depo, _b.katalog, _b.asistan, _b.postaci
 postane = Postane(ayar)
 zamanlayici = BackgroundScheduler(timezone=ayar.SAAT_DILIMI)
-PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
+PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8").replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
 GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8")
 YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8")
 SEKME_BETIGI = "<script>\n" + (Path(__file__).parent / "sekme.js").read_text(encoding="utf-8") + "</script>"
