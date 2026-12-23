@@ -38,7 +38,7 @@ from . import hata_bildirimi, kapso, kimlik, telegram, yonetim
 from .menu import Menu
 from .eposta import Postane, giris_bilgisi_metni
 from .yonetim import DogrulamaHatasi
-from .oturum import CEREZ, SURE_SN, Oturum
+from .oturum import CEREZ, SURE_SN, Oturum, sekme_anahtari
 from .urun_arama import Gomucu
 from .yapay_zeka import YapayZeka
 from .kasa import Kasa
@@ -74,6 +74,7 @@ zamanlayici = BackgroundScheduler(timezone=ayar.SAAT_DILIMI)
 PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
 GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8")
 YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8")
+SEKME_BETIGI = "<script>\n" + (Path(__file__).parent / "sekme.js").read_text(encoding="utf-8") + "</script>"
 oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE, ayar.OTURUM_ANAHTARI)  # çok firmada yalnız deneme sınırı için kullanılır
 TEST_FIRMASI = "orkeflow-test"   # telefon testlerinin firması: süresiz, numarası yeni akışlarla değişmez
 DENEME_SAAT = 336   # 14 gün; firma başına bir kez, yalnız Orkeflow yöneticisi başlatır
@@ -312,6 +313,38 @@ class AbonelikBitti(Exception):
     """Deneme ya da abonelik süresi dolan firmada panel salt okunur."""
 
 
+class SekmeKilidi(Exception):
+    """İstek, sekmenin açıldığı firma ya da oturumla uyuşmuyor; hiçbir işlem yapılmaz."""
+
+    def __init__(self, hata: str, kod: int):
+        super().__init__(hata)
+        self.hata, self.kod = hata, kod
+
+
+ESKI_SAYFA = "Bu sayfa güncel değil ya da oturumunuz değişti. İşlem yapılmadı, sayfayı yenileyip tekrar deneyin."
+
+
+def _sekme_anahtari(kul: dict, amac: str, firma: str = "") -> str:
+    return sekme_anahtari(ayar.OTURUM_ANAHTARI, kul["id"], kul["oturum_surumu"], amac, firma)
+
+
+def _anahtar_tutuyor(gelen: str | None, kul: dict, amac: str, firma: str = "") -> bool:
+    return secrets.compare_digest((gelen or "").encode(), _sekme_anahtari(kul, amac, firma).encode())
+
+
+def _sekme_denetle(request: Request, kul: dict, f: dict) -> None:
+    """Sekmenin firması oturumdaki firmayla aynı mı? Firma buradan SEÇİLMEZ, yalnız doğrulanır. Yazan her istek anahtar
+    da taşır; okuyan istekte firma bilgisi varsa (panel ekranı ve Excel bağlantıları gönderir) eşleşmesi aranır."""
+    yazar = request.method not in ("GET", "HEAD")
+    sekme = request.headers.get("x-firma") or ("" if yazar else request.query_params.get("sekme_firma") or "")
+    if yazar and not (sekme and _anahtar_tutuyor(request.headers.get("x-sekme-anahtari"), kul, "panel", sekme)):
+        raise SekmeKilidi(ESKI_SAYFA, 403)
+    if sekme and sekme != f["id"]:
+        eski = kok_depo.firma_al(sekme) if kul["rol"] == "orkeflow" else None
+        raise SekmeKilidi(f"Bu sekme {eski['ad']} firması için açıldı, oturumunuz şu an {f['ad']} firmasında. İşlem yapılmadı."
+                          if eski else ESKI_SAYFA, 409)
+
+
 @dataclass
 class Erisim:
     """Panel isteğinin kimliği ve firması. rol panelin anladığı roldür: yonetici (Orkeflow) ya da musteri."""
@@ -388,6 +421,7 @@ def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guven
     f = kok_depo.firma_al(firma_id) if firma_id else None
     if not f:
         raise FirmaSecilmeli()
+    _sekme_denetle(request, kul, f)
     if kul["rol"] != "orkeflow" and request.method not in ("GET", "HEAD") and not _abonelik(f)["yazilir"]:
         raise AbonelikBitti()
     return Erisim("yonetici" if kul["rol"] == "orkeflow" else "musteri", baglamlar.al(firma_id), kul)
@@ -413,6 +447,8 @@ def orkeflow_yetki(request: Request) -> dict:
         raise HTTPException(403, "Bu sayfa yalnız Orkeflow yöneticisi içindir.")
     if _iki_asama_bekliyor(kul, v):
         raise IkiAsamaGerekli()
+    if request.method not in ("GET", "HEAD") and not _anahtar_tutuyor(request.headers.get("x-sekme-anahtari"), kul, "yonetim"):
+        raise SekmeKilidi(ESKI_SAYFA, 403)
     return kul
 
 
@@ -443,6 +479,13 @@ async def firma_secilmeli(request: Request, exc: FirmaSecilmeli):
                         status_code=409)
 
 
+@app.exception_handler(SekmeKilidi)
+async def sekme_kilidi(request: Request, exc: SekmeKilidi):
+    if request.url.path.endswith(".xlsx"):  # bağlantıya tıklanarak açılır, okunur bir sayfa gerekir
+        return HTMLResponse(_bilgi_sayfasi("Dosya indirilmedi", html.escape(exc.hata)).body, status_code=exc.kod)
+    return JSONResponse({"hata": exc.hata, "sekme_kilidi": True}, status_code=exc.kod)
+
+
 @app.exception_handler(IkiAsamaGerekli)
 async def iki_asama_gerekli(request: Request, exc: IkiAsamaGerekli):
     if _sayfa_mi(request):
@@ -467,6 +510,16 @@ def _guvenli_baglanti(request: Request) -> bool:
 def _cerez_yaz(yanit: Response, request: Request, deger: str) -> Response:
     yanit.set_cookie(CEREZ, deger, max_age=SURE_SN, httponly=True, secure=_guvenli_baglanti(request), samesite="strict", path="/")
     return yanit
+
+
+# Panel bağlantısıyla (/panel/ac/...) gelen ama oturumu olmayan kişinin hedefi, giriş adımları boyunca burada taşınır.
+# Yalnız hangi onay ekranının açılacağını söyler; firma değiştirmez, yetki vermez.
+HEDEF_CEREZ, HEDEF_SN = "hedef_firma", 900
+
+
+def _panel_yolu(request: Request) -> str:
+    hedef = request.cookies.get(HEDEF_CEREZ) or ""
+    return f"/panel/ac/{hedef}" if FIRMA_KIMLIGI.fullmatch(hedef) else "/panel"
 
 
 # ------------------------------------------------------------------ giriş
@@ -513,21 +566,21 @@ def giris_formu(request: Request):
     if COK:
         o = _oturum_kullanicisi(request)
         if o:
-            return RedirectResponse(_giris_sonrasi(*o), status_code=303)
+            return RedirectResponse(_giris_sonrasi(*o, panel=_panel_yolu(request)), status_code=303)
         return _giris_sayfasi()
     if oturum.cerez_coz(request.cookies.get(CEREZ)):
         return RedirectResponse("/panel", status_code=303)
     return _giris_sayfasi()
 
 
-def _giris_sonrasi(kul: dict, cerez: dict | None = None) -> str:
+def _giris_sonrasi(kul: dict, cerez: dict | None = None, panel: str = "/panel") -> str:
     # yönetici de panele gider; çerezinde firma yoksa /panel onu firma listesine (/yonetim) yollar.
     # Orkeflow yöneticisi panele geçmeden önce doğrulama kodunu girer.
     if kul["sifre_degismeli"]:
         return "/sifre"
     if _iki_asama_bekliyor(kul, cerez or {}):
         return "/iki-asama"
-    return "/panel"
+    return panel
 
 
 @app.post("/giris")
@@ -575,7 +628,7 @@ async def giris_yap(request: Request):
     # Orkeflow yöneticisi firma listesine değil, en son girdiği (yoksa ilk aktif) firmanın paneline düşer
     firma_id = kok_depo.yonetici_acilis_firmasi(kul["eposta"]) if kul["rol"] == "orkeflow" else kul["firma_id"]
     deger = kullanici_cerezi.uret(kul["id"], firma_id, kul["oturum_surumu"])
-    return _cerez_yaz(RedirectResponse(_giris_sonrasi(kul), status_code=303), request, deger)
+    return _cerez_yaz(RedirectResponse(_giris_sonrasi(kul, panel=_panel_yolu(request)), status_code=303), request, deger)
 
 
 def _sifre_sayfasi(kul: dict, hata: str = "", durum: int = 200) -> HTMLResponse:
@@ -628,7 +681,7 @@ async def sifre_degistir(request: Request):
     kok_depo.log("sifre_degisti", {"kullanici": kul["id"], "eposta": kul["eposta"]}, "kaydedildi")
     kul = kok_depo.kullanici_al(kul["id"])
     deger = kullanici_cerezi.uret(kul["id"], v.get("f"), kul["oturum_surumu"], iki_asama=bool(v.get("m")))
-    return _cerez_yaz(RedirectResponse(_giris_sonrasi(kul, {"m": v.get("m")}), status_code=303), request, deger)
+    return _cerez_yaz(RedirectResponse(_giris_sonrasi(kul, {"m": v.get("m")}, _panel_yolu(request)), status_code=303), request, deger)
 
 
 # ------------------------------------------- iki aşamalı doğrulama (Orkeflow yöneticisi)
@@ -679,7 +732,7 @@ def _iki_asama_oturumu(request: Request) -> tuple[dict, dict] | Response:
         return RedirectResponse("/giris", status_code=303)
     kul, v = o
     if not _iki_asama_bekliyor(kul, v):
-        return RedirectResponse(_giris_sonrasi(kul, v), status_code=303)
+        return RedirectResponse(_giris_sonrasi(kul, v, _panel_yolu(request)), status_code=303)
     if not kasa.hazir:
         return _html_sayfa("Orkeflow", "Doğrulama kodu", "", kul["eposta"],
                            "Sunucuda şifreleme anahtarı (SIFRELEME_ANAHTARI) tanımlı olmadığı için iki aşamalı doğrulama kurulamıyor.", 503)
@@ -735,7 +788,7 @@ async def iki_asama_dogrula(request: Request):
                 'Her kod bir kez geçer. Şimdi güvenli bir yere kaydedin; bu ekran kapanınca bir daha gösterilmez.</div>'
                 '<pre class="kurtarma" style="font:700 15px/1.8 monospace;user-select:all;margin:0 0 16px">'
                 + html.escape("\n".join(kodlar)) + '</pre>'
-                '<form method="get" action="/panel"><button class="gir" type="submit">Kaydettim, devam et</button></form>')
+                f'<form method="get" action="{_panel_yolu(request)}"><button class="gir" type="submit">Kaydettim, devam et</button></form>')
         return _cerez_yaz(_html_sayfa("Orkeflow", "Kurtarma kodları", form, kul["eposta"]), request, deger)
     if kurtarma is not None:
         kok_depo.iki_asama_yaz(kul["id"], kurtarma_kodlari=json.dumps(kurtarma))
@@ -743,7 +796,7 @@ async def iki_asama_dogrula(request: Request):
     else:
         kok_depo.iki_asama_yaz(kul["id"], iki_asama_son_adim=adim)
         kok_depo.log("iki_asama", {"adres": adres, "eposta": kul["eposta"]}, "basarili")
-    return _cerez_yaz(RedirectResponse("/panel", status_code=303), request, deger)
+    return _cerez_yaz(RedirectResponse(_panel_yolu(request), status_code=303), request, deger)
 
 
 @app.get("/cikis")
@@ -1171,8 +1224,9 @@ def baglandi():
                            'Bu sayfayı kapatabilirsiniz.</span>')
     betik = """<script>
 const pid = new URLSearchParams(location.search).get("phone_number_id") || "";
-fetch("/panel/whatsapp/kontrol", {method: "POST", headers: {"content-type": "application/json"},
-  body: JSON.stringify({phone_number_id: pid})}).then(r => r.ok ? r.json() : null).then(v => {
+fetch("/panel/sekme").then(r => r.ok ? r.json() : Promise.reject()).then(s => fetch("/panel/whatsapp/kontrol", {method: "POST",
+  headers: {"content-type": "application/json", "X-Firma": s.firma, "X-Sekme-Anahtari": s.anahtar},
+  body: JSON.stringify({phone_number_id: pid})})).then(r => r.ok ? r.json() : null).then(v => {
   if (v && ["baglandi", "bagli"].includes(v.durum))
     document.getElementById("sonuc").textContent = "Numaranız sipariş hattınıza bağlandı. Panelinize dönebilirsiniz.";
 }).catch(() => {});
@@ -1211,7 +1265,91 @@ async def test_mesaj(request: Request, er: Erisim = Depends(yonetici_yetki)):
 # ------------------------------------------------------------------- panel
 @app.get("/panel", response_class=HTMLResponse)
 def panel(er: Erisim = Depends(panel_yetki)):
-    return PANEL_HTML
+    if not COK:
+        return _sekmeli_sayfa(PANEL_HTML)
+    f = _er_firmasi(er)
+    serit = ""
+    if er.orkeflow:
+        serit = ('<div id="yonetici-seridi" role="status"><span>YÖNETİCİ</span> <b>' + html.escape(f["ad"]) + '</b> firmasını yönetiyorsunuz '
+                 '<a href="/yonetim">Firma değiştir</a></div>')
+    return _sekmeli_sayfa(PANEL_HTML, f["id"], _sekme_anahtari(er.kullanici, "panel", f["id"]), serit)
+
+
+def _sekmeli_sayfa(sayfa: str, firma: str = "", anahtar: str = "", serit: str = "") -> HTMLResponse:
+    """Sayfaya açıldığı firmayı ve anahtarını yazar; sekme.js bunları sayfanın her isteğine ekler."""
+    govde = f'<body data-firma="{html.escape(firma)}" data-anahtar="{html.escape(anahtar)}">{serit}{SEKME_BETIGI}'
+    return HTMLResponse(sayfa.replace("<body>", govde, 1), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/panel/sekme")
+def panel_sekme(er: Erisim = Depends(panel_yetki)):
+    """Oturum çerezi ilk istekte gelmeyen dönüş sayfası (/baglandi) içindir."""
+    if not COK:
+        return {"firma": "", "anahtar": ""}
+    fid = _er_firmasi(er)["id"]
+    return {"firma": fid, "anahtar": _sekme_anahtari(er.kullanici, "panel", fid)}
+
+
+def _gecis_oturumu(request: Request, firma_id: str) -> tuple[dict, dict] | Response:
+    """Firma paneli bağlantısının ortak kapısı: girişi tamamlanmış Orkeflow yöneticisi değilse gidilecek yeri döner."""
+    if not COK or not FIRMA_KIMLIGI.fullmatch(firma_id):
+        raise HTTPException(404)
+    o = _oturum_kullanicisi(request)
+    yol = _giris_sonrasi(*o) if o else "/giris"
+    if yol != "/panel":
+        yanit = RedirectResponse(yol, status_code=303)
+        yanit.set_cookie(HEDEF_CEREZ, firma_id, max_age=HEDEF_SN, httponly=True, secure=_guvenli_baglanti(request),
+                         samesite="strict", path="/")
+        return yanit
+    return o
+
+
+def _hedefi_unut(yanit: Response) -> Response:
+    yanit.delete_cookie(HEDEF_CEREZ, path="/")
+    return yanit
+
+
+@app.get("/panel/ac/{firma_id}", response_class=HTMLResponse)
+def panel_ac(firma_id: str, request: Request):
+    """Orkeflow Manager'daki "Yönetim Panelini Aç" buraya gelir. Bu istek oturumdaki firmayı DEĞİŞTİRMEZ: firma kullanıcısı
+    her zaman kendi paneline gider, yönetici onay ekranı görür."""
+    o = _gecis_oturumu(request, firma_id)
+    if isinstance(o, Response):
+        return o
+    kul, v = o
+    if kul["rol"] != "orkeflow" or v.get("f") == firma_id:
+        return _hedefi_unut(RedirectResponse("/panel", status_code=303))
+    f = kok_depo.firma_al(firma_id)
+    if not f:
+        return _hedefi_unut(RedirectResponse("/yonetim", status_code=303))
+    simdiki = kok_depo.firma_al(v["f"]) if v.get("f") else None
+    form = (f'<form method="post" action="/panel/ac/{html.escape(firma_id)}"><div class="bilgi">'
+            + (f'Şu an <b>{html.escape(simdiki["ad"])}</b> firmasını yönetiyorsunuz. ' if simdiki else "")
+            + f'<b>{html.escape(f["ad"])}</b> firmasının paneline geçeceksiniz. Başka sekmelerde açık olan paneller kilitlenir.</div>'
+            f'<input type="hidden" name="anahtar" value="{_sekme_anahtari(kul, "gecis", firma_id)}">'
+            '<button class="gir" type="submit">Bu firmanın panelini aç</button></form>'
+            '<p style="margin:16px 0 0;text-align:center"><a href="/panel">Vazgeç</a></p>')
+    return _hedefi_unut(_html_sayfa(f["ad"], "Firma paneline geçiş", form, kul["eposta"]))
+
+
+@app.post("/panel/ac/{firma_id}")
+async def panel_ac_onay(firma_id: str, request: Request):
+    o = _gecis_oturumu(request, firma_id)
+    if isinstance(o, Response):
+        return o
+    kul, v = o
+    if kul["rol"] != "orkeflow" or not _anahtar_tutuyor((await _form(request)).get("anahtar"), kul, "gecis", firma_id):
+        raise SekmeKilidi(ESKI_SAYFA, 403)
+    return _firmaya_gec(RedirectResponse("/panel", status_code=303), request, kul, v, _firma_bul(firma_id))
+
+
+def _firmaya_gec(yanit: Response, request: Request, kul: dict, v: dict, f: dict) -> Response:
+    """Yöneticinin oturumuna firmayı yazar. Firma seçimi yalnız imzalı çerezde durur. "Kod girildi" işareti ve bitiş mevcut
+    oturumdan taşınır: doğrulama kapalıyken şifreyle açılmış oturum geçişle doğrulanmış sayılmasın (doğrulama sonra
+    açılınca kod sorulur), geçiş oturumu da uzatmasın."""
+    kok_depo.log("firmaya_gecis", {"firma": f["id"], "yonetici": kul["eposta"]}, None)
+    deger = kullanici_cerezi.uret(kul["id"], f["id"], kul["oturum_surumu"], iki_asama=bool(v.get("m")), bitis=v.get("b"))
+    return _cerez_yaz(yanit, request, deger)
 
 
 @app.get("/panel/veri")
@@ -2021,7 +2159,7 @@ def _firma_bul(firma_id: str) -> dict:
 @app.get("/yonetim", response_class=HTMLResponse)
 @app.get("/admin", response_class=HTMLResponse)
 def yonetim_sayfasi(kul: dict = Depends(orkeflow_yetki)):
-    return HTMLResponse(YONETIM_HTML, headers={"Cache-Control": "no-store"})
+    return _sekmeli_sayfa(YONETIM_HTML, anahtar=_sekme_anahtari(kul, "yonetim"))
 
 
 @app.get("/yonetim/firmalar")
@@ -2576,14 +2714,9 @@ def yonetim_kapso_olay_bildirimi(request: Request, kul: dict = Depends(orkeflow_
 
 @app.post("/yonetim/firmalar/{firma_id}/gec")
 def yonetim_firmaya_gec(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
-    """Yöneticinin oturumuna firmayı yazar ve paneli açar. Firma seçimi yalnız imzalı çerezde durur."""
-    f = _firma_bul(firma_id)
-    kok_depo.log("firmaya_gecis", {"firma": f["id"], "yonetici": kul["eposta"]}, None)
-    # "kod girildi" işareti ve bitiş mevcut oturumdan taşınır: doğrulama kapalıyken şifreyle açılmış oturum
-    # geçişle doğrulanmış sayılmasın (doğrulama sonra açılınca kod sorulur), geçiş oturumu da uzatmasın
+    """Firmalar ekranındaki geçiş; anahtar orkeflow_yetki'de denetlenir."""
     _, v = _oturum_kullanicisi(request)
-    deger = kullanici_cerezi.uret(kul["id"], f["id"], kul["oturum_surumu"], iki_asama=bool(v.get("m")), bitis=v.get("b"))
-    return _cerez_yaz(JSONResponse({"git": "/panel"}), request, deger)
+    return _firmaya_gec(JSONResponse({"git": "/panel"}), request, kul, v, _firma_bul(firma_id))
 
 
 if ayar.DEMO_MODU:

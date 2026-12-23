@@ -27,6 +27,13 @@ def sunucu_sirri(gizli: str, amac: str) -> bytes:
     return hmac.new(kok, amac.encode(), hashlib.sha256).digest()
 
 
+def sekme_anahtari(gizli: str, kullanici_id: int, surum: int, amac: str, firma: str = "") -> str:
+    """Açılan sayfaya yazılan anahtar: kullanıcıya, oturum sürümüne, işe (panel, yonetim, gecis) ve firmaya bağlıdır.
+    Başka siteden gelen istek (CSRF) ve başka firma için açılmış sekme bunu üretemez."""
+    veri = json.dumps([kullanici_id, surum, amac, firma]).encode()
+    return hmac.new(sunucu_sirri(gizli, "sekme"), veri, hashlib.sha256).hexdigest()
+
+
 class Oturum:
     def __init__(self, yonetici_sifre: str, musteri_sifre: str, gizli: str = ""):
         self.sifreler = {r: s for r, s in (("yonetici", yonetici_sifre), ("musteri", musteri_sifre)) if s}
