@@ -87,7 +87,7 @@ app/
   siparis_servisi.py  siparişin bütün kuralları (panel ve Telegram ortak)
   bayi_siparisleri.py, toptanci_menu.py, siparis_ekranlari.py  Telegram'daki sipariş yönetimi ekranları
   teknik_yonetim.py  `/yonetim` ekranının okuma uçları (genel, firmalar, sağlık, işlem kayıtları), bağlantı kontrolü, kullanıcı rolü;
-                  firma ve lisans merkezi Orkeflow Manager'dır, orada tanımlanan lisans buradaki denemeyi/üyeliği başlatmaz
+                  firma ve lisans merkezi Orkeflow Manager'dır; Manager'ın yönettiği firmada lisans ve aç/durdur oradan gelir (app/manager_kapisi.py), buradaki elle işlem reddedilir
   yetki.py        roller ve tek izin tablosu
   raporlar.py     dönem hesabı, Genel Bakış sayıları ve 9 rapor
   sorgular.py     sayfalı ve filtreli listeler

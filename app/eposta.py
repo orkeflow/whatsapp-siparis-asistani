@@ -55,7 +55,7 @@ def giris_bilgisi_metni(ad: str, firma_adi: str, eposta: str, sifre: str, adres:
     hitap = f"Merhaba {ad}," if ad else "Merhaba,"
     if yeni_hesap:
         konu = f"{firma_adi} sipariş paneliniz hazır"
-        giris = f"{firma_adi} için WhatsApp sipariş paneliniz hazır."
+        giris = f"{firma_adi} için sipariş paneliniz hazır."
     else:
         konu = f"{firma_adi} sipariş paneli: yeni geçici şifreniz"
         giris = f"{firma_adi} sipariş paneli için şifreniz sıfırlandı."

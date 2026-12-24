@@ -282,6 +282,6 @@ def test_sema_11_den_12_ye_veri_kaybolmaz(tmp_path):
         s, b = d.siparis_al("SP-1"), d.bayiler()[0]
         assert s["bayi_id"] == b["bayi_id"] and s["surum"] == 1 and s["stok_izi"] == 0 and s["toplam"] == 100
     con = sqlite3.connect(yol)
-    assert con.execute("SELECT MAX(surum) FROM sema_surumu").fetchone()[0] == SEMA_SURUMU == 13
+    assert con.execute("SELECT MAX(surum) FROM sema_surumu").fetchone()[0] == SEMA_SURUMU == 14
     d.siparis_durum_degistir("SP-1", "iptal")   # izi olmayan eski sipariş yazılı miktarla iade edilir
     assert d.urun_al("UN")["stok"] == 100

@@ -26,9 +26,9 @@ from .yonetim import DogrulamaHatasi
 HATA_SAYILMAYAN = ("panel_giris", "iki_asama", "webhook_imza", "kapso_imza", "telegram_imza", "bot_yoneticisi_imza",
                    "bilinmeyen_numara", "mesaj_gonder")
 TURLER = {
-    "firma": ("Firma", ("firma_acildi", "firma_durum", "firma_kanal", "firma_disa_aktarildi", "firma_sil", "firma_silindi", "firma_numara")),
+    "firma": ("Firma", ("firma_acildi", "firma_durum", "firma_kanal", "firma_disa_aktarildi", "firma_sil", "firma_silindi", "firma_numara", "manager_esle")),
     "bot": ("Telegram botu", ("telegram_bagla", "telegram_kaldir", "telegram_onarim", "baglanti_kontrol")),
-    "uyelik": ("Deneme ve üyelik", ("deneme_baslat", "abonelik")),
+    "uyelik": ("Deneme ve üyelik", ("deneme_baslat", "abonelik", "manager_hizmet")),
     "kullanici": ("Kullanıcı", ("kullanici_ekle", "kullanici_duzenle", "kullanici_durum", "gecici_sifre", "sifre_degisti")),
     "giris": ("Giriş ve geçiş", ("panel_giris", "iki_asama", "firmaya_gecis")),
     "destek": ("Destek", ("hata_bildirimi_islem",)),
@@ -37,6 +37,7 @@ TURLER = {
 ADLAR = {
     "firma_acildi": "Firma açıldı", "firma_durum": "Firma durumu değişti", "firma_kanal": "Mesaj kanalı değişti",
     "firma_disa_aktarildi": "Firma verisi indirildi", "firma_sil": "Firma silinemedi", "firma_silindi": "Firma silindi",
+    "manager_esle": "Orkeflow Manager eşleştirmesi", "manager_hizmet": "Lisans ya da hizmet Manager'dan değişti",
     "firma_numara": "WhatsApp numarası değişti", "telegram_bagla": "Bot bağlandı", "telegram_kaldir": "Bot kaldırıldı",
     "telegram_onarim": "Botun mesaj adresi yenilendi", "baglanti_kontrol": "Bağlantı kontrol edildi",
     "deneme_baslat": "Deneme başlatıldı", "abonelik": "Üyelik değişti", "kullanici_ekle": "Kullanıcı eklendi",
@@ -133,6 +134,8 @@ def yonlendirici(m: Baglanti) -> APIRouter:
         if f["durum"] != "aktif":
             return {"durum": "durduruldu", "nedenler": ["Firma durduruldu, mesajlar işlenmiyor."]}
         a, b, sorun, dikkat = m.abonelik(f), m.teknisyen.baglanti(f), [], []
+        if a.get("durduruldu"):
+            return {"durum": "durduruldu", "nedenler": ["Hizmet Orkeflow Manager'dan durduruldu. Sipariş alınmıyor, panel yalnız okunuyor."]}
         telegramda = (f.get("kanal") or "telegram") == "telegram"
         if a["plan"] == "baslamadi":
             dikkat.append("Asistan cevap vermiyor: deneme başlatılmadı.")

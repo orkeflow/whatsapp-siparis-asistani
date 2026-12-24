@@ -36,7 +36,7 @@ from .ayarlar import Ayar
 from .baglam import Baglam, Baglamlar
 from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, DegerDegisti, Depo, Kisi, SurumCakismasi, _simdi, sade_durum
 from .katalog import gelen_numara, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
-from . import hata_bildirimi, kapso, kimlik, panel_uclari, raporlar, sorgular, teknik_yonetim, telegram, yetki, yonetim
+from . import hata_bildirimi, kapso, kimlik, manager_kapisi, panel_uclari, raporlar, sorgular, teknik_yonetim, telegram, yetki, yonetim
 from .menu import Menu
 from .siparis_ekranlari import YarimIs
 from .siparis_servisi import IslemHatasi, SiparisServisi, toptanci_karar_dugmeleri
@@ -84,6 +84,7 @@ YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-
 SEKME_BETIGI = "<script>\n" + (Path(__file__).parent / "sekme.js").read_text(encoding="utf-8") + "</script>"
 oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE, ayar.OTURUM_ANAHTARI)  # çok firmada yalnız deneme sınırı için kullanılır
 TEST_FIRMASI = "orkeflow-test"   # telefon testlerinin firması: süresiz, numarası yeni akışlarla değişmez
+MANAGER_YONETIR = "Bu firmanın deneme ve üyeliği Orkeflow Manager'dan yönetilir. Değişikliği orada yapın."
 DENEME_SAAT = 336   # 14 gün; firma başına bir kez, yalnız Orkeflow yöneticisi başlatır
 
 
@@ -188,8 +189,8 @@ def abonelik_hatirlatma_hepsi(an: datetime | None = None) -> None:
         return
     for f in firmalar:
         try:
-            if f["durum"] != "aktif" or f["id"] == TEST_FIRMASI:
-                continue
+            if f["durum"] != "aktif" or f["id"] == TEST_FIRMASI or f.get("lisans_kaynagi") == "manager":
+                continue   # süreyi Manager yönetiyorsa haberi de o verir; müşteri iki mesaj almasın
             ab = _abonelik(f)
             if ab["plan"] not in ("deneme", "aktif") or ab["kalan_gun"] is None:
                 continue
@@ -329,7 +330,11 @@ class IkiAsamaGerekli(Exception):
 
 
 class AbonelikBitti(Exception):
-    """Deneme ya da abonelik süresi dolan firmada panel salt okunur."""
+    """Süresi dolan ya da hizmeti durdurulan firmada panel salt okunur."""
+
+    def __init__(self, durduruldu: bool = False):
+        super().__init__()
+        self.durduruldu = durduruldu
 
 
 class SekmeKilidi(Exception):
@@ -454,8 +459,8 @@ def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guven
     if not f:
         raise FirmaSecilmeli()
     _sekme_denetle(request, kul, f)
-    if kul["rol"] != "orkeflow" and request.method not in ("GET", "HEAD") and not _abonelik(f)["yazilir"]:
-        raise AbonelikBitti()
+    if kul["rol"] != "orkeflow" and request.method not in ("GET", "HEAD") and not (ab := _abonelik(f))["yazilir"]:
+        raise AbonelikBitti(ab["durduruldu"])
     return Erisim("yonetici" if kul["rol"] == "orkeflow" else "musteri", baglamlar.al(firma_id), kul)
 
 
@@ -562,7 +567,8 @@ async def iki_asama_gerekli(request: Request, exc: IkiAsamaGerekli):
 
 @app.exception_handler(AbonelikBitti)
 async def abonelik_bitti(request: Request, exc: AbonelikBitti):
-    return JSONResponse({"hata": "Deneme süreniz doldu. Değişiklik yapmak için Orkeflow ile iletişime geçin."}, status_code=403)
+    neden = "Hizmetiniz durduruldu." if exc.durduruldu else "Deneme süreniz doldu."
+    return JSONResponse({"hata": f"{neden} Değişiklik yapmak için Orkeflow ile iletişime geçin."}, status_code=403)
 
 
 def _istemci_adresi(request: Request) -> str:
@@ -2169,10 +2175,11 @@ def _abonelik(f: dict) -> dict:
         sn = (an - _tr_simdi()).total_seconds()
         kalan_gun = int(sn // 86400)
         kalan_saat = int(sn % 86400 // 3600) if sn > 0 else 0
-    aktif = plan != "baslamadi" and (kalan_gun is None or kalan_gun >= 0)
+    durduruldu = (f.get("hizmet_durumu") or "aktif") != "aktif"   # Orkeflow Manager'dan
+    aktif = plan != "baslamadi" and (kalan_gun is None or kalan_gun >= 0) and not durduruldu
     return {"plan": plan, "baslangic": f.get("deneme_baslangic") if plan == "deneme" else None,
             "bitis": str(bitis) if bitis else None, "kalan_gun": kalan_gun, "kalan_saat": kalan_saat,
-            "aktif": aktif, "yazilir": aktif or plan == "baslamadi",
+            "aktif": aktif, "yazilir": aktif or (plan == "baslamadi" and not durduruldu), "durduruldu": durduruldu,
             "deneme_kullanildi": bool(f.get("deneme_baslangic")) or plan == "deneme"}
 
 
@@ -2287,6 +2294,8 @@ def _numara_esle(f: dict, taban_adres: str, kim: str, ipucu: str | None = None) 
 def _firma_ozeti(f: dict) -> dict:
     v = {a: f[a] for a in ("id", "ad", "durum", "kapso_numara_id", "olusturuldu")}
     v["abonelik"] = _abonelik(f)
+    v["manager"] = {"bagli": bool(f.get("manager_anahtari")), "lisans": f.get("lisans_kaynagi") == "manager",
+                    "hizmet": f.get("hizmet_durumu") or "aktif", "giris_bilgisi": f.get("giris_bilgisi")}
     v["kanal"] = f.get("kanal") or "telegram"
     v["whatsapp"] = _whatsapp_durumu(f)
     v["telegram"] = _telegram_durumu(f)
@@ -2649,9 +2658,7 @@ async def bot_yoneticisi_yetki(request: Request) -> None:
 
 
 def _ic_firma_ozeti(f: dict) -> dict:
-    return {"id": f["id"], "ad": f["ad"], "durum": f.get("durum"), "kanal": f.get("kanal") or "telegram",
-            "telegram_bot": f.get("telegram_bot_adi") if f.get("telegram_bot_gizli") else None,
-            "abonelik": _abonelik(f)}
+    return manager_kapisi.ozet(kok_depo, f, _abonelik)
 
 
 @app.get("/ic/bot-yoneticisi/firma/{firma_id}", dependencies=[Depends(bot_yoneticisi_yetki)])
@@ -2700,6 +2707,8 @@ async def yonetim_abonelik(firma_id: str, request: Request, kul: dict = Depends(
         g = await _govde(request)
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
+    if f.get("lisans_kaynagi") == "manager":
+        return JSONResponse({"hata": MANAGER_YONETIR}, status_code=409)
     islem, bugun = str(g.get("islem") or ""), _tr_simdi().date()
     if islem == "uzat":
         return JSONResponse({"hata": "Deneme süresi uzatılamaz. Her firmanın tek bir 14 günlük deneme hakkı vardır."}, status_code=409)
@@ -2727,6 +2736,8 @@ def yonetim_deneme_baslat(firma_id: str, kul: dict = Depends(orkeflow_yetki)):
     f = _firma_bul(firma_id)
     if f["id"] == TEST_FIRMASI:
         return JSONResponse({"hata": "Test firması her zaman süresizdir."}, status_code=409)
+    if f.get("lisans_kaynagi") == "manager":
+        return JSONResponse({"hata": MANAGER_YONETIR}, status_code=409)
     if (f.get("plan") or "suresiz") in ("suresiz", "aktif"):
         return JSONResponse({"hata": "Bu firma ücretli ya da süresiz planda; deneme başlatılamaz."}, status_code=409)
     baslangic = _tr_simdi().replace(microsecond=0)
@@ -2928,6 +2939,9 @@ app.include_router(panel_uclari.yonlendirici(panel_uclari.Baglanti(
 app.include_router(teknik_yonetim.yonlendirici(teknik_yonetim.Baglanti(
     yetki=orkeflow_yetki, ayar=ayar, kok_depo=kok_depo, kasa=kasa, postane=postane, teknisyen=teknisyen, telegram=telegram,
     firma_bul=_firma_bul, firma_ozeti=_firma_ozeti, abonelik=_abonelik, webhook_adresi=_webhook_adresi, simdi=_tr_simdi)))
+app.include_router(manager_kapisi.yonlendirici(manager_kapisi.Baglanti(
+    yetki=bot_yoneticisi_yetki, ayar=ayar, kok_depo=kok_depo, postane=postane, baglamlar=baglamlar, abonelik=_abonelik, bitis_ani=_bitis_ani,
+    simdi=_tr_simdi, govde=_govde, test_firmasi=TEST_FIRMASI, deneme_saat=DENEME_SAAT)))
 panel_uclari.varliklari_bagla(app)
 
 

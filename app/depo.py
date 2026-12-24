@@ -26,7 +26,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 13
+SEMA_SURUMU = 14
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -49,14 +49,21 @@ CREATE TABLE IF NOT EXISTS firmalar (
     kanal TEXT NOT NULL DEFAULT 'telegram',
     telegram_bot_adi TEXT,
     telegram_bot_gizli TEXT,
-    telegram_anahtar TEXT
+    telegram_anahtar TEXT,
+    manager_anahtari TEXT,
+    hizmet_durumu TEXT NOT NULL DEFAULT 'aktif',
+    lisans_kaynagi TEXT,
+    manager_surum INTEGER NOT NULL DEFAULT 0,
+    giris_bilgisi TEXT,
+    giris_bilgisi_tarihi TEXT
 );
 CREATE TABLE IF NOT EXISTS silinen_firmalar (
     id TEXT PRIMARY KEY,
     ad TEXT NOT NULL,
     silindi TEXT NOT NULL,
     yonetici TEXT,
-    sayimlar TEXT
+    sayimlar TEXT,
+    manager_anahtari TEXT
 );
 CREATE TABLE IF NOT EXISTS kullanicilar (
     id {ID},
@@ -344,6 +351,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS bayiler_firma_kimlik ON bayiler (firma_id, bay
 CREATE INDEX IF NOT EXISTS hata_bildirimi_firma_durum ON hata_bildirimleri (firma_id, durum);
 CREATE INDEX IF NOT EXISTS telegram_baglar_telefon ON telegram_baglar (firma_id, telefon);
 CREATE UNIQUE INDEX IF NOT EXISTS firmalar_telegram_anahtar ON firmalar (telegram_anahtar);
+CREATE UNIQUE INDEX IF NOT EXISTS firmalar_manager_anahtari ON firmalar (manager_anahtari);
 CREATE INDEX IF NOT EXISTS siparisler_firma_gun ON siparisler (firma_id, gun);
 CREATE INDEX IF NOT EXISTS siparisler_firma_telefon ON siparisler (firma_id, telefon);
 CREATE INDEX IF NOT EXISTS stok_yok_firma_gun ON stok_yok_talepler (firma_id, gun);
@@ -817,6 +825,25 @@ def _goc_12_13(con, pg: bool) -> None:
         _toplu(con, pg, k)
 
 
+# sürüm 14: firmayı Orkeflow Manager açar (bkz. manager_kapisi). manager_anahtari: Manager firma kimliği + otomasyon kodu,
+# benzersiz; aynı istek ikinci firmayı açamaz, silinen firma aynı anahtarla geri gelmez. hizmet_durumu: Manager'ın aç/durdur
+# bilgisi (firmanın teknik durumundan ayrı). lisans_kaynagi 'manager' ise süreyi Manager belirler. Yalnız sütun eklenir.
+_EK_SUTUNLAR_14 = {
+    "firmalar": (("manager_anahtari", "TEXT"), ("hizmet_durumu", "TEXT NOT NULL DEFAULT 'aktif'"), ("lisans_kaynagi", "TEXT"),
+                 ("manager_surum", "INTEGER NOT NULL DEFAULT 0"), ("giris_bilgisi", "TEXT"), ("giris_bilgisi_tarihi", "TEXT")),
+    "silinen_firmalar": (("manager_anahtari", "TEXT"),),
+}
+
+
+def _goc_13_14(con, pg: bool) -> None:
+    k = []
+    for t, sutunlar in _EK_SUTUNLAR_14.items():
+        var = _sutunlar(con, pg, t)
+        k += [f"ALTER TABLE {t} ADD COLUMN {ad} {tur}" for ad, tur in sutunlar if ad not in var]
+    if k:
+        _toplu(con, pg, k)
+
+
 def _bayi_kimlikleri(con, pg: bool) -> None:
     """Kimliği olmayan bayiye kalıcı kimlik verir, eski siparişi telefonuyla o kimliğe bağlar. Her açılışta güvenle
     yeniden çalışır (yayın sırasında eski sürümün eklediği bayi de kimlik alsın). RLS sahibine de uygulandığı için
@@ -929,6 +956,8 @@ def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None,
         _goc_11_12(con, pg)
     if (surum or 0) < 13:
         _goc_12_13(con, pg)
+    if (surum or 0) < 14:
+        _goc_13_14(con, pg)
     _toplu(con, pg, _komutlar(_SEMA, pg))
     _bayi_kimlikleri(con, pg)
     if (surum or 0) < SEMA_SURUMU:
@@ -1053,7 +1082,8 @@ class Depo:
     def firma_guncelle(self, firma_id: str, **alanlar) -> None:
         izinli = {"ad", "durum", "kapso_numara_id", "kapso_musteri_id", "plan", "deneme_bitis", "abonelik_bitis", "whatsapp_numara",
                   "kapso_waba_id", "baglanti_turu", "baglanti_durumu", "baglanti_tarihi",
-                  "kanal", "telegram_bot_adi", "telegram_bot_gizli", "telegram_anahtar"}
+                  "kanal", "telegram_bot_adi", "telegram_bot_gizli", "telegram_anahtar",
+                  "manager_anahtari", "hizmet_durumu", "lisans_kaynagi", "manager_surum", "giris_bilgisi", "giris_bilgisi_tarihi"}
         if not alanlar or set(alanlar) - izinli:
             raise ValueError("geçersiz firma alanı")
         atama = ", ".join(f"{a} = ?" for a in alanlar)
@@ -1069,6 +1099,44 @@ class Depo:
 
     def silinmis_mi(self, firma_id: str) -> bool:
         return self._calistir("SELECT 1 AS v FROM silinen_firmalar WHERE id = ?", (firma_id,), getir="bir") is not None
+
+    # --- Orkeflow Manager'ın açtığı ya da eşleştirdiği firmalar (bkz. manager_kapisi) ---
+    def firma_manager(self, anahtar: str, kilitle: bool = False) -> dict | None:
+        """kilitle: işlem içinde okunur ve işlem bitene kadar aynı satırı başkası değiştiremez (SQLite'ta işlem zaten tektir)."""
+        return self._calistir("SELECT * FROM firmalar WHERE manager_anahtari = ?" + (" FOR UPDATE" if kilitle and self.pg else ""),
+                              (anahtar,), getir="bir")
+
+    def manager_silinmis_mi(self, anahtar: str) -> bool:
+        return self._calistir("SELECT 1 AS v FROM silinen_firmalar WHERE manager_anahtari = ?", (anahtar,), getir="bir") is not None
+
+    def manager_firma_ekle(self, firma_id: str, ad: str, anahtar: str) -> bool:
+        """Kimlik ya da anahtar doluysa hiçbir şey yazmaz ve False döner (aynı anda gelen istekler dahil)."""
+        return self._calistir("INSERT INTO firmalar (id, ad, durum, olusturuldu, plan, manager_anahtari, lisans_kaynagi, giris_bilgisi) "
+                              "VALUES (?, ?, 'aktif', ?, 'baslamadi', ?, 'manager', 'bekliyor') ON CONFLICT DO NOTHING RETURNING id",
+                              (firma_id, ad, _simdi(), anahtar), getir="bir") is not None
+
+    def manager_esle(self, firma_id: str, anahtar: str) -> bool:
+        """Var olan firmaya anahtarı yazar. Firma ya da anahtar başka eşleşmedeyse dokunmaz ve False döner."""
+        with self.islem():
+            sahibi = self.firma_manager(anahtar)
+            if sahibi:
+                return sahibi["id"] == firma_id
+            return self._calistir("UPDATE firmalar SET manager_anahtari = ? WHERE id = ? AND manager_anahtari IS NULL RETURNING id",
+                                  (anahtar, firma_id), getir="bir") is not None
+
+    def giris_gonderimi_al(self, firma_id: str, takili: str, bekleme: str) -> bool:
+        """Giriş bilgisi gönderimini tek isteğe verir. takili: bundan eski 'gonderiliyor' yarıda kalmış sayılır;
+        bekleme: bundan yeni 'gonderildi' varsa yenisi gönderilmez."""
+        return self._calistir("UPDATE firmalar SET giris_bilgisi = 'gonderiliyor', giris_bilgisi_tarihi = ? WHERE id = ? "
+                              "AND NOT (giris_bilgisi = 'gonderiliyor' AND COALESCE(giris_bilgisi_tarihi, '') > ?) "
+                              "AND NOT (giris_bilgisi = 'gonderildi' AND COALESCE(giris_bilgisi_tarihi, '') > ?) RETURNING id",
+                              (_simdi(), firma_id, takili, bekleme), getir="bir") is not None
+
+    def kullanici_eposta_duzelt(self, kullanici_id: int, eposta: str) -> bool:
+        """Yalnız hiç giriş yapılmamış ve şifresi belirlenmemiş hesapta; e-posta başka hesaptaysa False döner."""
+        return self._calistir("UPDATE kullanicilar SET eposta = ?, oturum_surumu = oturum_surumu + 1 WHERE id = ? AND son_giris IS NULL "
+                              "AND sifre_degismeli = 1 AND NOT EXISTS (SELECT 1 FROM kullanicilar x WHERE x.eposta = ?) RETURNING id",
+                              (eposta, kullanici_id, eposta), getir="bir") is not None
 
     def firma_sayimlari(self, firma_id: str) -> dict[str, int]:
         """Firmanın tablo başına satır sayısı (silme önizlemesi). Sayım firma görünümüyle yapılır (RLS)."""
@@ -1096,7 +1164,8 @@ class Depo:
         an = _simdi()
         yazi = json.dumps(on, ensure_ascii=False)
         sayim = self._b.firma_sil(firma_id, [
-            ("INSERT INTO silinen_firmalar (id, ad, silindi, yonetici, sayimlar) VALUES (?, ?, ?, ?, ?)", (firma_id, f["ad"], an, yonetici, yazi)),
+            ("INSERT INTO silinen_firmalar (id, ad, silindi, yonetici, sayimlar, manager_anahtari) VALUES (?, ?, ?, ?, ?, ?)",
+             (firma_id, f["ad"], an, yonetici, yazi, f.get("manager_anahtari"))),
             ("INSERT INTO islem_log (firma_id, tarih, adim, girdi, cikti) VALUES (NULL, ?, 'firma_silindi', ?, ?)",
              (an, json.dumps({"firma": firma_id, "ad": f["ad"], "yonetici": yonetici}, ensure_ascii=False), yazi))])
         return sayim

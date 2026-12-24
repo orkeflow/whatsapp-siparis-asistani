@@ -46,7 +46,8 @@ function menuCiz() {
 }
 function bantCiz() {
   const a = O.veri.abonelik, l = [];
-  if (a?.plan === "baslamadi") l.push(["", "Deneme süreniz henüz başlamadı. Ürün ve bayilerinizi şimdiden girebilirsiniz; asistan deneme başlayınca bayilerinize cevap verir."]);
+  if (a?.durduruldu) l.push(["hata", "Hizmetiniz durduruldu. Asistan bayilerinizden sipariş almıyor, panelde değişiklik yapılamıyor. Verileriniz duruyor. Devam için Orkeflow ile iletişime geçin."]);
+  else if (a?.plan === "baslamadi") l.push(["", "Deneme süreniz henüz başlamadı. Ürün ve bayilerinizi şimdiden girebilirsiniz; asistan deneme başlayınca bayilerinize cevap verir."]);
   else if (a && !a.aktif) l.push(["hata", `${a.plan === "deneme" ? "Deneme süreniz" : "Aboneliğiniz"} doldu. Asistan bayilerinize cevap vermiyor, panelde değişiklik yapılamıyor. Verileriniz duruyor. Devam için Orkeflow ile iletişime geçin.`]);
   else if (a && a.kalan_gun != null && (a.plan === "deneme" ? a.kalan_gun <= 7 : a.kalan_gun <= 7)) l.push(["", `${a.plan === "deneme" ? "Deneme süreniz" : "Aboneliğiniz"} ${a.kalan_gun > 0 ? `${a.kalan_gun} gün ${a.kalan_saat || 0} saat` : `${a.kalan_saat || 0} saat`} sonra bitiyor.`]);
   yaz($("#bantlar"), l.map(([s, y]) => h`<div class="bant ${s}" role="status">${ikon("triangle-alert")}<p>${y}</p></div>`));
@@ -124,5 +125,5 @@ $(".atla").addEventListener("click", e => { e.preventDefault(); $("#icerik").foc
 
 try {
   await kabukYukle(); bantCiz(); await sayfaAc();
-  if (izinli("ayarlar") && !O.veri.kurulum_tamam) ilkKurulum();
+  if (izinli("ayarlar") && !O.veri.kurulum_tamam && O.veri.abonelik?.yazilir !== false) ilkKurulum();
 } catch (x) { console.error(x); yaz($("#icerik"), hataKutusu(x)); eylem("yenile", () => location.reload()); }

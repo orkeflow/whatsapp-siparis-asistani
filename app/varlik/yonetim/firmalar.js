@@ -51,6 +51,7 @@ const kalan = a => a.kalan_gun > 0 ? `${a.kalan_gun} gün ${a.kalan_saat} saat k
 /* [plan adı, ek bilgi, deneme düğmesi neden kapalı] */
 function plan(f) {
   const a = f.abonelik;
+  if (a.durduruldu) return ["Hizmet durduruldu", "Orkeflow Manager'dan durduruldu. Sipariş alınmaz, panel yalnız okunur", "Önce hizmet Manager'dan açılmalı."];
   if (f.whatsapp.test_firmasi) return ["Test firması", "Süresiz", "Test firması süresizdir."];
   if (a.plan === "baslamadi") return ["Deneme başlatılmadı", "Asistan bayilere cevap vermez", ""];
   if (a.plan === "deneme") return a.aktif ? ["Denemede", `${tarihSaat(a.bitis)}, ${kalan(a)}`, "Deneme hakkı kullanıldı."] : ["Deneme süresi doldu", tarihSaat(a.bitis), "Deneme hakkı kullanıldı."];
@@ -61,7 +62,7 @@ function ozet(f) {
   const t = f.telegram, [p, ek] = plan(f);
   return h`<section class="bolum"><div class="durum-kutu">${sistemRozeti(f.sistem)}<ul>${f.sistem.nedenler.length ? f.sistem.nedenler.map(n => h`<li>${n}</li>`) : h`<li class="soluk">Bilinen bir sorun yok.</li>`}</ul></div></section>
     <section class="bolum"><div class="kimlik-kutu"><div class="ust-s"><div><span class="soluk kucuk">Tezgah firma kimliği</span><strong>${f.id}</strong></div><button type="button" class="d" data-eylem="kopyala" data-metin="${f.id}">${ikon("copy")}Kopyala</button></div>
-      <p>Orkeflow Manager'daki ORK ile başlayan firma kodu değildir. Manager'da bu firmayı eşleştirirken buradaki kimliği yazın.</p></div></section>
+      <p>${f.manager.bagli ? "Bu firma Orkeflow Manager'daki firmayla eşleşmiş." : "Orkeflow Manager'daki ORK ile başlayan firma kodu değildir. Manager'da bu firmayı eşleştirirken buradaki kimliği yazın."}</p></div></section>
     <section class="bolum"><h3>Durum</h3><dl class="bilgi">
       ${satir("Telegram botu", t.bagli ? h`<a href="${t.link}" target="_blank" rel="noopener">@${t.bot}</a>` : "Bağlı değil")}${satir("Bağlantı", telegramda(f) ? baglantiRozeti(f.baglanti) : "WhatsApp kanalında")}
       ${satir("Üyelik", h`${p}<br><span class="soluk kucuk">${ek}</span>`)}${satir("Son başarılı kontrol", f.baglanti.son_basarili ? tarihSaat(f.baglanti.son_basarili) : "Henüz yok")}
@@ -88,8 +89,8 @@ function ayar(f) {
   return h`<section class="bolum"><h3>Telegram botu</h3>${s(t.bagli ? "@" + t.bot : "Bağlı bot yok", t.bagli ? "Yeni botlar Orkeflow Manager'dan bağlanır. Bağlı botu değiştirmek ya da elle açılmış botu kaldırmak buradan yapılır." : "Yeni botu Orkeflow Manager'dan bağlayın. BotFather'dan alınmış eski bir anahtar varsa buradan bağlanır.",
       h`<button type="button" class="d k" data-eylem="bot-bagla">${t.bagli ? "Botu değiştir" : "Anahtarla bağla"}</button>${t.bagli ? h`<button type="button" class="d k tehlike" data-eylem="bot-kaldir">Botu kaldır</button>` : ""}`)}
       ${telegramda(f) ? "" : s("Mesaj kanalı WhatsApp", "Bu firma hala eski kanalda. Geçince mesajlar Telegram botundan işlenir, eski kayıtlar durur.", h`<button type="button" class="d k" data-eylem="kanal-telegram">Telegram'a geç</button>`)}</section>
-    <section class="bolum"><h3>Deneme ve üyelik</h3>${s(p, h`${ek}. Manager'da tanımlanan lisans buraya kendiliğinden yansımaz.${neden ? " " + neden : ""}`,
-      h`${neden ? "" : h`<button type="button" class="d k birincil" data-eylem="deneme-baslat">14 günlük denemeyi başlat</button>`}${test ? "" : h`<button type="button" class="d k" data-eylem="uyelik">${f.abonelik.plan === "aktif" ? "Üyelik süresini değiştir" : "Ücretli üyelik başlat"}</button>`}`)}</section>
+    <section class="bolum"><h3>Deneme ve üyelik</h3>${s(p, h`${ek}. ${f.manager.lisans ? "Bu firmanın deneme ve üyeliği Orkeflow Manager'dan yönetilir." : neden}`,
+      f.manager.lisans ? "" : h`${neden ? "" : h`<button type="button" class="d k birincil" data-eylem="deneme-baslat">14 günlük denemeyi başlat</button>`}${test ? "" : h`<button type="button" class="d k" data-eylem="uyelik">${f.abonelik.plan === "aktif" ? "Üyelik süresini değiştir" : "Ücretli üyelik başlat"}</button>`}`)}</section>
     <section class="bolum"><h3>Firma</h3>${s(aktif ? "Firma açık" : "Firma durduruldu", aktif ? "Durdurulunca bayi mesajları işlenmez, kullanıcılar giremez. Veri silinmez." : "Açılınca mesajlar yeniden işlenir, kullanıcılar girebilir.", h`<button type="button" class="d k ${aktif ? "tehlike" : ""}" data-eylem="firma-durum">${ikon(aktif ? "power" : "play")}${aktif ? "Firmayı durdur" : "Firmayı aç"}</button>`)}
       ${test ? "" : s("Firmayı sil", "Bütün verisi kalıcı silinir, geri alınamaz. Önce firma durdurulur ve verileri indirilir.", h`<button type="button" class="d k tehlike" data-eylem="firma-sil">${ikon("trash")}Firmayı sil</button>`)}</section>`;
 }
