@@ -36,7 +36,7 @@ from .ayarlar import Ayar
 from .baglam import Baglam, Baglamlar
 from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, DegerDegisti, Depo, Kisi, SurumCakismasi, _simdi, sade_durum
 from .katalog import gelen_numara, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
-from . import hata_bildirimi, kapso, kimlik, panel_uclari, raporlar, sorgular, telegram, yetki, yonetim
+from . import hata_bildirimi, kapso, kimlik, panel_uclari, raporlar, sorgular, teknik_yonetim, telegram, yetki, yonetim
 from .menu import Menu
 from .siparis_ekranlari import YarimIs
 from .siparis_servisi import IslemHatasi, SiparisServisi, toptanci_karar_dugmeleri
@@ -80,7 +80,7 @@ postane = Postane(ayar)
 zamanlayici = BackgroundScheduler(timezone=ayar.SAAT_DILIMI)
 PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8").replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
 GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8")
-YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8")
+YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8").replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
 SEKME_BETIGI = "<script>\n" + (Path(__file__).parent / "sekme.js").read_text(encoding="utf-8") + "</script>"
 oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE, ayar.OTURUM_ANAHTARI)  # çok firmada yalnız deneme sınırı için kullanılır
 TEST_FIRMASI = "orkeflow-test"   # telefon testlerinin firması: süresiz, numarası yeni akışlarla değişmez
@@ -2295,17 +2295,21 @@ def _firma_ozeti(f: dict) -> dict:
         bugun = _tr_simdi().strftime("%Y-%m-%d")
         v["bugun_siparis"] = raporlar.Raporlar(d).toplam(bugun, bugun)["adet"]
         v["bayi_sayisi"] = len(d.bayiler())
+        v["aktif_bayi"] = sorgular.bayi_sayimlari(d)["aktif"]
         v["urun_sayisi"] = len(d.urunler())
     except Exception as e:  # tek firmanın sorunu listeyi bozmasın
         v["hata"] = type(e).__name__
-    v["kullanicilar"] = [{a: k[a] for a in ("id", "eposta", "ad", "aktif", "sifre_degismeli", "son_giris")}
+    v["baglanti"] = teknisyen.baglanti(f)
+    v["kullanicilar"] = [{**{a: k[a] for a in ("id", "eposta", "ad", "aktif", "sifre_degismeli", "son_giris", "rol")},
+                          "rol_adi": yetki.rol_adi(k["rol"]), "bolumler": yetki.bolumleri_oku(k.get("izinler"))}
                          for k in kok_depo.kullanicilar(firma_id=f["id"])]
     return v
 
 
 def _gecici_sifre_ver(kul_id: int | None, firma: dict, eposta: str, ad: str, yeni_hesap: bool, rol: str = "firma",
-                      izinler: str | None = None) -> dict:
-    """Geçici şifre üretir, yazar, e-postayla gönderir. E-posta gitmezse şifre yalnız bu cevapta (bir kez) döner."""
+                      izinler: str | None = None, yapan: str | None = None) -> dict:
+    """Geçici şifre üretir, yazar, e-postayla gönderir. E-posta gitmezse şifre yalnız bu cevapta (bir kez) döner.
+    yapan: yönetim ekranındaki yönetici (işlem kaydına yazılır)."""
     sifre = kimlik.gecici_sifre()
     bitis = (_tr_simdi() + timedelta(days=kimlik.GECICI_SIFRE_GUN)).isoformat(timespec="seconds")
     if kul_id is None:
@@ -2324,7 +2328,7 @@ def _gecici_sifre_ver(kul_id: int | None, firma: dict, eposta: str, ad: str, yen
             sonuc["eposta_hatasi"] = "E-posta gönderilemedi."
     if not sonuc["eposta_gonderildi"]:
         sonuc["gecici_sifre"] = sifre  # yalnız bu cevapta görünür, hiçbir yere yazılmaz
-    kok_depo.log("gecici_sifre", {"kullanici": kul_id, "firma": firma["id"]},
+    kok_depo.log("gecici_sifre", {"kullanici": kul_id, "firma": firma["id"], **({"yonetici": yapan} if yapan else {})},
                  "eposta" if sonuc["eposta_gonderildi"] else "ekranda gösterildi")
     return sonuc
 
@@ -2460,19 +2464,24 @@ async def yonetim_firma_ac(request: Request, kul: dict = Depends(orkeflow_yetki)
     ornek_veri_yukle(d, sadece_ayar_ve_mesaj=True)
     d.ayar_kaydet({"firma_adi": ad, "yetkili_adi": yetkili})
     kok_depo.log("firma_acildi", {"firma": fid, "yonetici": kul["eposta"]}, ad)
-    sonuc = _gecici_sifre_ver(None, kok_depo.firma_al(fid), eposta, yetkili, yeni_hesap=True)
+    sonuc = _gecici_sifre_ver(None, kok_depo.firma_al(fid), eposta, yetkili, yeni_hesap=True, yapan=kul["eposta"])
     f = kok_depo.firma_al(fid)
     return {"firma": _firma_ozeti(f), **sonuc, "panel_adresi": f"{ayar.PANEL_ADRESI}/panel" if ayar.PANEL_ADRESI else "/panel"}
 
 
 @app.post("/yonetim/firmalar/{firma_id}/kullanici")
 async def yonetim_kullanici_ekle(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
+    """rol verilmezse firma yöneticisi. Orkeflow yöneticisi rolü buradan verilemez (bkz. panel_uclari.rol_dogrula)."""
     f = _firma_bul(firma_id)
     try:
-        eposta, ad = _yeni_kullanici_dogrula(await _govde(request))
+        g = await _govde(request)
+        rol, izinler = panel_uclari.rol_dogrula(g) if "rol" in g else ("firma", None)
+        eposta, ad = _yeni_kullanici_dogrula(g)
     except DogrulamaHatasi as e:
         return _dogrulama_cevabi(e)
-    return _gecici_sifre_ver(None, f, eposta, ad, yeni_hesap=True)
+    sonuc = _gecici_sifre_ver(None, f, eposta, ad, yeni_hesap=True, rol=rol, izinler=izinler, yapan=kul["eposta"])
+    kok_depo.log("kullanici_ekle", {"firma": f["id"], "kullanici": sonuc["kullanici_id"], "yonetici": kul["eposta"]}, {"rol": rol})
+    return sonuc
 
 
 @app.post("/yonetim/kullanicilar/{kullanici_id}/sifre-sifirla")
@@ -2480,7 +2489,7 @@ def yonetim_sifre_sifirla(kullanici_id: int, kul: dict = Depends(orkeflow_yetki)
     k = kok_depo.kullanici_al(kullanici_id)
     if not k or k["rol"] not in yetki.ROLLER:
         raise HTTPException(404, "Kullanıcı bulunamadı.")
-    return _gecici_sifre_ver(k["id"], _firma_bul(k["firma_id"]), k["eposta"], k["ad"], yeni_hesap=False)
+    return _gecici_sifre_ver(k["id"], _firma_bul(k["firma_id"]), k["eposta"], k["ad"], yeni_hesap=False, yapan=kul["eposta"])
 
 
 @app.post("/yonetim/kullanicilar/{kullanici_id}/durum")
@@ -2490,7 +2499,7 @@ async def yonetim_kullanici_durum(kullanici_id: int, request: Request, kul: dict
         raise HTTPException(404, "Kullanıcı bulunamadı.")
     aktif = bool((await _govde(request)).get("aktif"))
     kok_depo.kullanici_aktif_yap(k["id"], aktif)
-    kok_depo.log("kullanici_durum", {"kullanici": k["id"], "yonetici": kul["eposta"]}, "aktif" if aktif else "kapatildi")
+    kok_depo.log("kullanici_durum", {"firma": k["firma_id"], "kullanici": k["id"], "yonetici": kul["eposta"]}, "aktif" if aktif else "kapatildi")
     return {"id": k["id"], "aktif": aktif}
 
 
@@ -2916,6 +2925,9 @@ app.include_router(panel_uclari.yonlendirici(panel_uclari.Baglanti(
     izin=izin, ayar=ayar, cok=COK, kok_depo=kok_depo, kasa=kasa, postane=postane, er_firmasi=_er_firmasi, telegram_durumu=_telegram_durumu,
     whatsapp_durumu=_whatsapp_durumu, firma_bilgisi=_firma_bilgisi, firma_dogrula=firma_dogrula, gecici_sifre_ver=_gecici_sifre_ver,
     yeni_kullanici_dogrula=_yeni_kullanici_dogrula, siparis_filtresi=_siparis_filtresi)))
+app.include_router(teknik_yonetim.yonlendirici(teknik_yonetim.Baglanti(
+    yetki=orkeflow_yetki, ayar=ayar, kok_depo=kok_depo, kasa=kasa, postane=postane, teknisyen=teknisyen, telegram=telegram,
+    firma_bul=_firma_bul, firma_ozeti=_firma_ozeti, abonelik=_abonelik, webhook_adresi=_webhook_adresi, simdi=_tr_simdi)))
 panel_uclari.varliklari_bagla(app)
 
 

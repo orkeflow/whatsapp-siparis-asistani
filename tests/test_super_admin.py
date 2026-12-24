@@ -57,7 +57,7 @@ class KapsoTaklit:
 
 # ------------------------------------------------------------------ /admin ve iki aşamalı doğrulama
 def test_admin_adresi_yalniz_dogrulanmis_yoneticiye(sistem):
-    assert sistem.yon.get("/admin").status_code == 200 and "Firmalar" in sistem.yon.get("/admin").text
+    assert sistem.yon.get("/admin").status_code == 200 and "Teknik Yönetim" in sistem.yon.get("/admin").text
     assert sistem.yon.get("/yonetim").status_code == 200  # eski adres de çalışır
     musteri = _giris(sistem, "a-gida")
     assert musteri.get("/admin", follow_redirects=False).status_code == 403
