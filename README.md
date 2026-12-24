@@ -10,8 +10,8 @@ süresi bitmiş firmaya yazan bayiye günde bir kez "sipariş hattı şu an kapa
 
 ## Kanal: Telegram (2026-12-07'den beri), WhatsApp kenarda
 
-- Her firmanın kendi botu vardır (BotFather'dan, firmanın adıyla). Yönetici `/yonetim` → firma kartı → **Telegram Botu Bağla**
-  penceresine BotFather'ın verdiği anahtarı yapıştırır. Sunucu botu doğrular (`getMe`), mesaj adresini kurar
+- Her firmanın kendi botu vardır (BotFather'dan, firmanın adıyla). Yeni bot Orkeflow Manager'dan bağlanır; elle bağlamak ya da
+  değiştirmek için yönetici `/yonetim` → firma detayı → **Teknik ayarlar** penceresine BotFather'ın verdiği anahtarı yapıştırır. Sunucu botu doğrular (`getMe`), mesaj adresini kurar
   (`setWebhook`, adres `/webhook/telegram/<firmaya özel anahtar>`), bot anahtarını `SIFRELEME_ANAHTARI` ile şifreli saklar.
   Telegram'ın yolladığı gizli başlık adresteki anahtardan `SIFRELEME_ANAHTARI` ile türetilir; adres görünse bile tahmin edilemez.
 - Bayi botu bir kez başlatır ve **Numaramı paylaş** düğmesine basar. Telegram'ın verdiği numara (yalnız kişinin kendi numarası
@@ -20,14 +20,14 @@ süresi bitmiş firmaya yazan bayiye günde bir kez "sipariş hattı şu an kapa
 - **Telegram'da sipariş düğmelerle ya da yazarak verilir.** Düğmeli akış (`app/menu.py`): ana menü → ürün grubu → ürün → miktar (hazır miktarlar ya da tuş takımı) → sepet → özet → Onayla. Yazılı mesaj (`main._telegram_isle` → `akis.Asistan.mesaj_isle`) WhatsApp sürümündeki sipariş motoruna gider: yazım hatası, Türkçe karaktersiz yazım, kısaltma (kl, pk), sayı kelimeleri, alt alta satırlar; sepet komutları (`app/duzenleme.py`: "yağı çıkar", "yağı 5 koli yap", "10 değil 100", "bundan 2 tane daha", "siparişimi göster", "şimdilik beklet", "hepsini iptal et", fiyat sorusu). Eksi/sıfır, satış birimine uymayan buçuklu miktar ve belirsiz ürün bayiye sorulur; sipariş yalnız özetten sonra açık onayla kesinleşir. Aynı bayinin eşzamanlı mesajları sırayla işlenir (bayi kilidi). Fotoğraf ve ses işlenmez, menü gösterilir. Ürünler panelin Ürünler bölümünden (elle ya da Excel) gelir; "Grup" sütunu bayinin gördüğü grupları belirler, boş grup "Diğer" olur. Stok, alışılmadık miktar ve personel kontrolü WhatsApp'taki sipariş akışının aynısıdır. Düğmeli akışın cevapları onay modunda da taslak beklemez.
 - Gün sonu raporu ve "yeni sipariş" bildirimi de rapor numarasının Telegram'ına gider; o kişi de botu bir kez başlatmalıdır.
   Başlatmamışsa mesaj panelde "botu başlatmadı" diye bekler, teknisyen firma panelinde uyarır.
-- WhatsApp (Kapso) kodu silinmedi. Firma bazında `kanal` alanı vardır (`telegram` | `whatsapp`); `/yonetim` → "Eski kanal:
-  WhatsApp (kenarda)" altından geri açılır. Geri dönüş tarifi: `TELEGRAM_GECIS.md`.
+- WhatsApp (Kapso) kodu silinmedi. Firma bazında `kanal` alanı vardır (`telegram` | `whatsapp`); `/yonetim` ekranında
+  WhatsApp kurulumu yoktur, yalnız hala o kanaldaki firmada "Telegram'a geç" görünür; WhatsApp'a dönüş `POST /yonetim/firmalar/<id>/kanal` ucuyladır. Geri dönüş tarifi: `TELEGRAM_GECIS.md`.
 
 ## Mimari
 
 Çok firmalı yapı tek Railway `Postgres` ve mevcut `siparis-asistani` servisidir (`COK_FIRMA=evet`). Etkin kanal Telegram: her firmanın kendi botu vardır, mesaj adresindeki firmaya özel anahtar firmayı seçer. (Kenardaki WhatsApp yolunda tek Orkeflow Kapso projesinde her müşterinin kendi numarası bulunur; webhook `phone_number_id` ile firmayı seçer.) Testler aynı veritabanındaki "Orkeflow Test" firmasında yapılır.
 
-Firma verileri `firma_id` ve Postgres RLS (`app.firma_id`) ile ayrılır. `DATABASE_URL`, süper kullanıcı olmayan ve RLS'i atlayamayan `siparis_uygulama` rolünü kullanır; `DATABASE_ADMIN_URL` yalnız şema ve göç içindir. E-posta ve şifreyle `/giris`, firma için `/panel`, Orkeflow için `/yonetim` kullanılır. Yeni müşteri bu ekrandan eklenir; yeni proje, servis veya veritabanı açılmaz.
+Firma verileri `firma_id` ve Postgres RLS (`app.firma_id`) ile ayrılır. `DATABASE_URL`, süper kullanıcı olmayan ve RLS'i atlayamayan `siparis_uygulama` rolünü kullanır; `DATABASE_ADMIN_URL` yalnız şema ve göç içindir. E-posta ve şifreyle `/giris`, firma için `/panel`, Orkeflow için `/yonetim` kullanılır. Yeni müşteri bu ekranda Ayarlar → Gelişmiş Yönetim → Yeni Firma ile eklenir; yeni proje, servis veya veritabanı açılmaz.
 
 Canlıda (2026-11-15'ten beri) bu yapı çalışır; eski deneme verisi yedeklenip temizlendi, adımlar `TEK_VERITABANI_PLANI.md` içindedir. Demo servisi `DEMO_MODU=evet` ile tek firma modunda, konteyner içi geçici SQLite dosyasında değişmeden çalışır.
 
@@ -61,11 +61,14 @@ app/
                   (bot adresini yenile, gidemeyeni yeniden gönder, takılanı yeniden işle); tutarsa kendisi kapatıp firmaya yazar
   main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu ve teknisyen zamanlayıcısı
   panel_uclari.py panelin okuma, rapor, dosya, personel ve Telegram uçları (main.py'deki kayıt uçlarının yanında)
+  teknik_yonetim.py  `/yonetim` ekranının okuma uçları (genel, firmalar, sağlık, işlem kayıtları), bağlantı kontrolü, kullanıcı rolü;
+                  firma ve lisans merkezi Orkeflow Manager'dır, orada tanımlanan lisans buradaki denemeyi/üyeliği başlatmaz
   yetki.py        roller ve tek izin tablosu
   raporlar.py     dönem hesabı, Genel Bakış sayıları ve 9 rapor
   sorgular.py     sayfalı ve filtreli listeler
   pdf.py          sipariş ve rapor PDF'i, karekod
   panel.html      panelin iskeleti; ekranlar varlik/panel/*.js, görünüm varlik/panel/tema.css
+  yonetim.html    Tezgah · Teknik Yönetim iskeleti; ekranlar varlik/yonetim/*.js, ortak parçalar varlik/panel/cekirdek.js'ten
   giris.html
 araclar/musteri_linki.py   yeni müşteri için Kapso WhatsApp bağlantı linki
 senaryolar.py           5 örnek konuşmayı baştan sona çalıştırır

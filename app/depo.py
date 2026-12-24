@@ -922,6 +922,12 @@ class Depo:
                        (self._f(), _simdi(), kisi.ad, kisi.rol, islem, nesne_turu, None if nesne is None else str(nesne),
                         json.dumps(ayrinti, ensure_ascii=False, default=str) if ayrinti else None))
 
+    def son_denetim(self, limit: int) -> tuple[int, list[dict]]:
+        """Firma panelinde yapılan işlemler: (toplam, en yeni limit kayıt)."""
+        n = int(self._calistir("SELECT COUNT(*) AS n FROM denetim_kayitlari WHERE firma_id = ?", (self._f(),), getir="bir")["n"])
+        return n, self._calistir("SELECT id, tarih, kisi, rol, islem, nesne_turu, nesne FROM denetim_kayitlari WHERE firma_id = ? "
+                                 "ORDER BY tarih DESC, id DESC LIMIT ?", (self._f(), limit), getir="hepsi")
+
     def denetim_kayitlari(self, nesne_turu: str, nesne: str, limit: int = 100) -> list[dict]:
         rows = self._calistir("SELECT tarih, kisi, rol, islem, ayrinti FROM denetim_kayitlari WHERE firma_id = ? AND nesne_turu = ? "
                               "AND nesne = ? ORDER BY id LIMIT ?", (self._f(), nesne_turu, str(nesne), limit), getir="hepsi")
@@ -1436,6 +1442,31 @@ class Depo:
         kosul, p = self._log_kosulu()
         return self._calistir(f"SELECT id, tarih, adim, hata FROM islem_log WHERE {kosul} AND hata IS NOT NULL AND id > ? "
                               "AND tarih >= ? ORDER BY id LIMIT ?", p + (son_id, alt_tarih, limit), getir="hepsi")
+
+    def hata_sayisi(self, alt_tarih: str, haric: tuple[str, ...] = ()) -> int:
+        """alt_tarih'ten beri düşen hatalı kayıtlar; haric: sistem hatası sayılmayan adımlar."""
+        kosul, p = self._log_kosulu()
+        ek = f" AND adim NOT IN ({', '.join('?' * len(haric))})" if haric else ""
+        return int(self._calistir(f"SELECT COUNT(*) AS n FROM islem_log WHERE {kosul} AND hata IS NOT NULL AND tarih >= ?{ek}",
+                                  p + (alt_tarih,) + tuple(haric), getir="bir")["n"])
+
+    def hata_kayitlari(self, alt_tarih: str, haric: tuple[str, ...] = (), limit: int = 50) -> list[dict]:
+        kosul, p = self._log_kosulu()
+        ek = f" AND adim NOT IN ({', '.join('?' * len(haric))})" if haric else ""
+        return self._calistir(f"SELECT id, tarih, adim, hata FROM islem_log WHERE {kosul} AND hata IS NOT NULL AND tarih >= ?{ek} "
+                              "ORDER BY id DESC LIMIT ?", p + (alt_tarih,) + tuple(haric) + (limit,), getir="hepsi")
+
+    def islem_kayitlari(self, adimlar: tuple[str, ...], limit: int, firma: str | None = None) -> tuple[int, list[dict]]:
+        """İşlem kayıtları: (toplam, en yeni limit kayıt). firma: sistem logunda yalnız o firmayı anan kayıtlar."""
+        kosul, p = self._log_kosulu()
+        kosul += f" AND adim IN ({', '.join('?' * len(adimlar))})"
+        p += tuple(adimlar)
+        if firma:
+            kosul += " AND girdi LIKE ?"
+            p += (f'%"firma": "{firma}"%',)
+        n = int(self._calistir(f"SELECT COUNT(*) AS n FROM islem_log WHERE {kosul}", p, getir="bir")["n"])
+        return n, self._calistir(f"SELECT id, tarih, adim, girdi, cikti, hata FROM islem_log WHERE {kosul} ORDER BY tarih DESC, id DESC LIMIT ?",
+                                 p + (limit,), getir="hepsi")
 
     def log_kayitlari(self, adim: str, alt_tarih: str, limit: int = 50) -> list[dict]:
         kosul, p = self._log_kosulu()

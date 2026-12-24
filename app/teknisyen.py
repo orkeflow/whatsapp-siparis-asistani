@@ -151,6 +151,27 @@ def _rapor_numarasi(t, b, an):
     return "Rapor numarası boş ya da hatalı. Gün sonu raporu ve yeni sipariş bildirimleri size ulaşmaz."
 
 
+BAGLANTI_ESKI = timedelta(minutes=30)   # bundan eski denetim sonucu "çalışıyor" sayılmaz
+WEBHOOK_HATASI_SN = 30 * 60
+
+
+def baglanti_sonucu(d: dict | None, beklenen: str | None, an, hata: Exception | None = None) -> tuple[str, str]:
+    """Botun mesaj adresi bilgisinden yönetim ekranının göreceği sonuç: (calisiyor | sorunlu | ulasilamadi, sade açıklama)."""
+    if hata is not None:
+        if getattr(hata, "durum_kodu", None) in (401, 404):
+            return "sorunlu", "Telegram bu botun anahtarını kabul etmiyor."
+        return "ulasilamadi", "Telegram'a ulaşılamadı, durum doğrulanamadı."
+    d = d if isinstance(d, dict) else {}
+    if not d.get("url"):
+        return "sorunlu", "Botun mesaj adresi kurulu değil. Bayi mesajları sisteme gelmez."
+    if beklenen and d["url"] != beklenen:
+        return "sorunlu", "Bot başka bir adrese bağlı. Bayi mesajları bu sisteme gelmez."
+    son = d.get("last_error_date")
+    if son and an.timestamp() - float(son) < WEBHOOK_HATASI_SN:
+        return "sorunlu", "Son yarım saatte bota gelen mesajlar sisteme ulaşmadı."
+    return "calisiyor", "Bağlantı sağlıklı."
+
+
 def _whatsapp_koptu(t, b, an):
     """Kanalın kopukluğu: WhatsApp'ta Kapso'nun bildirdiği kopma, Telegram'da botun mesaj adresindeki son hata."""
     if not t.baglamlar.cok_firma:
@@ -162,10 +183,12 @@ def _whatsapp_koptu(t, b, an):
             return None
         try:
             d = telegram_webhook_durumu(g.anahtar)
-        except Exception:
+        except Exception as e:
+            t.baglanti_yaz(f, *baglanti_sonucu(None, None, an, e), an=an)
             return None  # Telegram'a ulaşılamadı: bir sonraki turda yeniden bakılır
+        t.baglanti_yaz(f, *baglanti_sonucu(d, t.webhook_adresi(f) if t.webhook_adresi else None, an), an=an)
         son = d.get("last_error_date")
-        if son and an.timestamp() - float(son) < 30 * 60:
+        if son and an.timestamp() - float(son) < WEBHOOK_HATASI_SN:
             return "Telegram botunuza gelen mesajlar sisteme ulaşmıyor. Bayi mesajları cevapsız kalabilir."
         return None
     if f.get("kapso_numara_id") and f.get("baglanti_durumu") == "koptu":
@@ -306,6 +329,8 @@ class Teknisyen:
         self._sessizdi = False
         self._db_bildirim = None
         self.son_tur: dict | None = None
+        self.son_basarili_tur: str | None = None   # bütün kontrolleri tamamlanan son tur
+        self._baglantilar: dict[str, dict] = {}    # firma -> botun son denetim sonucu (bellekte; açılışta ilk tur doldurur)
 
     # ------------------------------------------------------------ yardımcılar
     def sessiz_mi(self, an: datetime) -> bool:
@@ -323,6 +348,32 @@ class Teknisyen:
     def _kendi_hatasi(self, ad: str, e: Exception, an) -> None:
         hata_kaydet(self.kok, an, exc=e, nerede="teknisyen")
         self.kok.log("teknisyen", {"kontrol": ad}, None, hata=f"{type(e).__name__}: {e}")
+
+    # ------------------------------------------------------------ bot bağlantısının son denetim sonucu
+    def baglanti_yaz(self, f: dict, durum: str, aciklama: str, an=None) -> dict:
+        """Tur ve yönetim ekranındaki elle kontrol aynı kaydı günceller. Bulgu ve bildirimleri etkilemez."""
+        an = an or self._simdi()
+        eski = self._baglantilar.get(f["id"]) or {}
+        if eski.get("bot") != f.get("telegram_bot_adi"):
+            eski = {}
+        yazi = _an_yazi(an)
+        self._baglantilar[f["id"]] = {"bot": f.get("telegram_bot_adi"), "durum": durum, "aciklama": aciklama, "zaman": yazi,
+                                      "son_basarili": yazi if durum == "calisiyor" else eski.get("son_basarili")}
+        return self.baglanti(f)
+
+    def baglanti(self, f: dict, an=None) -> dict:
+        """Firmanın bot bağlantısı: bagli_degil | denetlenmedi | calisiyor | sorunlu | ulasilamadi. Hiç bakılmamış ya da
+        eskimiş sonuç "çalışıyor" görünmez."""
+        bos = {"zaman": None, "son_basarili": None}
+        if not (f.get("telegram_bot_adi") and f.get("telegram_bot_gizli")):
+            return {"durum": "bagli_degil", "aciklama": "Bağlı bir Telegram botu yok.", **bos}
+        r = self._baglantilar.get(f["id"])
+        if not r or r["bot"] != f["telegram_bot_adi"]:
+            return {"durum": "denetlenmedi", "aciklama": "Bu bot henüz denetlenmedi.", **bos}
+        v = {a: r[a] for a in ("durum", "aciklama", "zaman", "son_basarili")}
+        if (an or self._simdi()) - self._tarih(r["zaman"]) > BAGLANTI_ESKI:
+            v.update(durum="denetlenmedi", aciklama="Son kontrolün üzerinden yarım saatten fazla geçti.")
+        return v
 
     # ------------------------------------------------------------ tur
     def tur(self) -> dict:
@@ -389,6 +440,8 @@ class Teknisyen:
                 pass
         sonuc["sure_ms"] = int((self._saat() - bas) * 1000)
         self.son_tur = sonuc
+        if not sonuc["yarim"] and all(x == "tamam" for x in sonuc["kontroller"].values()):
+            self.son_basarili_tur = sonuc["tarih"]
         return sonuc
 
     # ------------------------------------------------------------ veritabanı
@@ -780,5 +833,5 @@ class Teknisyen:
                     duzeltilen.append({"firma": ad, "tarih": r["tarih"], "ne": r["girdi"], "sonuc": r["cikti"]})
         bulgular.sort(key=lambda x: x["son"], reverse=True)
         bulgular.sort(key=lambda x: x["durum"] != "acik")  # önce açıklar, her grupta en yeni üstte
-        return {"son_tur": self.son_tur, "telegram": bool(self.telegram and self.telegram.hazir),
+        return {"son_tur": self.son_tur, "son_basarili_tur": self.son_basarili_tur, "telegram": bool(self.telegram and self.telegram.hazir),
                 "bulgular": bulgular, "takilan": takilan, "duzeltilen": sorted(duzeltilen, key=lambda x: x["tarih"], reverse=True)}

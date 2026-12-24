@@ -64,6 +64,20 @@ def gun_oku(gun, an: datetime) -> str:
     return g.isoformat()
 
 
+def rol_dogrula(g: dict) -> tuple[str, str | None]:
+    """Yalnız yetki.ROLLER verilebilir: Orkeflow yöneticisi rolü buradan hiçbir şekilde oluşmaz."""
+    rol = str(g.get("rol") or "")
+    if rol not in yetki.ROLLER:
+        raise DogrulamaHatasi({"rol": "Bir rol seçin."})
+    if rol != "izleyici":
+        return rol, None
+    gelen = g.get("bolumler") if isinstance(g.get("bolumler"), list) else []
+    bolumler = [b for b in yetki.BOLUMLER if b in gelen]
+    if not bolumler:
+        raise DogrulamaHatasi({"bolumler": "Görebileceği en az bir bölüm seçin."})
+    return rol, json.dumps(bolumler)
+
+
 def _dosya(veri: bytes, ad: str, tur: str, goster: bool = False) -> Response:
     return Response(veri, media_type=tur, headers={"Content-Disposition": f'{"inline" if goster else "attachment"}; filename="{ad}"',
                                                    "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
@@ -334,19 +348,6 @@ def yonlendirici(m: Baglanti) -> APIRouter:
                 "bolumler": yetki.bolumleri_oku(k.get("izinler")), "son_giris": k["son_giris"], "sifre_bekliyor": bool(k["sifre_degismeli"]),
                 "kendisi": bool(er.kullanici and er.kullanici["id"] == k["id"])}
 
-    def _rol_dogrula(g: dict) -> tuple[str, str | None]:
-        """Yalnız yetki.ROLLER verilebilir: Orkeflow yöneticisi rolü buradan hiçbir şekilde oluşmaz."""
-        rol = str(g.get("rol") or "")
-        if rol not in yetki.ROLLER:
-            raise DogrulamaHatasi({"rol": "Bir rol seçin."})
-        if rol != "izleyici":
-            return rol, None
-        gelen = g.get("bolumler") if isinstance(g.get("bolumler"), list) else []
-        bolumler = [b for b in yetki.BOLUMLER if b in gelen]
-        if not bolumler:
-            raise DogrulamaHatasi({"bolumler": "Görebileceği en az bir bölüm seçin."})
-        return rol, json.dumps(bolumler)
-
     def _personel_al(er, kullanici_id: int) -> dict:
         k = m.kok_depo.kullanici_al(kullanici_id) if m.cok else None
         if not k or k["firma_id"] != er.depo.firma_id or k["rol"] not in yetki.ROLLER:
@@ -368,7 +369,7 @@ def yonlendirici(m: Baglanti) -> APIRouter:
             raise HTTPException(404, "Bu kurulumda personel hesabı açılamaz.")
         g = await _govde(request)
         try:
-            rol, izinler = _rol_dogrula(g)
+            rol, izinler = rol_dogrula(g)
             eposta, ad = m.yeni_kullanici_dogrula(g)
             if len(ad) < 2:
                 raise DogrulamaHatasi({"ad": "Personelin adını yazın."})
@@ -384,7 +385,7 @@ def yonlendirici(m: Baglanti) -> APIRouter:
     async def personel_duzenle(kullanici_id: int, request: Request, er=Depends(izin("personel"))):
         k, g = _personel_al(er, kullanici_id), await _govde(request)
         try:
-            rol, izinler = _rol_dogrula({"rol": k["rol"], "bolumler": yetki.bolumleri_oku(k.get("izinler")), **g})
+            rol, izinler = rol_dogrula({"rol": k["rol"], "bolumler": yetki.bolumleri_oku(k.get("izinler")), **g})
             ad = " ".join(str(g.get("ad", k["ad"]) or "").split())[:80]
             if len(ad) < 2:
                 raise DogrulamaHatasi({"ad": "Personelin adını yazın."})

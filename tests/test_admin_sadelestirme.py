@@ -3,6 +3,7 @@
 Kapso'ya gerçek istek atılmaz. Silme yalnız SQLite test veritabanında yapılır.
 """
 import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -174,12 +175,13 @@ def test_yonetici_linki_bagli_firmada_acilmaz_koparsa_yeniden_baglar(sistem, mon
 
 # ------------------------------------------------------------------ sade düğmeler
 def test_admin_ekraninda_kaldirilan_dugmeler_yok(sistem):
-    sayfa = sistem.yon.get("/admin").text
-    for yok in ("Panelini aç", "Aboneliği başlat", "Süresiz yap", "Numarayı elle bağla", "Numarayı otomatik eşle",
-                "+14 gün", "WhatsApp bağlantı linki"):
+    kok = Path(__file__).resolve().parent.parent / "app" / "varlik" / "yonetim"
+    assert "/yonetim/uygulama.js" in sistem.yon.get("/admin").text
+    sayfa = "\n".join(p.read_text(encoding="utf-8") for p in kok.glob("*.js"))
+    for yok in ("Aboneliği başlat", "Süresiz yap", "Numarayı elle bağla", "Numarayı otomatik eşle",
+                "+14 gün", "WhatsApp bağlantı linki", "WhatsApp Bağlantısını Yönet", "WhatsApp'a geç"):
         assert yok not in sayfa, yok
-    for var in ("Yeni Firma", "WhatsApp Bağlantısını Yönet", "14 Günlük Denemeyi Başlat", "Kullanıcı Ekle", "Firmayı Durdur",
-                "Yeni Geçici Şifre", "Girişini Kapat", "Firma Sil"):
+    for var in ("Yeni Firma", "14 günlük denemeyi başlat", "Kullanıcı ekle", "Firmayı durdur", "Geçici şifre", "Girişi kapat", "Firmayı sil"):
         assert var in sayfa, var
     assert json.loads(json.dumps(sistem.yon.get("/yonetim/firmalar").json()))["firmalar"]
     assert TestClient(sistem.main.app, base_url="https://test").get("/yonetim/firmalar/a-gida/whatsapp").status_code == 401
