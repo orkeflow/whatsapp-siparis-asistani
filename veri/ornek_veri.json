@@ -63,7 +63,7 @@
     {"anahtar": "bos_sepet", "metin": "Sepetinizde ürün kalmadı. Yeni sipariş için ürünleri yazabilirsiniz."},
     {"anahtar": "hata", "metin": "Kısa bir sorun oluştu, mesajınızı işleyemedim. Lütfen birkaç dakika sonra tekrar yazın."},
     {"anahtar": "icmal", "metin": "Gün sonu icmali ({tarih})\nSipariş sayısı: {siparis_sayisi}\nToplam tutar: {toplam} TL\nEn çok istenen ürün: {en_cok_urun}\n\nBayi bazında:\n{bayiler}"},
-    {"anahtar": "yeni_siparis", "metin": "Yeni sipariş: {siparis_no}\nBayi: {bayi}\n{kalemler}\nToplam: {toplam} TL"},
+    {"anahtar": "yeni_siparis", "metin": "📥 Yeni Sipariş #{siparis_no}\n\nBayi: {bayi}\nTarih: {tarih}\nSaat: {saat}\n\nÜrünler:\n{kalemler}\n\nGenel Toplam: {toplam} TL"},
     {"anahtar": "gecmis_secim_sorusu", "metin": "\"{satir}\" için geçmiş siparişlerinizde birden fazla ürün var. Hangisini istiyorsunuz? Rakamla cevaplayın:\n{secenekler}\n0) Bu kalemi çıkar"},
     {"anahtar": "gecmiste_yok", "metin": "\"{satir}\": geçmiş siparişlerinizde buna uyan bir ürün bulamadım, ürün listemizden bakıyorum."},
     {"anahtar": "fiyat_talebi_notu", "metin": "Fiyat talebinizi firmaya ilettim. Özetteki fiyatlar bugünkü liste fiyatıdır. Farklı bir fiyat uygulanacaksa satış ekibimiz size dönecek."},
@@ -76,8 +76,12 @@
     {"anahtar": "kontrol_notu", "metin": "Siparişiniz ekibimizin kontrolünden sonra hazırlanacak. Onaylanınca size haber vereceğiz."},
     {"anahtar": "yeni_siparis_olagan_disi", "metin": "Olağan dışı miktar (bayi teyit etti):\n{kalemler}"},
     {"anahtar": "yeni_siparis_kontrol_notu", "metin": "Bu sipariş panelde kontrolünüzü bekliyor. Onaylamadan hazırlığa geçmez."},
-    {"anahtar": "personel_onayladi", "metin": "{siparis_no} numaralı siparişiniz onaylandı, hazırlanıyor.\n{kalemler}\nToplam: {toplam} TL"},
-    {"anahtar": "personel_reddetti", "metin": "{siparis_no} numaralı siparişiniz onaylanmadı.\nSebep: {sebep}\nDüzeltip yeniden sipariş verebilirsiniz."}
+    {"anahtar": "personel_onayladi", "metin": "✅ Siparişiniz onaylandı.\nÜrünleriniz hazırlanmaya başlandı.\n\nSipariş No: {siparis_no}\n{kalemler}\nToplam: {toplam} TL"},
+    {"anahtar": "personel_reddetti", "metin": "{siparis_no} numaralı siparişiniz onaylanmadı.\nSebep: {sebep}\nDüzeltip yeniden sipariş verebilirsiniz."},
+    {"anahtar": "siparis_hazir", "metin": "📦 Siparişiniz hazır.\nYola çıktığında size haber vereceğiz.\n\nSipariş No: {siparis_no}\nToplam: {toplam} TL"},
+    {"anahtar": "siparis_yolda", "metin": "🚚 Siparişiniz yola çıktı!\n\nSipariş No: {siparis_no}\nFirma: {firma}\nToplam: {toplam} TL\n\nÜrünleriniz ulaştığında teslimatınızı aşağıdaki düğmeden doğrulayabilirsiniz."},
+    {"anahtar": "siparis_teslim", "metin": "✅ Siparişiniz teslim edildi olarak kaydedildi.\n\nSipariş No: {siparis_no}\nToplam: {toplam} TL\n\nBir sorun varsa aşağıdaki düğmeden bildirebilirsiniz."},
+    {"anahtar": "siparis_iptal", "metin": "❌ {siparis_no} numaralı siparişiniz iptal edildi.\nSebep: {sebep}"}
   ],
   "Ayarlar": [
     {"anahtar": "firma_adi", "deger": "Tezgah Yazılı Sipariş"},

@@ -22,14 +22,15 @@ from starlette.staticfiles import StaticFiles
 from . import pdf, raporlar, sorgular, telegram, yetki, yonetim
 from .katalog import telefon_normalize
 from .mesajlasma import TOPTANCIYA, sade_hata
+from .siparis_servisi import TALEP_ADLARI, TALEP_DURUMLARI, SiparisServisi, fark_metni
 from .yonetim import DogrulamaHatasi
 
 VARLIK = Path(__file__).parent / "varlik"
 MESAJ_TURLERI = {"bayi_cevap": "Bayiye cevap", "yeni_siparis": "Yeni sipariş haberi", "icmal": "Gün sonu raporu", "personel_karari": "Onay ya da ret haberi",
                  "hata_cevabi": "Destek cevabı", "hata_bildirimi": "Sistem bildirimi", "abonelik_hatirlatma": "Abonelik hatırlatması", "onay": "Sipariş onayı",
-                 "destek": "Bayi görüşme isteği"}
+                 "destek": "Bayi görüşme isteği", "siparis_haberi": "Sipariş durumu haberi", "siparis_olayi": "Bayi işlemi haberi"}
 KANAL_ADI = {"telegram": "Telegram", "eposta": "E-posta", "ikisi": "Telegram ve e-posta"}
-ISLEMLER = {"siparis_durum": "Durum değişti", "siparis_duzelt": "Miktarlar düzeltildi", "siparis_notu": "Personel notu yazıldı"}
+ISLEMLER = {"siparis_durum": "Durum değişti", "siparis_duzelt": "Miktarlar düzeltildi", "siparis_notu": "Personel notu yazıldı", "siparis_talebi": "Bayi talebi"}
 STOK_SEBEPLERI = {"siparis": "Sipariş", "iptal": "Sipariş iptali", "duzeltme": "Sipariş düzeltmesi", "elle": "Elle düzenleme", "excel": "Excel yükleme"}
 
 
@@ -165,13 +166,18 @@ def yonlendirici(m: Baglanti) -> APIRouter:
         ham = _siparis(er, siparis_no)
         gecmis = [{"tarih": g["tarih"], "kisi": g["kisi"], "rol": "Telegram" if g["rol"] == "telegram" else yetki.rol_adi(g["rol"]),
                    "islem": ISLEMLER.get(g["islem"], g["islem"]), "tur": g["islem"], "eski": g["ayrinti"].get("eski"), "yeni": g["ayrinti"].get("yeni"),
-                   "sebep": g["ayrinti"].get("sebep", ""), "degisen": g["ayrinti"].get("degisen", []), "not": g["ayrinti"].get("not", "")}
+                   "sebep": g["ayrinti"].get("sebep", ""), "degisen": g["ayrinti"].get("degisen", []), "not": g["ayrinti"].get("not", ""), "talep": TALEP_ADLARI.get(g["ayrinti"].get("talep"), ""),
+                   "talep_durumu": TALEP_DURUMLARI.get(g["ayrinti"].get("yeni"), "")}
                   for g in er.depo.denetim_kayitlari("siparis", siparis_no)]
         s = sorgular.siparis_satiri(ham)
         bayi = sorgular.bayi_listesi(er.depo, {"bayi_id": s["bayi_id"]}, er.asistan._simdi().strftime("%Y-%m-01"), 1, 1)["bayiler"]
         s["bayi"] = {a: bayi[0][a] for a in ("bayi_adi", "yetkili", "telefon", "iskonto_orani", "aktif", "telegram", "ay_adet", "ay_tutar")
                      if "bayi.gor" in er.izinler or a not in ("iskonto_orani", "ay_adet", "ay_tutar")} if bayi else None
-        return {**s, "gecmis": gecmis, "mesajlar": sorgular.bayinin_yazdiklari(er.depo, ham)}
+        talepler = [{"id": t["id"], "tur": t["tur"], "ad": TALEP_ADLARI[t["tur"]], "durum": t["durum"], "durum_adi": TALEP_DURUMLARI[t["durum"]],
+                     "fark": fark_metni(t["eski_kalemler"] or [], t["yeni_kalemler"] or []) if t["tur"] == "duzenleme" else "", "sorun": t["sorun_turu"] or "",
+                     "aciklama": t["aciklama"] or "", "cevap": t["cevap"] or "", "foto": bool(t["foto"]), "tarih": t["olusturma"], "karar_veren": t["karar_veren"] or ""}
+                    for t in er.depo.talepler(siparis_no)]
+        return {**s, "talepler": talepler, "gecmis": gecmis, "mesajlar": sorgular.bayinin_yazdiklari(er.depo, ham)}
 
     @y.post("/panel/siparis/{siparis_no}/not")
     async def siparis_notu(siparis_no: str, request: Request, er=Depends(izin("siparis.ilerlet"))):
@@ -181,6 +187,32 @@ def yonlendirici(m: Baglanti) -> APIRouter:
         if not er.depo.siparis_notu_yaz(siparis_no, metin, er.kisi):
             raise HTTPException(404, "Sipariş bulunamadı.")
         return {"siparis_no": siparis_no, "personel_notu": metin or None}
+
+    @y.post("/panel/talep/{talep_id}")
+    async def talep_islemi(talep_id: int, request: Request, er=Depends(izin("siparis.karar"))):
+        """Bayinin düzenleme / iptal talebine karar (onay, ret) ya da teslimat sorununu ilerletme (incele, cevap, coz).
+        Telegram'daki düğmelerle aynı servis çalışır."""
+        g = await _govde(request)
+        islem, metin, servis = str(g.get("islem") or ""), " ".join(str(g.get("metin") or "").split())[:1000], SiparisServisi(er)
+        if islem in ("onay", "ret"):
+            r = await run_in_threadpool(servis.talep_karari, talep_id, islem == "onay", er.kisi, metin[:300])
+        else:
+            r = await run_in_threadpool(servis.sorun_islem, talep_id, islem, er.kisi, metin)
+        return {"id": talep_id, "durum": r["talep"]["durum"], "gonderim": r["gonderim"]}
+
+    @y.get("/panel/talep/{talep_id}/foto")
+    def talep_fotografi(talep_id: int, er=Depends(izin("siparis.gor"))):
+        """Bayinin sorun bildirirken gönderdiği fotoğraf. Dosya bizde saklanmaz, firmanın botundan okunur."""
+        t = er.depo.talep_al(talep_id)
+        g = er.postaci.gonderici
+        if not t or not t["foto"] or not isinstance(g, telegram.TelegramGonderici):
+            raise HTTPException(404, "Fotoğraf bulunamadı.")
+        try:
+            veri = telegram.foto_indir(g.anahtar, t["foto"])
+        except Exception:
+            raise HTTPException(502, "Fotoğraf şu an alınamadı.") from None
+        return Response(veri, media_type="image/png" if veri.startswith(b"\x89PNG") else "image/jpeg",
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
     @y.get("/panel/onay")
     def onay_merkezi(sayfa: int = 1, boyut: int = sorgular.SAYFA_BOYU, ara: str = "", er=Depends(izin("siparis.karar"))):
@@ -330,7 +362,7 @@ def yonlendirici(m: Baglanti) -> APIRouter:
 
     # ------------------------------------------------------------ personel (firma yalnız kendi personelini görür)
     def _personel(er, k: dict) -> dict:
-        return {"id": k["id"], "eposta": k["eposta"], "ad": k["ad"], "rol": k["rol"], "rol_adi": yetki.rol_adi(k["rol"]), "aktif": bool(k["aktif"]),
+        return {"id": k["id"], "eposta": k["eposta"], "ad": k["ad"], "rol": k["rol"], "telefon": k.get("telefon") or "", "rol_adi": yetki.rol_adi(k["rol"]), "aktif": bool(k["aktif"]),
                 "bolumler": yetki.bolumleri_oku(k.get("izinler")), "son_giris": k["son_giris"], "sifre_bekliyor": bool(k["sifre_degismeli"]),
                 "kendisi": bool(er.kullanici and er.kullanici["id"] == k["id"])}
 
@@ -346,6 +378,18 @@ def yonlendirici(m: Baglanti) -> APIRouter:
         if not bolumler:
             raise DogrulamaHatasi({"bolumler": "Görebileceği en az bir bölüm seçin."})
         return rol, json.dumps(bolumler)
+
+    def _telefon_dogrula(er, g: dict, kullanici_id: int | None = None) -> str | None:
+        """Personelin Telegram botunu kullanacağı numara; boş bırakılabilir. Aynı numara iki personele yazılamaz."""
+        ham = str(g.get("telefon") or "").strip()
+        if not ham:
+            return None
+        tel = telefon_normalize(ham)
+        if not re.fullmatch(r"\d{10,15}", tel):
+            raise DogrulamaHatasi({"telefon": "Telefonu 05XX XXX XX XX biçiminde yazın."})
+        if any(k["telefon"] == tel and k["id"] != kullanici_id for k in m.kok_depo.kullanicilar(firma_id=er.depo.firma_id)):
+            raise DogrulamaHatasi({"telefon": "Bu numara başka bir personelde kayıtlı."})
+        return tel
 
     def _personel_al(er, kullanici_id: int) -> dict:
         k = m.kok_depo.kullanici_al(kullanici_id) if m.cok else None
@@ -372,12 +416,14 @@ def yonlendirici(m: Baglanti) -> APIRouter:
             eposta, ad = m.yeni_kullanici_dogrula(g)
             if len(ad) < 2:
                 raise DogrulamaHatasi({"ad": "Personelin adını yazın."})
+            telefon = _telefon_dogrula(er, g)
         except DogrulamaHatasi as e:
             return JSONResponse({"hatalar": e.hatalar}, status_code=422)
         if len(m.kok_depo.kullanicilar(firma_id=er.depo.firma_id)) >= PERSONEL_SINIRI:
             return JSONResponse({"hata": f"En fazla {PERSONEL_SINIRI} personel eklenebilir."}, status_code=409)
         r = await run_in_threadpool(m.gecici_sifre_ver, None, m.er_firmasi(er), eposta, ad, True, rol, izinler)
-        er.depo.denetim(er.kisi, "personel_ekle", "personel", r["kullanici_id"], {"eposta": eposta, "rol": rol, "bolumler": izinler})
+        m.kok_depo.personel_telefonu_yaz(r["kullanici_id"], er.depo.firma_id, telefon)
+        er.depo.denetim(er.kisi, "personel_ekle", "personel", r["kullanici_id"], {"eposta": eposta, "rol": rol, "bolumler": izinler, "telefon": telefon})
         return {**r, "personel": _personel(er, m.kok_depo.kullanici_al(r["kullanici_id"]))}
 
     @y.post("/panel/personel/{kullanici_id}")
@@ -388,6 +434,7 @@ def yonlendirici(m: Baglanti) -> APIRouter:
             ad = " ".join(str(g.get("ad", k["ad"]) or "").split())[:80]
             if len(ad) < 2:
                 raise DogrulamaHatasi({"ad": "Personelin adını yazın."})
+            telefon = _telefon_dogrula(er, g, k["id"]) if "telefon" in g else k.get("telefon")
         except DogrulamaHatasi as e:
             return JSONResponse({"hatalar": e.hatalar}, status_code=422)
         aktif = bool(g.get("aktif", k["aktif"]))
@@ -395,7 +442,8 @@ def yonlendirici(m: Baglanti) -> APIRouter:
             return JSONResponse({"hata": "Kendi rolünüzü değiştiremez, kendi hesabınızı kapatamazsınız."}, status_code=409)
         if not m.kok_depo.personel_guncelle(k["id"], er.depo.firma_id, ad, rol, izinler, aktif):
             return JSONResponse({"hata": "Firmada en az bir açık firma yöneticisi kalmalı."}, status_code=409)
-        er.depo.denetim(er.kisi, "personel_duzenle", "personel", k["id"], {"eposta": k["eposta"], "rol": rol, "bolumler": izinler, "aktif": aktif})
+        m.kok_depo.personel_telefonu_yaz(k["id"], er.depo.firma_id, telefon)
+        er.depo.denetim(er.kisi, "personel_duzenle", "personel", k["id"], {"eposta": k["eposta"], "rol": rol, "bolumler": izinler, "aktif": aktif, "telefon": telefon})
         return {"personel": _personel(er, m.kok_depo.kullanici_al(k["id"]))}
 
     @y.post("/panel/personel/{kullanici_id}/sifre")

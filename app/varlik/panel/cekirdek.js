@@ -221,7 +221,7 @@ document.addEventListener("change", e => {
 eylem("cip", b => { const ac = b.getAttribute("aria-pressed") !== "true"; filtrele({[b.dataset.f]: ac ? b.dataset.d || "1" : ""}); });
 
 /* ---------- durum ---------- */
-const DURUM_GORUNUM = {kontrol_bekliyor: ["uyari", "clock"], yeni: ["", "circle-alert"], sabah_islenecek: ["", "clock"], hazirlaniyor: ["", "package"], yolda: ["", "truck"], teslim: ["iyi", "check"], iptal: ["hata", "ban"]};
+const DURUM_GORUNUM = {kontrol_bekliyor: ["uyari", "clock"], yeni: ["", "circle-alert"], sabah_islenecek: ["", "clock"], hazirlaniyor: ["", "package"], hazir: ["", "package-check"], yolda: ["", "truck"], teslim: ["iyi", "check"], iptal: ["hata", "ban"]};
 export const durumSade = d => d.replace("_fiyat_eksik", "");
 export const durumAdi = d => O.veri.durumlar[durumSade(d)] || d;
 export const durumRozeti = d => { const [s, i] = DURUM_GORUNUM[durumSade(d)] || ["", "info"]; return h`<span class="rozet ${s}">${ikon(i)}${durumAdi(d)}</span>`; };

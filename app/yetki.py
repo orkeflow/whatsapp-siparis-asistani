@@ -63,4 +63,6 @@ def izinler(rol: str, ham_bolumler: str | None = None) -> set[str]:
 
 
 def rol_adi(rol: str) -> str:
+    if rol == "bayi":   # panel rolü değildir; bayinin Telegram'dan yaptığı işlem geçmişte böyle görünür
+        return "Bayi"
     return ORKEFLOW_ADI if rol == "orkeflow" else ROLLER.get(rol, "Personel")

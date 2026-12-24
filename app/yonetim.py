@@ -16,10 +16,10 @@ from .eslestirme import BIRIM_ESLERI, normalize
 from .katalog import telefon_normalize
 
 BIRIMLER = ["koli", "adet", "kg", "kasa", "paket", "çuval", "teneke", "bidon"]
-SIPARIS_DURUMLARI = {"kontrol_bekliyor": "Kontrol bekliyor", "yeni": "Yeni", "sabah_islenecek": "Sabah işlenecek", "hazirlaniyor": "Hazırlanıyor",
+SIPARIS_DURUMLARI = {"kontrol_bekliyor": "Kontrol bekliyor", "yeni": "Yeni", "sabah_islenecek": "Sabah işlenecek", "hazirlaniyor": "Hazırlanıyor", "hazir": "Hazır",
                      "yolda": "Yolda", "teslim": "Teslim edildi", "iptal": "İptal"}
 # siparişin olağan yolculuğu; depo personeli yalnız ileri götürür
-DURUM_SIRASI = {"yeni": 1, "sabah_islenecek": 1, "hazirlaniyor": 2, "yolda": 3, "teslim": 4}
+DURUM_SIRASI = {"yeni": 1, "sabah_islenecek": 1, "hazirlaniyor": 2, "hazir": 3, "yolda": 4, "teslim": 5}
 EXCEL_SINIRI = 5 * 1024 * 1024
 EXCEL_ACIK_SINIRI = 50 * 1024 * 1024  # dosyanın açılmış (sıkıştırılmamış) hali; şişirilmiş dosya belleği doldurmasın
 SATIR_SINIRI = 10_000
@@ -61,7 +61,7 @@ MESAJ_ACIKLAMALARI = {
     "bos_sepet": ("Sepette ürün kalmayınca", ""),
     "hata": ("Sistem hatasında bayiye giden mesaj", ""),
     "icmal": ("Gün sonu raporu", "{tarih} {siparis_sayisi} {toplam} {en_cok_urun} {bayiler}"),
-    "yeni_siparis": ("Toptancıya her yeni sipariş bildirimi", "{siparis_no} {bayi} {kalemler} {toplam}"),
+    "yeni_siparis": ("Toptancıya her yeni sipariş bildirimi", "{siparis_no} {bayi} {tarih} {saat} {kalemler} {toplam}"),
     "gecmis_secim_sorusu": ("\"Geçen seferki\" denince geçmişte birden fazla uyan ürün varsa", "{satir} {secenekler}"),
     "gecmiste_yok": ("\"Geçen seferki\" denince geçmişte uyan ürün yoksa", "{satir}"),
     "fiyat_talebi_notu": ("Bayi eski fiyatı isteyince özete eklenen not", ""),
@@ -77,6 +77,10 @@ MESAJ_ACIKLAMALARI = {
     "yeni_siparis_kontrol_notu": ("Toptancı bildiriminde kontrol bekliyor notu", ""),
     "personel_onayladi": ("Personel siparişi onaylayınca bayiye", "{siparis_no} {kalemler} {toplam}"),
     "personel_reddetti": ("Personel siparişi reddedince bayiye", "{siparis_no} {sebep}"),
+    "siparis_hazir": ("Sipariş hazır olunca bayiye", "{siparis_no} {toplam}"),
+    "siparis_yolda": ("Sipariş yola çıkınca bayiye", "{siparis_no} {toplam}"),
+    "siparis_teslim": ("Personel siparişi teslim edildi yapınca bayiye", "{siparis_no} {toplam}"),
+    "siparis_iptal": ("Toptancı onaylı siparişi Telegram'dan iptal edince bayiye", "{siparis_no} {sebep}"),
 }
 
 

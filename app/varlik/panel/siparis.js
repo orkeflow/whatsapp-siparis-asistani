@@ -2,7 +2,7 @@
 import {$, $$, O, adres, alan, api, cekmeceTazele, aramaKutusu, bildir, bosGenis, cekmece, dosyaYolu, durumAdi, durumRozeti, durumSade, eylem, filtrele, girdi, h, ikon, izinli, listeSayfasi, para, pencere, sayfalama, sayi, sor, sorgu, sure, tablo, tarihSaat, tel, yazdir, yaz, Hata} from "./cekirdek.js";
 
 const degisti = () => window.dispatchEvent(new Event("tezgah:degisti"));
-const FILTRELER = ["ara", "no", "bayi", "telefon", "bas", "bit", "durum", "olagan", "fiyat_eksik", "stok_sorunu", "gecerli", "bayi_id", "sirala", "artan"];
+const FILTRELER = ["ara", "no", "bayi", "telefon", "bas", "bit", "durum", "olagan", "fiyat_eksik", "stok_sorunu", "talep", "gecerli", "bayi_id", "sirala", "artan"];
 const secili = p => Object.fromEntries(FILTRELER.filter(a => p[a]).map(a => [a, p[a]]));
 
 export function siparisSatirEtiketleri(s, yazi) {
@@ -26,7 +26,7 @@ export function siparisler(kok) {
       const ara = $("[data-ara]", kok); if (ara !== document.activeElement) ara.value = p.ara || "";
       yaz($("[data-indir]", kok), h`<a class="d" href="${dosyaYolu("/panel/siparisler.xlsx" + q)}">${ikon("file-spreadsheet")}Excel</a><a class="d" href="${dosyaYolu("/panel/siparisler.pdf" + q)}">${ikon("file-text")}PDF</a><button type="button" class="d" data-eylem="siparisler-yazdir">${ikon("printer")}Yazdır</button>`);
       const varMi = Object.keys(s).some(k => !["sirala", "artan"].includes(k));
-      yaz($("[data-cipler]", kok), h`${cip(p, "olagan", "Olağan dışı miktar")}${cip(p, "fiyat_eksik", "Eksik fiyat")}${cip(p, "stok_sorunu", "Stok sorunu")}${p.gecerli ? cip(p, "gecerli", "İptaller hariç") : ""}
+      yaz($("[data-cipler]", kok), h`${cip(p, "olagan", "Olağan dışı miktar")}${cip(p, "fiyat_eksik", "Eksik fiyat")}${cip(p, "stok_sorunu", "Stok sorunu")}${cip(p, "talep", "Bayi talebi var")}${p.gecerli ? cip(p, "gecerli", "İptaller hariç") : ""}
         ${p.bayi_id ? h`<button type="button" class="cip" data-eylem="bayi-filtre-kaldir" aria-pressed="true">Bayi: ${p.bayi_adi || "seçili"}</button>` : ""}${varMi ? h`<button type="button" class="d duz k" data-eylem="filtre-temizle">${ikon("x")}Filtreleri temizle</button>` : ""}`);
       return api("/panel/siparisler" + sorgu({...s, sayfa: p.sayfa}));
     },
@@ -52,7 +52,7 @@ eylem("siparisler-yazdir", async () => {
 });
 
 /* ---------- işlemler ---------- */
-const SONRAKI = {yeni: ["hazirlaniyor", "Hazırlanıyor yap"], sabah_islenecek: ["hazirlaniyor", "Hazırlanıyor yap"], hazirlaniyor: ["yolda", "Yola çıkar"], yolda: ["teslim", "Teslim edildi"]};
+const SONRAKI = {yeni: ["hazirlaniyor", "Hazırlanıyor yap"], sabah_islenecek: ["hazirlaniyor", "Hazırlanıyor yap"], hazirlaniyor: ["hazir", "Hazır yap"], hazir: ["yolda", "Yola çıkar"], yolda: ["teslim", "Teslim edildi"]};
 const B = (e, s, yazi, i, sinif = "") => h`<button type="button" class="d ${sinif}" data-eylem="${e}" data-no="${s.siparis_no}" data-surum="${s.surum}">${ikon(i)}${yazi}</button>`;
 const bekliyor = s => s.durum.startsWith("kontrol_bekliyor");
 function hizli(s) {
@@ -65,13 +65,17 @@ async function islem(fn) {   // kayıt başkası tarafından değiştiyse günce
   catch (x) { if (x instanceof Hata && x.kod === 409) { cekmeceTazele(); degisti(); } throw x; }
 }
 const bitti = async yazi => { bildir(yazi); degisti(); await cekmeceTazele(); };
+const YOLA = {yolda: ["yola çıksın mı?", "Yola çıkış saati kaydedilir. Bayiye siparişinin yola çıktığı haber verilir.", "Yola çıkar"], teslim: ["teslim edildi mi?", "Teslimat, bayinin doğrulaması olmadan sizin adınıza kaydedilir. Bayiye haber verilir.", "Teslim edildi"]};
+const haberVarsa = v => (v.gonderim || []).length ? " " + haber(v) : "";
 const haber = v => { const g = (v.gonderim || [])[0]?.durum; return g === "gonderildi" ? "Bayiye haber gitti." : g === "bekliyor" ? "Bayiye gidecek mesaj, Mesaj Merkezi'nde gönderim onayınızı bekliyor." : "Bayiye haber gidemedi, Mesaj Merkezi'nden yeniden deneyebilirsiniz."; };
 const yolu = no => `/panel/siparis/${encodeURIComponent(no)}`;
 
 eylem("siparis-ilerlet", async b => {
   const d = b.dataset;
-  await islem(() => api(yolu(d.no) + "/durum", {durum: d.durum, surum: d.surum}));
-  await bitti(`${d.no}: ${durumAdi(d.durum)}.`);
+  const soru = YOLA[d.durum];
+  if (soru && !await sor(`${d.no} ${soru[0]}`, soru[1], soru[2])) return;
+  const v = await islem(() => api(yolu(d.no) + "/durum", {durum: d.durum, surum: d.surum}));
+  await bitti(`${d.no}: ${durumAdi(d.durum)}.${haberVarsa(v)}`);
 });
 eylem("siparis-onayla", async b => {
   const {no, surum} = b.dataset;
@@ -88,17 +92,17 @@ eylem("siparis-reddet", async b => {
 });
 eylem("siparis-iptal", async b => {
   const {no, surum} = b.dataset;
-  const v = await pencere({baslik: `${no} iptal edilsin mi?`, aciklama: "Ürünler stoğa geri eklenir. Bayiye otomatik haber gitmez.", dugme: "Siparişi iptal et", tehlike: true,
+  const v = await pencere({baslik: `${no} iptal edilsin mi?`, aciklama: "Ürünler stoğa geri eklenir. Bayi iptal talep ettiyse sonucu haber verilir, etmediyse otomatik haber gitmez.", dugme: "Siparişi iptal et", tehlike: true,
     govde: h`<div class="alanlar">${alan({ad: "sebep", etiket: "İptal sebebi", tur: "uzun", tam: true, rows: 3, maxlength: 300, zorunlu: true})}</div>`,
     gonder: f => islem(() => api(yolu(no) + "/durum", {durum: "iptal", sebep: f.elements.sebep.value.trim(), surum})).catch(x => { throw x.kod === 422 ? new Hata("", {hatalar: {sebep: x.message}}) : x; })});
-  if (v) await bitti(`${no} iptal edildi, ürünler stoğa eklendi.`);
+  if (v) await bitti(`${no} iptal edildi, ürünler stoğa eklendi.${haberVarsa(v)}`);
 });
 eylem("siparis-durum", async b => {
   const {no, surum} = b.dataset, s = await api(yolu(no)), simdi = durumSade(s.durum);
-  const v = await pencere({baslik: `${no} durumunu değiştir`, aciklama: simdi === "iptal" ? "İptalden çıkan siparişin ürünleri stoktan yeniden düşülür." : "Bayiye otomatik haber gitmez.",
+  const v = await pencere({baslik: `${no} durumunu değiştir`, aciklama: simdi === "iptal" ? "İptalden çıkan siparişin ürünleri stoktan yeniden düşülür." : "Sipariş hazır, yolda ya da teslim adımına ilerlerse bayiye haber gider.",
     govde: h`<div class="alanlar">${alan({ad: "durum", etiket: "Yeni durum", tam: true, deger: simdi, secenekler: Object.entries(O.veri.durumlar).filter(([k]) => !["kontrol_bekliyor", "iptal"].includes(k))})}</div>`,
     gonder: f => islem(() => api(yolu(no) + "/durum", {durum: f.elements.durum.value, surum}))});
-  if (v) await bitti(`${no}: ${durumAdi(v.durum)}.`);
+  if (v) await bitti(`${no}: ${durumAdi(v.durum)}.${haberVarsa(v)}`);
 });
 eylem("siparis-duzelt", async b => {
   const {no} = b.dataset, s = await api(yolu(no));
@@ -114,6 +118,22 @@ eylem("siparis-not", async b => {
     gonder: f => api(yolu(no) + "/not", {not: f.elements.not.value})});
   if (v) await bitti("Not kaydedildi.");
 });
+const talepYolu = id => `/panel/talep/${id}`;
+eylem("talep-karar", async b => {
+  const {id, islem: ne, ad} = b.dataset, onay = ne === "onay";
+  const v = await pencere({baslik: `${ad} ${onay ? "onaylansın mı?" : "reddedilsin mi?"}`, aciklama: onay ? "Değişiklik siparişe ve stoğa hemen uygulanır, bayiye haber verilir." : "Sipariş aynen devam eder, bayiye haber verilir.", dugme: onay ? "Onayla" : "Reddet", tehlike: !onay,
+    govde: onay ? "" : h`<div class="alanlar">${alan({ad: "metin", etiket: "Bayiye gidecek sebep (isteğe bağlı)", tur: "uzun", tam: true, rows: 3, maxlength: 300})}</div>`,
+    gonder: f => islem(() => api(talepYolu(id), {islem: ne, metin: f.elements.metin?.value || ""}))});
+  if (v) await bitti(`${ad} ${onay ? "onaylandı" : "reddedildi"}.${haberVarsa(v)}`);
+});
+eylem("sorun-cevap", async b => {
+  const {id, islem: ne} = b.dataset, coz = ne === "coz";
+  const v = await pencere({baslik: coz ? "Sorun çözüldü mü?" : "Bayiye cevap ver", aciklama: coz ? "Bayiye sorununun çözüldüğü haber verilir." : "Yazdığınız cevap bayiye Telegram'dan gider.", dugme: coz ? "Çözüldü" : "Gönder",
+    govde: h`<div class="alanlar">${alan({ad: "metin", etiket: coz ? "Eklemek istediğiniz not (isteğe bağlı)" : "Cevabınız", tur: "uzun", tam: true, rows: 4, maxlength: 1000, zorunlu: !coz})}</div>`,
+    gonder: f => islem(() => api(talepYolu(id), {islem: ne, metin: f.elements.metin.value.trim()}))});
+  if (v) await bitti(`${coz ? "Sorun kapatıldı." : "Cevap kaydedildi."}${haberVarsa(v)}`);
+});
+eylem("sorun-incele", async b => { const v = await islem(() => api(talepYolu(b.dataset.id), {islem: "incele"})); await bitti(`İncelemeye alındı.${haberVarsa(v)}`); });
 eylem("siparis-yazdir", async b => {
   const s = await api(yolu(b.dataset.no));
   yazdir(h`<h1>Sipariş ${s.siparis_no}</h1><p>${O.veri.firma} · ${tarihSaat(s.tarih)} · ${durumAdi(s.durum)}</p><p><b>${s.bayi_adi}</b> · ${tel(s.telefon)}</p>${kalemTablosu(s)}${toplamlar(s)}`);
@@ -125,21 +145,34 @@ const kalemTablosu = s => h`<table><thead><tr><th scope="col">Ürün</th><th sco
   <td class="sag ${k.olagan_disi ? "asiri" : ""}">${sayi(k.miktar)} ${k.birim}</td><td class="sag dar-gizle">${k.fiyat == null ? h`<span class="eksik">Eksik</span>` : para(k.fiyat)}</td><td class="sag">${k.fiyat == null ? h`<span class="eksik">Fiyat eksik</span>` : para(k.tutar)}</td></tr>`)}</tbody></table>`;
 const toplamlar = s => h`<div class="toplamlar"><div><span>Ara toplam</span><span>${para(s.ara_toplam)}</span></div><div><span>İskonto (%${sayi(s.iskonto_orani)})</span><span>${s.iskonto ? "-" : ""}${para(s.iskonto)}</span></div><div class="genel"><span>Genel toplam</span><span>${para(s.toplam)}</span></div>
   ${s.uyarilar.fiyat_eksik ? h`<div class="eksik kucuk">Fiyatı eksik ürün var, toplam kesin değil.</div>` : ""}</div>`;
+const talepDugmesi = (t, e, ne, yazi, i, sinif = "") => h`<button type="button" class="d k ${sinif}" data-eylem="${e}" data-id="${t.id}" data-islem="${ne}" data-ad="${t.ad}">${ikon(i)}${yazi}</button>`;
+function talepKarti(t) {
+  const acik = t.durum === "bekliyor" || t.durum === "inceleniyor", yetkili = acik && izinli("siparis.karar");
+  return h`<div class="yazilan"><p><b>${t.ad}</b> <span class="rozet ${acik ? "uyari" : ""}">${ikon(acik ? "clock" : "check")}${t.durum_adi}</span></p>
+    ${t.sorun ? h`<p>${t.sorun}</p>` : ""}${t.fark ? h`<p class="metin">${t.fark}</p>` : ""}${t.aciklama ? h`<p class="metin">${t.aciklama}</p>` : ""}${t.cevap ? h`<p class="metin">Cevabınız: ${t.cevap}</p>` : ""}
+    <small>${tarihSaat(t.tarih)}${t.karar_veren ? ` · ${t.karar_veren}` : ""}</small>
+    ${yetkili || t.foto ? h`<div class="dizi" style="margin-top:8px;flex-wrap:wrap">${t.foto ? h`<a class="d k" href="${dosyaYolu(talepYolu(t.id) + "/foto")}" target="_blank" rel="noopener">Fotoğrafı aç</a>` : ""}${!yetkili ? "" : t.tur === "sorun"
+      ? h`${t.durum === "bekliyor" ? talepDugmesi(t, "sorun-incele", "incele", "İncelemeye al", "eye") : ""}${talepDugmesi(t, "sorun-cevap", "cevap", "Bayiye cevap ver", "message-square")}${talepDugmesi(t, "sorun-cevap", "coz", "Çözüldü", "check")}`
+      : h`${talepDugmesi(t, "talep-karar", "onay", "Onayla", "check", "birincil")}${talepDugmesi(t, "talep-karar", "ret", "Reddet", "ban", "tehlike")}`}</div>` : ""}</div>`;
+}
 function gecmisSatiri(g) {
-  const ne = g.tur === "siparis_durum" ? `${durumAdi(g.eski)}, ${durumAdi(g.yeni)} oldu` : g.tur === "siparis_duzelt" ? "Miktarlar düzeltildi" : g.not ? "Personel notu yazıldı" : "Personel notu silindi";
+  const ne = g.tur === "siparis_talebi" ? `${g.talep}: ${g.talep_durumu.toLocaleLowerCase("tr")}` : g.tur === "siparis_durum" ? `${durumAdi(g.eski)}, ${durumAdi(g.yeni)} oldu` : g.tur === "siparis_duzelt" ? "Miktarlar düzeltildi" : g.not ? "Personel notu yazıldı" : "Personel notu silindi";
   return h`<li>${ne}${g.sebep ? h`<small>Sebep: ${g.sebep}</small>` : ""}${g.degisen.length ? h`<small>${g.degisen.map(d => `${d.kod}: ${sayi(d.eski)} yerine ${sayi(d.yeni)}`).join(", ")}</small>` : ""}<small>${tarihSaat(g.tarih)} · ${g.kisi}${g.rol && g.rol !== g.kisi && g.kisi !== "Sistem" ? `, ${g.rol}` : ""}</small></li>`;
 }
 export const siparisAc = no => cekmece(async () => {
   const s = await api(yolu(no)), b = s.bayi, karar = bekliyor(s) && izinli("siparis.karar"), n = SONRAKI[durumSade(s.durum)], ileri = !bekliyor(s) && izinli("siparis.ilerlet"), iptal = durumSade(s.durum) === "iptal";
   return {baslik: s.siparis_no, alt: h`<span class="rozetler" style="margin-top:6px">${durumRozeti(s.durum)}${siparisSatirEtiketleri(s)}</span>`,
     govde: h`<section class="bolum"><dl class="bilgi"><div><dt>Bayi</dt><dd>${b && izinli("bayi.gor") ? h`<a href="#bayiler" data-eylem="bayi-ac" data-id="${s.bayi_id}">${s.bayi_adi}</a>` : s.bayi_adi}</dd></div><div><dt>Telefon</dt><dd class="sayi">${tel(b?.telefon || s.telefon)}</dd></div>
+        ${s.hazir_tarihi ? h`<div><dt>Hazır</dt><dd class="sayi">${tarihSaat(s.hazir_tarihi)}</dd></div>` : ""}${s.yola_cikis_tarihi ? h`<div><dt>Yola çıkış</dt><dd class="sayi">${tarihSaat(s.yola_cikis_tarihi)}</dd></div>` : ""}
+        ${s.teslim_tarihi ? h`<div><dt>Teslim</dt><dd class="sayi">${tarihSaat(s.teslim_tarihi)}</dd></div><div><dt>Teslimatı kaydeden</dt><dd>${s.teslim_kaynagi === "bayi" ? "Bayi doğruladı" : "Elle kaydedildi"}${s.teslim_eden ? `, ${s.teslim_eden}` : ""}</dd></div>` : ""}
         <div><dt>Sipariş zamanı</dt><dd class="sayi">${tarihSaat(s.tarih)}</dd></div><div><dt>${b?.yetkili || (b && b.ay_adet == null) ? "Yetkili" : "Bayinin bu ayki siparişi"}</dt><dd>${b?.yetkili || (b ? b.ay_adet == null ? "-" : `${sayi(b.ay_adet)} sipariş, ${para(b.ay_tutar)}` : "Bayi kaydı bulunamadı")}</dd></div></dl></section>
+      ${s.talepler.length ? h`<section class="bolum"><h3>Bayi talepleri ve sorunlar</h3>${s.talepler.map(talepKarti)}</section>` : ""}
       <section class="bolum"><h3>Ürünler</h3><div class="tablo-kap">${kalemTablosu(s)}</div>${toplamlar(s)}</section>
       <section class="bolum"><h3>Personel notu</h3>${s.personel_notu ? h`<p class="metin">${s.personel_notu}</p>` : h`<p class="soluk">Not yazılmamış.</p>`}${izinli("siparis.ilerlet") ? h`<div style="margin-top:8px">${B("siparis-not", s, s.personel_notu ? "Notu düzenle" : "Not ekle", "sticky-note", "k")}</div>` : ""}</section>
       <section class="bolum"><h3>Bayinin yazdıkları</h3>${s.mesajlar.length ? s.mesajlar.map(m => h`<div class="yazilan"><p class="metin">${m.metin}</p><small>${tarihSaat(m.tarih)}</small></div>`) : h`<p class="soluk">Bu sipariş için kayıtlı bir yazı yok. Bayi ürünleri düğmelerle seçmiş olabilir.</p>`}</section>
       <section class="bolum"><h3>Geçmiş</h3><ul class="gecmis"><li>Sipariş alındı<small>${tarihSaat(s.tarih)}</small></li>${s.gecmis.map(gecmisSatiri)}</ul>${!s.gecmis.length && !bekliyor(s) ? h`<p class="soluk kucuk">Bu siparişin sonraki adımları, işlem geçmişi tutulmaya başlamadan önce yapılmış.</p>` : ""}</section>`,
     ayak: h`${karar ? h`${B("siparis-onayla", s, "Onayla", "check", "birincil")}${B("siparis-duzelt", s, "Düzelt", "pencil")}${B("siparis-reddet", s, "Reddet", "ban", "tehlike")}` : ""}
-      ${ileri && n ? h`<button type="button" class="d birincil" data-eylem="siparis-ilerlet" data-no="${s.siparis_no}" data-surum="${s.surum}" data-durum="${n[0]}">${ikon(n[0] === "teslim" ? "package-check" : "truck")}${n[1]}</button>` : ""}
+      ${ileri && n ? h`<button type="button" class="d birincil" data-eylem="siparis-ilerlet" data-no="${s.siparis_no}" data-surum="${s.surum}" data-durum="${n[0]}">${ikon(n[0] === "yolda" ? "truck" : "package-check")}${n[1]}</button>` : ""}
       ${ileri && izinli("siparis.karar") ? h`${B("siparis-durum", s, "Durumu değiştir", "history")}${iptal ? "" : B("siparis-iptal", s, "İptal et", "ban", "tehlike")}` : ""}
       <a class="d" href="${dosyaYolu(yolu(s.siparis_no) + ".pdf")}">${ikon("file-text")}PDF</a>${B("siparis-yazdir", s, "Yazdır", "printer")}`};
 });

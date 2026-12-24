@@ -64,7 +64,7 @@ def test_her_rol_her_adres(firma):
         for yontem, yol, gereken in _panel_adresleri(firma.main.app):
             if yontem != "GET" and gereken and izinler & set(gereken):
                 continue   # izinli yazma işlemleri kendi testlerinde
-            adres = yol.format(siparis_no=firma.no, bayi_id="x", kod="UN-50", ad="gunluk", taslak_id=1, kullanici_id=1, anahtar="icmal")
+            adres = yol.format(siparis_no=firma.no, bayi_id="x", kod="UN-50", ad="gunluk", taslak_id=1, kullanici_id=1, talep_id=1, anahtar="icmal")
             r = c.request(yontem, adres, **({"json": {}} if yontem == "POST" else {}))
             if gereken and izinler & set(gereken):
                 assert r.status_code != 403 or "rapor" in yol, (rol, yontem, yol, r.text[:100])

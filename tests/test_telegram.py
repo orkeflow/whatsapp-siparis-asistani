@@ -219,8 +219,9 @@ def test_baslat_numara_iste_bagla_ve_dugmeyle_siparis(sistem):
     assert any(y == "answerCallbackQuery" for _, y, _ in sistem.tg.cagrilar)
     siparisler = sistem.depo.siparisler(limit=10)
     assert siparisler and siparisler[0]["kalemler"][0]["miktar"] == 5
-    son = sistem.tg.mesajlar()[-1]   # 2026-12-20: "Ana menü" düğmesi kaldırıldı (alttaki kalıcı "Menü" yeterli)
-    assert "m:ana" not in str(son.get("reply_markup") or {})
+    son = sistem.tg.mesajlar()[-1]   # 2026-12-24: "Ana Menü" düğmesi her ekranda (kullanıcı isteği, 2026-12-20 kararının yerine)
+    assert _veri(son, "m:ana") and _veri(son, "m:od:")
+    assert all(y in son["text"] for y in (siparisler[0]["siparis_no"], "Tarih:", "Saat:", "5 koli x 100,00 TL", "Genel toplam: 500,00 TL", "Durum:"))
     # rapor alıcısı botu başlatmadığı için "yeni sipariş" bildirimi gönderilemez, firma eksiği olarak taslakta durur
     hatali = [t for t in sistem.depo._calistir("SELECT * FROM taslaklar WHERE firma_id = 'gunes'", getir="hepsi") if t["durum"] == "hata"]
     assert hatali and all("botunu henüz başlatmadı" in t["hata"] for t in hatali)
@@ -297,7 +298,8 @@ def test_rapor_alicisi_baglaninca_bildirim_gelir(sistem):
     _bagla(sistem)
     _kisi(sistem, 88, "+" + RAPOR)
     assert sistem.depo.telegram_telefonu("88") == RAPOR
-    assert "Gün sonu raporu" in sistem.tg.mesajlar()[-1]["text"]
+    hos, menu = sistem.tg.mesajlar()[-2:]   # 2026-12-24: ardından toptancı menüsü gelir
+    assert "Gün sonu raporu" in hos["text"] and "Sipariş Yönetimi" in menu["text"]
     b = sistem.main.baglamlar.al("gunes")
     b.postaci.ilet([{"alici": None, "metin": "Yeni sipariş: SP-1", "tur": "yeni_siparis"}])
     assert sistem.tg.mesajlar()[-1] == {"chat_id": "88", "text": "Yeni sipariş: SP-1", "disable_web_page_preview": True}
@@ -431,7 +433,8 @@ def test_bildirimde_onayla_reddet_ve_panel_dugmesi(bagli):
     s = _siparis_ver(bagli)
     b = _bildirim(bagli)
     veriler = {d.get("callback_data") for d in _dugmeler(b)}
-    assert f"p:o:{s['siparis_no']}" in veriler and f"p:r:{s['siparis_no']}" in veriler
+    no, v = s["siparis_no"], s["surum"]
+    assert {f"p:o:{no}:{v}", f"p:r:{no}:{v}", f"p:e:{no}", f"p:d:{no}"} <= veriler   # 2026-12-24: sürüm, Düzenle, Detaylar
     assert any(d.get("url") == "https://test/panel#siparisler" for d in _dugmeler(b))
 
 
@@ -518,7 +521,7 @@ def test_rapor_eposta_dogrulama(sistem):
 def test_kalici_menu_dugmesi_ve_karar_mesajinda_yeni_siparis(bagli):
     _metin(bagli, 77, "🏠 Menü")
     m = bagli.tg.mesajlar()[-1]
-    assert m["text"].startswith("Yıldız Market") and _veri(m, "m:siparis")
+    assert m["text"].startswith("🏪 Güneş Gıda") and "Hoş geldiniz, Yıldız Market." in m["text"] and _veri(m, "m:siparis")
     s = _siparis_ver(bagli)
     _personel_bas(bagli, 88, f"p:o:{s['siparis_no']}")
     bayiye = [x for x in bagli.tg.mesajlar() if x["chat_id"] == "77"][-1]

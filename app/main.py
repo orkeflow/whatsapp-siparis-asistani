@@ -34,10 +34,14 @@ from starlette.concurrency import run_in_threadpool
 from .akis import miktar_yaz, para
 from .ayarlar import Ayar
 from .baglam import Baglam, Baglamlar
-from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, DegerDegisti, Depo, Kisi, SurumCakismasi
+from .depo import FIRMA_KIMLIGI, VARSAYILAN_FIRMA, DegerDegisti, Depo, Kisi, SurumCakismasi, _simdi, sade_durum
 from .katalog import gelen_numara, ornek_veri_yukle, telefon_normalize, varsayilan_mesajlar
 from . import hata_bildirimi, kapso, kimlik, panel_uclari, raporlar, sorgular, telegram, yetki, yonetim
 from .menu import Menu
+from .siparis_ekranlari import YarimIs
+from .siparis_servisi import IslemHatasi, SiparisServisi, toptanci_karar_dugmeleri
+from .toptanci_menu import ToptanciMenu
+from .bayi_siparisleri import BayiSiparisleri
 from .eposta import Postane, giris_bilgisi_metni
 from .yonetim import DogrulamaHatasi
 from .oturum import CEREZ, SURE_SN, Oturum, sekme_anahtari
@@ -262,6 +266,16 @@ teknisyen = Teknisyen(kok_depo, baglamlar, ayar, telegram=SahipPostasi(postane, 
                       icmal=icmal_kontrol, yz=baglamlar.yz)
 
 
+def siparis_haberleri_hepsi() -> None:
+    """Kesin gidememiş sipariş haberlerini (hazır, yola çıktı, talep...) artan aralıkla yeniden gönderir. İşlem tekrarlanmaz."""
+    for firma_id in baglamlar.aktif_firmalar():
+        try:
+            b = baglamlar.al(firma_id)
+            b.postaci.tekrar_dene(_simdi())
+        except Exception as e:
+            kok_depo.log("siparis_haberleri", {"firma": firma_id}, None, hata=f"{type(e).__name__}: {e}")
+
+
 def teknisyen_kur(z) -> None:
     """Beş dakikalık teknisyen turu; ilk tur açılışta. Demoda kurulmaz."""
     if ayar.DEMO_MODU:
@@ -276,6 +290,8 @@ async def omur(app: FastAPI):
     if not ayar.DEMO_MODU:
         zamanlayici.add_job(abonelik_hatirlatma_hepsi, "cron", minute=5, id="abonelik_hatirlatma",
                             max_instances=1, coalesce=True)
+    if not ayar.DEMO_MODU:
+        zamanlayici.add_job(siparis_haberleri_hepsi, "interval", minutes=1, id="siparis_haberleri", max_instances=1, coalesce=True)
     teknisyen_kur(zamanlayici)
     if baglamlar.gomucu and not ayar.DEMO_MODU:
         zamanlayici.add_job(urun_vektorleri_hepsi, "interval", minutes=2, id="urun_vektorleri", max_instances=1,
@@ -523,6 +539,11 @@ async def izin_yok(request: Request, exc: IzinYok):
 async def surum_cakismasi(request: Request, exc: SurumCakismasi):
     return JSONResponse({"hata": "Bu siparişi az önce başka biri değiştirdi. İşlem yapılmadı, güncel halini kontrol edin.",
                          "guncel_degil": True}, status_code=409)
+
+
+@app.exception_handler(IslemHatasi)
+async def islem_hatasi(request: Request, exc: IslemHatasi):
+    return JSONResponse({"hata": exc.metin}, status_code=exc.kod)
 
 
 @app.exception_handler(SekmeKilidi)
@@ -1022,16 +1043,8 @@ def _telegram_karsilama(b: Baglam) -> str:
     return f"{selam}\n\nSizi tanıyabilmemiz için aşağıdaki \"{telegram.PAYLAS_DUGMESI}\" düğmesine bir kez basın."
 
 
-# Telegram'da yazı yok: ret sebebi düğmeyle seçilir (panelden serbest sebep yazılabilir)
-RET_SEBEPLERI = ("Stokta yok", "Cari hesap nedeniyle", "Teslimat yapılamıyor", "Bayiyle görüşülecek")
-
-
 def _panel_dugmesi() -> list:
     return [[{"id": "panel", "baslik": "🖥 Panelde aç", "url": f"{ayar.PANEL_ADRESI}/panel#siparisler"}]] if ayar.PANEL_ADRESI else []
-
-
-def _karar_dugmeleri(no: str) -> list:
-    return [[{"id": f"p:o:{no}", "baslik": "✅ Onayla"}, {"id": f"p:r:{no}", "baslik": "❌ Reddet"}]] + _panel_dugmesi()
 
 
 def _bildirim_dugmeleri(b: Baglam, cevaplar: list[dict]) -> list[dict]:
@@ -1041,45 +1054,26 @@ def _bildirim_dugmeleri(b: Baglam, cevaplar: list[dict]) -> list[dict]:
         if c.get("tur") != "yeni_siparis" or not no:
             continue
         s = b.depo.siparis_al(no)
-        satirlar = _karar_dugmeleri(no) if s and s["durum"].startswith("kontrol_bekliyor") else _panel_dugmesi()
+        if not s:
+            continue
+        satirlar = (toptanci_karar_dugmeleri(no, s["surum"]) if sade_durum(s["durum"]) == "kontrol_bekliyor" else
+                    [[{"id": f"p:d:{no}", "baslik": "📋 Detaylar"}]]) + _panel_dugmesi()
         if satirlar:
             c["butonlar"] = {"satirlar": satirlar}
     return cevaplar
 
 
-def _personel_dugmesi(b: Baglam, g, tel: str, m: dict) -> None:
-    """Bildirimdeki Onayla / Reddet / sebep düğmeleri. Yalnız rapor numarasının Telegram'ı basabilir."""
-    if not b.depo.mesaj_yeni_mi(m["mesaj_id"]):
-        return
-    rapor = telefon_normalize(b.katalog.ayar_degeri("toptanci_telefon", ""))
-    if not rapor or tel != rapor:
-        b.depo.log("personel_dugmesi_reddedildi", {"telefon": tel, "dugme": m["metin"]}, "rapor alıcısı değil")
-        return
-    p = m["metin"].split(":")
-    islem, no = (p[1], p[2]) if len(p) >= 3 else ("", "")
-    ilk = (m.get("mesaj_metni") or "").split("\n\n✅")[0].split("\n\n❌")[0].split("\n\nRet sebebi")[0]
-    yaz = lambda ek, satirlar: g.duzenle(m["sohbet_id"], m["mesaj_no"], ilk + ek,
-                                         telegram.klavye({"satirlar": satirlar}) if satirlar else None)
-    if islem == "r":
-        yaz("\n\nRet sebebi seçin:", [[{"id": f"p:s:{no}:{i}", "baslik": s}] for i, s in enumerate(RET_SEBEPLERI)]
-            + [[{"id": f"p:v:{no}", "baslik": "◀ Vazgeç"}]])
-        return
-    if islem == "v":
-        yaz("", _karar_dugmeleri(no))
-        return
-    if islem == "o":
-        karar, sebep = "onay", ""
-    elif islem == "s" and len(p) == 4 and p[3].isdigit() and int(p[3]) < len(RET_SEBEPLERI):
-        karar, sebep = "ret", RET_SEBEPLERI[int(p[3])]
-    else:
-        return
-    sonuc, hata, _ = _karar_ver(b.depo, b.katalog, b.postaci, no, karar, sebep, "telegram")
-    if hata:
-        yaz(f"\n\n{hata}", _panel_dugmesi())
-    elif karar == "onay":
-        yaz("\n\n✅ Onaylandı, hazırlığa geçti. Bayiye haber verildi.", _panel_dugmesi())
-    else:
-        yaz(f"\n\n❌ Reddedildi ({sebep}). Ürünler stoğa geri eklendi, bayiye haber verildi.", _panel_dugmesi())
+def _telegram_yetkisi(b: Baglam, firma_id: str, tel: str) -> tuple[Kisi, set[str]] | None:
+    """Bu numaranın toptancı ekranındaki yetkisi. Her mesajda yeniden okunur: numara ya da hesap değişince yetki o anda biter.
+    Rapor numarası firma yöneticisidir; panelde telefonu yazılı personel yalnız kendi panel izinlerini kullanır."""
+    if tel and tel == telefon_normalize(b.katalog.ayar_degeri("toptanci_telefon", "")):
+        return Kisi("Telegram (rapor kişisi)", "telegram"), yetki.izinler("firma")
+    k = kok_depo.telefondan_personel(firma_id, tel) if tel else None
+    if k:
+        izinler = yetki.izinler(k["rol"], k.get("izinler"))
+        if "siparis.gor" in izinler:
+            return Kisi(k["eposta"], k["rol"]), izinler
+    return None
 
 
 def _ekrani_gonder(g, sohbet: str, ekran: dict, mesaj_no: str | None = None) -> None:
@@ -1103,6 +1097,64 @@ def _bayi_kilidi(firma_id: str, tel: str) -> threading.Lock:
             for anahtar in [a for a, k in _BAYI_KILITLERI.items() if not k.locked()]:
                 del _BAYI_KILITLERI[anahtar]
         return _BAYI_KILITLERI.setdefault((firma_id, tel), threading.Lock())
+
+
+def _toptanci_dugmesi(b: Baglam, g, toptanci: ToptanciMenu, m: dict) -> None:
+    e = toptanci.isle(m["metin"])
+    if e is None:
+        b.depo.log("personel_dugmesi_reddedildi", {"telefon": toptanci.tel, "dugme": m["metin"]}, "bu işlem için izni yok ya da düğme geçersiz")
+        e = toptanci.ana("Bu işlem için yetkiniz yok.")
+    if toptanci.foto:
+        try:
+            g.foto_gonder(m["sohbet_id"], toptanci.foto, "Bayinin gönderdiği fotoğraf")
+        except Exception as h:
+            b.depo.log("sorun_fotografi", {"dugme": m["metin"]}, None, hata=type(h).__name__)
+            e["metin"] = "Fotoğraf şu an gösterilemedi.\n\n" + e["metin"]
+    _ekrani_gonder(g, m["sohbet_id"], e, m.get("mesaj_no"))
+
+
+def _telegram_mesaji(b: Baglam, g, m: dict, tel: str, bayi: dict | None, toptanci: ToptanciMenu | None) -> None:
+    """Bağlı kullanıcının mesajı. Yetkili kişi /start ile toptancı menüsünü, bayi kendi menüsünü görür."""
+    servis = SiparisServisi(b)
+    menu = Menu(b.asistan, servis)
+    metin = (m.get("metin") or "").strip()
+    menu_dugmesi = m["tur"] == "baslat" or (m["tur"] == "text" and metin == telegram.MENU_YAZISI)
+    if menu_dugmesi or m["tur"] in ("foto", "diger"):
+        if not b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+            return
+        e = BayiSiparisleri(menu, servis, tel, bayi).yazi(metin, m["foto"]) if bayi and m["tur"] == "foto" else None
+        if e is None:
+            if menu_dugmesi:
+                YarimIs(b.depo, tel).sil()
+            if menu_dugmesi and bayi and not toptanci:   # alttaki kalıcı "Menü" düğmesi kaldırıldı (2026-12-20): eskiden kurulmuş olan silinir
+                g.sohbete_gonder(m["sohbet_id"], MENU_TARIFI, telegram.KLAVYEYI_KALDIR)
+            onek = "" if menu_dugmesi else ("Fotoğraf ve sesli mesajı okuyamıyorum. " + (
+                "Siparişinizi yazarak ya da aşağıdaki menüden verebilirsiniz." if bayi and not toptanci else "Aşağıdaki menüyü kullanabilirsiniz."))
+            e = toptanci.ana(onek) if toptanci else menu.ana(tel, onek)
+        _ekrani_gonder(g, m["sohbet_id"], e)
+        return
+    yazi = m["tur"] == "text"
+    if yazi:   # beklenen bir cevap ya da sorun açıklaması varsa yazı ona gider, sipariş sayılmaz
+        e = (toptanci.yazi(metin) if toptanci else None) or (BayiSiparisleri(menu, servis, tel, bayi).yazi(metin) if bayi else toptanci.ana())
+        if e:
+            if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+                _ekrani_gonder(g, m["sohbet_id"], e)
+            return
+    if m["tur"] == "interactive" and metin.startswith("m:"):
+        if not b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+            return
+        ekranlar, cevaplar = menu.isle(tel, metin)
+        if metin == "m:ana" and toptanci:
+            ekranlar[0]["satirlar"].append([{"id": "p:ana", "baslik": "🏪 Sipariş Yönetimi"}])
+    else:   # bayinin yazdığı sipariş ya da sipariş akışının kendi düğmeleri (onay, iptal, seçim)
+        # mükerrer kontrolü mesaj_isle içinde (burada ayrıca yapılırsa mesaj "zaten işlendi" sayılır)
+        ekranlar, cevaplar = [], b.asistan.mesaj_isle(tel, m["metin"], m["mesaj_id"])
+    for i, e in enumerate(ekranlar):
+        _ekrani_gonder(g, m["sohbet_id"], e, m.get("mesaj_no") if i == 0 else None)
+    if cevaplar:
+        # yazıyla gelen siparişte de cevap beklemeden gider: sipariş ancak özetten sonra bayinin açık onayıyla
+        # (ve firma isterse personel kontrolüyle) kesinleşir
+        b.postaci.ilet(_bildirim_dugmeleri(b, menu.dugme_ekle(tel, cevaplar, yazi_kaynakli=yazi)), dogrudan=True)
 
 
 def _telegram_isle(firma_id: str, m: dict) -> None:
@@ -1129,65 +1181,45 @@ def _telegram_isle(firma_id: str, m: dict) -> None:
                 return
             numara = telefon_normalize(gelen_numara(m["kisi_telefonu"]))
             bayi = b.katalog.gelen_bayi(numara)
-            rapor = telefon_normalize(b.katalog.ayar_degeri("toptanci_telefon", "")) == numara
-            if not (bayi or rapor):
+            yetkili = _telegram_yetkisi(b, firma_id, numara)
+            if not (bayi or yetkili):
                 b.depo.log("telegram_kayitsiz", {"telegram_id": m["telegram_id"]}, "kayitsiz")
                 g.sohbete_gonder(m["sohbet_id"], b.katalog.mesaj("kayitsiz"), telegram.KLAVYEYI_KALDIR)
                 return
             b.depo.telegram_bagla(m["telegram_id"], m["sohbet_id"], numara)
-            b.depo.log("telegram_baglandi", {"telegram_id": m["telegram_id"], "telefon": numara}, "bayi" if bayi else "rapor")
-            if not bayi:
-                g.sohbete_gonder(m["sohbet_id"], "Teşekkürler, numaranız eşleşti. Gün sonu raporu ve yeni sipariş bildirimleri "
-                                                 "buraya gelecek.", telegram.KLAVYEYI_KALDIR)
+            b.depo.log("telegram_baglandi", {"telegram_id": m["telegram_id"], "telefon": numara}, "yetkili" if yetkili else "bayi")
+            if yetkili:
+                rapor = numara == telefon_normalize(b.katalog.ayar_degeri("toptanci_telefon", ""))
+                g.sohbete_gonder(m["sohbet_id"], "Teşekkürler, numaranız eşleşti." + (
+                    " Gün sonu raporu ve yeni sipariş bildirimleri buraya gelecek." if rapor else ""), telegram.KLAVYEYI_KALDIR)
+                _ekrani_gonder(g, m["sohbet_id"], ToptanciMenu(b, numara, *yetkili, ayar.PANEL_ADRESI, bool(bayi)).ana())
                 return
             g.sohbete_gonder(m["sohbet_id"], f"Teşekkürler, {bayi['bayi_adi']}. Numaranız eşleşti.\n\n{MENU_TARIFI}",
                              telegram.KLAVYEYI_KALDIR)
-            _ekrani_gonder(g, m["sohbet_id"], Menu(b.asistan).ana(numara, "Siparişinizi yazarak (ör. 5 koli spagetti) ya da buradaki düğmelerle "
-                                                                          "verebilirsiniz."))
+            _ekrani_gonder(g, m["sohbet_id"], Menu(b.asistan).ana(numara))
             return
         if not tel:
             if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
                 g.sohbete_gonder(m["sohbet_id"], _telegram_karsilama(b), telegram.paylas_klavyesi())
             return
-        if m["tur"] == "interactive" and m["metin"].startswith("p:"):
-            _personel_dugmesi(b, g, tel, m)
+        yetkili, bayi = _telegram_yetkisi(b, firma_id, tel), b.katalog.gelen_bayi(tel)
+        if m["tur"] == "interactive" and m["metin"].startswith("p:") and not yetkili:
+            if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
+                b.depo.log("personel_dugmesi_reddedildi", {"telefon": tel, "dugme": m["metin"]}, "yetkisi yok")
             return
-        rapor = telefon_normalize(b.katalog.ayar_degeri("toptanci_telefon", ""))
-        if not b.katalog.gelen_bayi(tel):
+        if not (bayi or yetkili):   # bayi listesinden çıkarılmış, pasif bayi ya da yetkisi alınmış personel
             if m["tur"] != "interactive" and b.depo.mesaj_yeni_mi(m["mesaj_id"]):
-                if tel == rapor:   # rapor alıcısı (bayi değil): yalnız bildirim alır
-                    g.sohbete_gonder(m["sohbet_id"], "Bu hat gün sonu raporu ve yeni sipariş bildirimleri içindir.")
-                else:              # bayi listesinden çıkarılmış ya da pasif bayi
-                    b.depo.log("telegram_kayitsiz", {"telegram_id": m["telegram_id"]}, "bağlı ama bayi değil")
-                    g.sohbete_gonder(m["sohbet_id"], b.katalog.mesaj("kayitsiz"), telegram.KLAVYEYI_KALDIR)
+                b.depo.log("telegram_kayitsiz", {"telegram_id": m["telegram_id"]}, "bağlı ama bayi değil")
+                g.sohbete_gonder(m["sohbet_id"], b.katalog.mesaj("kayitsiz"), telegram.KLAVYEYI_KALDIR)
             return
-        menu = Menu(b.asistan)
-        # aynı bayinin art arda gelen mesajları (yazı + düğme) sırayla işlenir: sepet değişikliği kaybolmaz
+        # aynı kişinin art arda gelen mesajları (yazı + düğme) sırayla işlenir: sepet değişikliği kaybolmaz
         with _bayi_kilidi(firma_id, tel):
-            yazi = m["tur"] == "text" and (m.get("metin") or "").strip() != telegram.MENU_YAZISI
-            if m["tur"] != "interactive" and not yazi:
-                # /start, alttaki "Menü" düğmesi, fotoğraf ya da ses: menü yeniden gösterilir
+            toptanci = ToptanciMenu(b, tel, *yetkili, ayar.PANEL_ADRESI, bool(bayi)) if yetkili else None
+            if m["tur"] == "interactive" and (m["metin"].startswith("p:") or not bayi):
                 if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
-                    menu_dugmesi = m["tur"] == "baslat" or (m.get("metin") or "").strip() == telegram.MENU_YAZISI
-                    if menu_dugmesi:   # alttaki kalıcı "Menü" düğmesi kaldırıldı (2026-12-20): eskiden kurulmuş olan silinir
-                        g.sohbete_gonder(m["sohbet_id"], MENU_TARIFI, telegram.KLAVYEYI_KALDIR)
-                    onek = "" if menu_dugmesi else ("Fotoğraf ve sesli mesajı okuyamıyorum. Siparişinizi yazarak ya da "
-                                                    "aşağıdaki menüden verebilirsiniz.")
-                    _ekrani_gonder(g, m["sohbet_id"], menu.ana(tel, onek))
+                    _toptanci_dugmesi(b, g, toptanci, m)
                 return
-            if m["tur"] == "interactive" and m["metin"].startswith("m:"):
-                if not b.depo.mesaj_yeni_mi(m["mesaj_id"]):
-                    return
-                ekranlar, cevaplar = menu.isle(tel, m["metin"])
-            else:   # bayinin yazdığı sipariş ya da sipariş akışının kendi düğmeleri (onay, iptal, seçim)
-                # mükerrer kontrolü mesaj_isle içinde (burada ayrıca yapılırsa mesaj "zaten işlendi" sayılır)
-                ekranlar, cevaplar = [], b.asistan.mesaj_isle(tel, m["metin"], m["mesaj_id"])
-            for i, e in enumerate(ekranlar):
-                _ekrani_gonder(g, m["sohbet_id"], e, m.get("mesaj_no") if i == 0 else None)
-            if cevaplar:
-                # yazıyla gelen siparişte de cevap beklemeden gider: sipariş ancak özetten sonra bayinin açık onayıyla
-                # (ve firma isterse personel kontrolüyle) kesinleşir
-                b.postaci.ilet(_bildirim_dugmeleri(b, menu.dugme_ekle(tel, cevaplar, yazi_kaynakli=yazi)), dogrudan=True)
+            _telegram_mesaji(b, g, m, tel, bayi, toptanci)
     except Exception as e:  # sunucu ayakta kalır; hata teknisyene düşer
         (b.depo if b else kok_depo).log("telegram_isle", {"firma": firma_id, "tur": m.get("tur")}, None, hata=f"{type(e).__name__}: {e}")
         if b:
@@ -1437,6 +1469,9 @@ def _bildirimler(er: Erisim, onay: dict, mesaj: dict, uyarilar: list[dict], ceva
     if onay["adet"] and "siparis.karar" in er.izinler:
         b.append({"tur": "onay", "onem": "uyari", "hedef": "onay", "baslik": f"{onay['adet']} sipariş onayınızı bekliyor",
                   "metin": f"En eskisi {onay['en_eski'][8:10]}.{onay['en_eski'][5:7]}.{onay['en_eski'][:4]} {onay['en_eski'][11:16]}"})
+    talep = er.depo.acik_talep_sayisi() if "siparis.karar" in er.izinler else 0
+    if talep:
+        b.append({"tur": "talep", "onem": "uyari", "hedef": "siparisler?talep=1", "baslik": f"{talep} bayi talebi ya da teslimat sorunu bekliyor", "metin": ""})
     if mesaj.get("bekleyen"):
         b.append({"tur": "mesaj", "onem": "bilgi", "hedef": "mesajlar", "baslik": f"{mesaj['bekleyen']} mesaj gönderim onayı bekliyor", "metin": ""})
     if mesaj.get("basarisiz"):
@@ -1690,29 +1725,11 @@ def katalog_yenile(er: Erisim = Depends(izin("ayarlar"))):
 
 @app.post("/panel/siparis/{siparis_no}/durum")
 async def siparis_durum(siparis_no: str, request: Request, er: Erisim = Depends(izin("siparis.ilerlet"))):
-    """Onaylanmış siparişin yolculuğu: Hazırlanıyor → Yolda → Teslim. Personel onayı bekleyen sipariş buradan geçemez,
+    """Onaylanmış siparişin yolculuğu: Hazırlanıyor → Hazır → Yolda → Teslim. Personel onayı bekleyen sipariş buradan geçemez,
     kararı yalnız /karar verir (bayiye haber de oradan gider). İptal sebep ve sipariş yetkisi ister."""
     v = await _govde_ya_bos(request)
-    durum, sebep, surum = str(v.get("durum", "")), " ".join(str(v.get("sebep") or "").split()), _surum(v)
-    if durum not in yonetim.SIPARIS_DURUMLARI or durum == "kontrol_bekliyor":
-        return JSONResponse({"hata": "Geçersiz durum."}, status_code=422)
-    s = er.depo.siparis_al(siparis_no)
-    if not s:
-        return JSONResponse({"hata": "Sipariş bulunamadı."}, status_code=404)
-    if s["durum"].startswith("kontrol_bekliyor"):
-        return JSONResponse({"hata": "Bu sipariş personel onayı bekliyor. Önce Onay Merkezi'nden onaylayın ya da reddedin."}, status_code=409)
-    eski = s["durum"].removesuffix("_fiyat_eksik")
-    karar_yetkisi = "siparis.karar" in er.izinler
-    ileri = yonetim.DURUM_SIRASI.get(durum, 0) > yonetim.DURUM_SIRASI.get(eski, 0) > 0
-    if not karar_yetkisi and not ileri:
-        return JSONResponse({"hata": "Siparişi yalnız ileri taşıyabilirsiniz. İptal ve geri alma için sipariş yetkisi gerekir."}, status_code=403)
-    if durum == "iptal" and not 3 <= len(sebep) <= 300:
-        return JSONResponse({"hata": "İptal sebebini yazın (en az 3 karakter)."}, status_code=422)
-    # okunan sürüm her zaman denetlenir: iki kişi aynı anda değiştirirse ikincisi uyarılır
-    er.depo.siparis_durum_degistir(siparis_no, durum, surum=s["surum"] if surum is None else surum, kisi=er.kisi, sebep=sebep)
-    er.katalog.yenile()  # iptalde stok geri eklenir
-    er.depo.log("siparis_durum", {"siparis_no": siparis_no, "rol": er.rol}, {"eski": s["durum"], "yeni": durum})
-    return {"siparis_no": siparis_no, "durum": durum}
+    durum, sebep = str(v.get("durum", "")), " ".join(str(v.get("sebep") or "").split())
+    return SiparisServisi(er).ilerlet(siparis_no, durum, _surum(v), er.kisi, "siparis.karar" in er.izinler, sebep, rol=er.rol)
 
 
 def _surum(v: dict) -> int | None:
@@ -1735,11 +1752,6 @@ async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends
     """Personel kontrol bekleyen siparişte miktar düzeltir (0 kalemi çıkarır). Tutarlar ve stok yeniden hesaplanır;
     eski miktar kalemde personel_duzeltti olarak kalır, onay mesajında bayiye gösterilir."""
     v = await _govde_ya_bos(request)
-    s = er.depo.siparis_al(siparis_no)
-    if not s:
-        return JSONResponse({"hata": "Sipariş bulunamadı."}, status_code=404)
-    if not s["durum"].startswith("kontrol_bekliyor"):
-        return JSONResponse({"hata": "Yalnız kontrol bekleyen sipariş düzeltilebilir."}, status_code=409)
     istenen = {}
     for k in v.get("kalemler") or []:
         try:
@@ -1751,39 +1763,7 @@ async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends
             return JSONResponse({"hata": "Miktarlar rakam olmalı."}, status_code=422)
         if not math.isfinite(istenen[str(k["kod"])]):
             return JSONResponse({"hata": "Miktarlar rakam olmalı."}, status_code=422)
-    eski = {k["kod"]: k for k in s["kalemler"]}
-    if set(istenen) - set(eski):
-        return JSONResponse({"hata": "Siparişte olmayan bir ürün gönderildi."}, status_code=422)
-    yeni, ara = [], 0.0
-    for kod, k in eski.items():
-        miktar = istenen.get(kod, float(k["miktar"]))
-        if miktar < 0 or miktar > 1_000_000:
-            return JSONResponse({"hata": f"{k['ad']}: geçersiz miktar."}, status_code=422)
-        if miktar == 0:
-            continue
-        urun = er.depo.urun_al(kod)
-        artis = miktar - float(k["miktar"])
-        if urun and urun.get("stok") is not None and artis > urun["stok"]:
-            return JSONResponse({"hata": f"{k['ad']}: stokta yalnız {miktar_yaz(urun['stok'])} {k['birim']} daha var."}, status_code=422)
-        k2 = dict(k)
-        if miktar != float(k["miktar"]) and k.get("personel_duzeltti") is None:
-            k2["personel_duzeltti"] = float(k["miktar"])
-        if k2.get("personel_duzeltti") == miktar:  # bayinin yazdığına geri döndü
-            k2.pop("personel_duzeltti")
-        k2["miktar"] = miktar
-        k2["tutar"] = None if k.get("fiyat") is None else round(float(k["fiyat"]) * miktar, 2)
-        ara += k2["tutar"] or 0
-        yeni.append(k2)
-    if not yeni:
-        return JSONResponse({"hata": "Bütün kalemler çıkarılamaz; siparişi iptal etmek için Reddet'i kullanın."}, status_code=422)
-    iskonto = round(ara * float(s["iskonto_orani"]) / 100, 2)
-    surum = _surum(v)
-    er.depo.siparis_kalemleri_degistir(siparis_no, yeni, round(ara, 2), iskonto, round(ara - iskonto, 2),
-                                       surum=s["surum"] if surum is None else surum, yalniz_onek="kontrol_bekliyor", kisi=er.kisi)
-    er.katalog.yenile()
-    er.depo.log("siparis_duzelt", {"siparis_no": siparis_no, "rol": er.rol},
-             {"eski": {kod: k["miktar"] for kod, k in eski.items()}, "yeni": {k["kod"]: k["miktar"] for k in yeni}})
-    return {"siparis_no": siparis_no, "kalemler": yeni, "toplam": round(ara - iskonto, 2)}
+    return SiparisServisi(er).duzelt(siparis_no, istenen, _surum(v), er.kisi, er.rol)
 
 
 @app.post("/panel/siparis/{siparis_no}/karar")
@@ -1802,33 +1782,20 @@ async def siparis_karar(siparis_no: str, request: Request, er: Erisim = Depends(
     return sonuc
 
 
+@dataclass
+class _Parcalar:
+    depo: Depo
+    katalog: object
+    postaci: object
+
+
 def _karar_ver(depo, katalog, postaci, siparis_no: str, karar: str, sebep: str, kim: str, kisi: Kisi | None = None,
                surum: int | None = None) -> tuple[dict | None, str | None, int]:
     """Personel kararı (panelden ya da Telegram bildirimindeki düğmeden): (sonuç, hata, http kodu)."""
-    s = depo.siparis_al(siparis_no)
-    if not s:
-        return None, "Sipariş bulunamadı.", 404
-    if not s["durum"].startswith("kontrol_bekliyor"):
-        return None, "Bu sipariş kontrol beklemiyor, karar zaten verilmiş.", 409
-    # kontrol + değişiklik tek kilit altında: aynı anda basılan iki karar (Onayla + Reddet) ikisi de uygulanmaz
-    eski = depo.siparis_durum_degistir(siparis_no, "hazirlaniyor" if karar == "onay" else "iptal", yalniz_onek="kontrol_bekliyor",
-                                        surum=surum, kisi=kisi or Kisi("Telegram (rapor kişisi)", "telegram"), sebep=sebep)
-    if not eski or not eski.startswith("kontrol_bekliyor"):
-        return None, "Bu sipariş kontrol beklemiyor, karar zaten verilmiş.", 409
-    s = depo.siparis_al(siparis_no) or s   # karar anındaki son hal: araya giren düzeltme bayiye giden mesajda da görünsün
-    katalog.yenile()  # retde stok geri eklenir
-    if karar == "onay":
-        kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" + (
-            f" (siz {miktar_yaz(k['personel_duzeltti'])} {k['birim']} yazmıştınız)" if k.get("personel_duzeltti") is not None else "")
-            for k in s["kalemler"])
-        metin = katalog.mesaj("personel_onayladi", siparis_no=siparis_no, kalemler=kalemler, toplam=para(s["toplam"]))
-    else:
-        metin = katalog.mesaj("personel_reddetti", siparis_no=siparis_no, sebep=sebep)
-    # Telegram'da mesajın altında yeni sipariş ve menü düğmeleri (WhatsApp'ta satır düğmeleri yok sayılır)
-    menu = {"satirlar": [[{"id": "m:siparis", "baslik": "🛒 Yeni sipariş"}]]}
-    gonderim = postaci.ilet([{"alici": s["telefon"], "metin": metin, "tur": "personel_karari", "butonlar": menu}])
-    depo.log("siparis_karar", {"siparis_no": siparis_no, "rol": kim}, {"karar": karar, "sebep": sebep, "gonderim": gonderim})
-    return {"siparis_no": siparis_no, "durum": "hazirlaniyor" if karar == "onay" else "iptal", "gonderim": gonderim}, None, 200
+    try:
+        return SiparisServisi(_Parcalar(depo, katalog, postaci)).karar(siparis_no, karar, sebep, kisi or Kisi("Telegram (rapor kişisi)", "telegram"), surum, kim), None, 200
+    except IslemHatasi as e:
+        return None, e.metin, e.kod
 
 
 # ------------------------------------------------------------- yönetim
@@ -1867,7 +1834,7 @@ async def _govde(request: Request) -> dict:
 def _siparis_filtresi(request: Request) -> dict:
     q = request.query_params
     f = {a: q.get(a, "")[:80] for a in ("ara", "no", "bayi", "telefon", "bas", "bit", "durum", "bayi_id")}
-    return f | {a: q.get(a) in ("1", "evet", "true") for a in ("olagan", "fiyat_eksik", "stok_sorunu", "kontrol", "gecerli")}
+    return f | {a: q.get(a) in ("1", "evet", "true") for a in ("olagan", "fiyat_eksik", "stok_sorunu", "kontrol", "gecerli", "talep")}
 
 
 @app.get("/panel/siparisler")

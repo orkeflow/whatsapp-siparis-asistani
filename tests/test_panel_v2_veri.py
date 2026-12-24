@@ -276,12 +276,12 @@ def test_sema_11_den_12_ye_veri_kaybolmaz(tmp_path):
         for s in sutunlar:
             con.execute(f"ALTER TABLE {t} DROP COLUMN {s}")
     con.execute("DROP TABLE stok_hareketleri"); con.execute("DROP TABLE denetim_kayitlari")
-    con.execute("DELETE FROM sema_surumu WHERE surum = 12"); con.execute("INSERT INTO sema_surumu VALUES (11, '2026')"); con.commit(); con.close()
+    con.execute("DELETE FROM sema_surumu WHERE surum >= 12"); con.execute("INSERT INTO sema_surumu VALUES (11, '2026')"); con.commit(); con.close()
     for _ in range(2):   # iki kez açmak güvenli, kimlik değişmez
         d = Depo(f"sqlite:///{yol}")
         s, b = d.siparis_al("SP-1"), d.bayiler()[0]
         assert s["bayi_id"] == b["bayi_id"] and s["surum"] == 1 and s["stok_izi"] == 0 and s["toplam"] == 100
     con = sqlite3.connect(yol)
-    assert con.execute("SELECT MAX(surum) FROM sema_surumu").fetchone()[0] == SEMA_SURUMU == 12
+    assert con.execute("SELECT MAX(surum) FROM sema_surumu").fetchone()[0] == SEMA_SURUMU == 13
     d.siparis_durum_degistir("SP-1", "iptal")   # izi olmayan eski sipariş yazılı miktarla iade edilir
     assert d.urun_al("UN")["stok"] == 100

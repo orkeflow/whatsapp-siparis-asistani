@@ -99,6 +99,11 @@ def para(x: float | None) -> str:
     return s[:-3] if s.endswith(",00") else s
 
 
+def tl(x: float | None) -> str:
+    """Kuruşu her zaman yazılan tutar: 24.500,00 TL (sipariş ekranları ve listeleri)."""
+    return "fiyat eksik" if x is None else f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " TL"
+
+
 def miktar_yaz(x: float) -> str:
     return f"{x:g}".replace(".", ",")
 
@@ -109,6 +114,44 @@ def kisalt(s: str, n: int) -> str:
 
 def tarih_yaz(tarih: str) -> str:
     return f"{tarih[8:10]}.{tarih[5:7]}"  # "2026-11-05 11:00" -> "05.11"
+
+
+def tarih_saat(tarih: str | None) -> tuple[str, str]:
+    """"2026-11-05 11:00" ya da "2026-11-05T11:00:00" -> ("05.11.2026", "11:00")"""
+    t = tarih or ""
+    return f"{t[8:10]}.{t[5:7]}.{t[:4]}", t[11:16]
+
+
+def durum_adi(durum: str) -> str:
+    return SIPARIS_DURUMLARI.get(durum.removesuffix("_fiyat_eksik"), durum)
+
+
+def kalem_satirlari(kalemler: list[dict], sinir: int = 0) -> str:
+    """"- Ayçiçek Yağı: 5 koli x 100,00 TL = 500,00 TL"; sinir: ekranda en çok bu kadar satır (Telegram metin sınırı)."""
+    satirlar = [f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" + (
+        " (fiyat eksik)" if k.get("fiyat") is None else f" x {tl(k['fiyat'])} = {tl(k.get('tutar'))}")
+        + (f" (önce {miktar_yaz(k['personel_duzeltti'])} {k['birim']})" if k.get("personel_duzeltti") is not None else "") for k in kalemler]
+    if sinir and len(satirlar) > sinir:
+        satirlar = satirlar[:sinir] + [f"... ve {len(satirlar) - sinir} ürün daha"]
+    return "\n".join(satirlar)
+
+
+def siparis_metni(s: dict, bayi_yaz: bool = False, sinir: int = 0) -> str:
+    """Siparişin bayi ve toptancı ekranında görünen tam dökümü."""
+    gun, saat = tarih_saat(s["tarih"])
+    satirlar = [f"📦 Sipariş No: {s['siparis_no']}"] + ([f"Bayi: {s['bayi_adi']}"] if bayi_yaz else [])
+    satirlar += [f"Tarih: {gun}", f"Saat: {saat}", "", "Ürünler:", kalem_satirlari(s["kalemler"], sinir), ""]
+    if s["iskonto"]:
+        satirlar += [f"Ara toplam: {tl(s['ara_toplam'])}", f"İskonto (%{miktar_yaz(float(s['iskonto_orani']))}): -{tl(s['iskonto'])}"]
+    satirlar += [f"Genel toplam: {tl(s['toplam'])}", f"Durum: {durum_adi(s['durum'])}"]
+    for alan, ad in (("yola_cikis_tarihi", "Yola çıkış"), ("teslim_tarihi", "Teslim")):
+        if s.get(alan):
+            satirlar.append(f"{ad}: {' '.join(tarih_saat(s[alan]))}")
+    if s.get("teslim_kaynagi"):
+        satirlar.append("Teslimatı bayi doğruladı." if s["teslim_kaynagi"] == "bayi" else "Teslimat firma tarafından kaydedildi.")
+    if any(k.get("fiyat") is None for k in s["kalemler"]):
+        satirlar.append("Fiyatı eksik ürün var, toplam kesin değil.")
+    return "\n".join(satirlar)
 
 
 def _yalin(k: str) -> str:
@@ -694,11 +737,13 @@ class Asistan:
                     return float(k["fiyat"])
         return None
 
-    def _siparisi_tekrarla(self, tel, bayi, veri) -> list[str]:
-        gecmis = self._gecmis_siparisler(tel, 1)
-        if not gecmis:
-            return [METIN["gecmis_siparis_yok"]]
-        s = gecmis[0]
+    def _siparisi_tekrarla(self, tel, bayi, veri, s: dict | None = None) -> list[str]:
+        """Siparişi (verilmezse sonuncusunu) sepete yeniden koyar: stok, fiyat ve iskonto bugünkü değerdir, onay yine bayidedir."""
+        if s is None:
+            gecmis = self._gecmis_siparisler(tel, 1)
+            if not gecmis:
+                return [METIN["gecmis_siparis_yok"]]
+            s = gecmis[0]
         kaynak = {"siparis_no": s["siparis_no"], "tarih": s["tarih"]}
         bilgiler = []
         for k in s["kalemler"]:
@@ -1098,7 +1143,8 @@ class Asistan:
             self.depo.log("katalog_yenilenemedi", {"siparis_no": no}, None, hata=f"{type(e).__name__}: {e}")
         anahtar = "onaylandi" if mesai else "onaylandi_mesai_disi"
         kalemler = "\n".join(f"- {k['ad']}: {miktar_yaz(k['miktar'])} {k['birim']}" for k in h["kalemler"])
-        bildirim = self.k.mesaj("yeni_siparis", siparis_no=no, bayi=bayi["bayi_adi"], kalemler=kalemler, toplam=para(h["toplam"]))
+        bildirim = self.k.mesaj("yeni_siparis", siparis_no=no, bayi=bayi["bayi_adi"], kalemler=kalemler, toplam=para(h["toplam"]),
+                                 tarih=an.strftime("%d.%m.%Y"), saat=an.strftime("%H:%M"))
         if veri.get("fiyat_talebi"):
             bildirim += "\n" + self.k.mesaj("yeni_siparis_fiyat_notu")
         olagan = [k for k in h["kalemler"] if k.get("olagan_disi")]
@@ -1111,7 +1157,10 @@ class Asistan:
         if kontrol:
             bildirim += "\n" + self.k.mesaj("yeni_siparis_kontrol_notu")
             bayiye += "\n\n" + self.k.mesaj("kontrol_notu")
-        return [bayiye, {"tur": "yeni_siparis", "metin": bildirim,
+        bayiye += "\n\n" + siparis_metni({**siparis, "siparis_no": no})
+        # satır düğmeleri yalnız Telegram'da görünür, WhatsApp gövdesine girmez
+        return [{"metin": bayiye, "butonlar": {"satirlar": [[{"id": f"m:od:{no}:a:0", "baslik": "📋 Sipariş Detayı"},
+                                                              {"id": "m:siparis", "baslik": "🛒 Yeni Sipariş"}]]}}, {"tur": "yeni_siparis", "metin": bildirim,
                          "ozet": {"siparis_no": no, "bayi": bayi["bayi_adi"], "toplam": para(h["toplam"])}}]
 
     # ------------------------------------------------------------------ icmal

@@ -126,6 +126,10 @@ class TelegramGonderici:
             kimlikler.append(self._dene("sendMessage", govde))
         return kimlikler[0]
 
+    def foto_gonder(self, sohbet: str, dosya: str, metin: str = "") -> str:
+        """Aynı bota gelmiş fotoğrafı kimliğiyle iletir (dosya indirilmez)."""
+        return self._dene("sendPhoto", {"chat_id": sohbet, "photo": dosya, "caption": metin[:1000]})
+
     def duzenle(self, sohbet: str, mesaj_no: str, metin: str, isaret: dict | None = None) -> None:
         """Düğmeye basılan mesajın yerine yeni ekranı yazar (sohbet menüyle dolmaz). Yazılamazsa yeni mesaj gönderilir."""
         govde = {"chat_id": sohbet, "message_id": int(mesaj_no), "text": parcala(metin)[0], "disable_web_page_preview": True}
@@ -189,10 +193,27 @@ def webhook_durumu(anahtar: str) -> dict:
     return _istek(anahtar, "getWebhookInfo", zaman=10) or {}
 
 
+FOTO_SINIRI = 10 * 1024 * 1024
+
+
+def foto_indir(anahtar: str, dosya: str) -> bytes:
+    """Bota gelen fotoğrafın kendisi (panelde göstermek için). Adres anahtarı taşıdığından hata metnine yazılmaz."""
+    yol = str((_istek(anahtar, "getFile", {"file_id": dosya}, zaman=15) or {}).get("file_path") or "")
+    if not re.fullmatch(r"[\w./-]{1,200}", yol) or ".." in yol:
+        raise GonderimHatasi("Fotoğraf bulunamadı")
+    try:
+        r = httpx.get(f"{API}/file/bot{anahtar}/{yol}", timeout=20)
+    except httpx.HTTPError as e:
+        raise GonderimHatasi(f"Fotoğraf indirilemedi: {type(e).__name__}") from None
+    if r.status_code != 200 or len(r.content) > FOTO_SINIRI or not r.content.startswith((b"\xff\xd8", b"\x89PNG")):
+        raise GonderimHatasi("Fotoğraf indirilemedi")
+    return r.content
+
+
 # ------------------------------------------------------------------ gelen
 def gelen_guncelleme(u: dict) -> dict | None:
     """Telegram güncellemesini sade sözlüğe çevirir. Yalnız birebir (özel) sohbetler işlenir.
-    tur: text | baslat | contact | interactive (düğme) | diger (fotoğraf, ses...)."""
+    tur: text | baslat | contact | interactive (düğme) | foto | diger (ses, belge...)."""
     if not isinstance(u, dict):
         return None
     mesaj_id = f"tg:{u.get('update_id', '')}"
@@ -221,4 +242,7 @@ def gelen_guncelleme(u: dict) -> dict | None:
         if metin.strip().split()[0].split("@")[0] == "/start":
             return {**v, "tur": "baslat"}
         return {**v, "tur": "text", "metin": metin}
+    foto = m.get("photo")
+    if isinstance(foto, list) and foto and isinstance(foto[-1], dict) and foto[-1].get("file_id"):   # sonuncusu en büyük boy
+        return {**v, "tur": "foto", "foto": str(foto[-1]["file_id"]), "metin": str(m.get("caption") or "")}
     return {**v, "tur": "diger"}

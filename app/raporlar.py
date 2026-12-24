@@ -119,7 +119,7 @@ class Raporlar:
         f = self.depo._f()
         k = {r["durum"]: _n(r["n"]) for r in self._q("SELECT durum, COUNT(*) AS n FROM konusmalar WHERE firma_id = ? AND durum <> 'BOS' GROUP BY durum", (f,))}
         d = self._q("SELECT SUM(CASE WHEN s.durum LIKE 'hazirlaniyor%' THEN 1 ELSE 0 END) AS hazirlanan, SUM(CASE WHEN s.durum LIKE 'yolda%' "
-                    "THEN 1 ELSE 0 END) AS yolda, SUM(CASE WHEN s.durum LIKE 'yeni%' OR s.durum LIKE 'sabah%' THEN 1 ELSE 0 END) AS yeni "
+                    "THEN 1 ELSE 0 END) AS yolda, SUM(CASE WHEN s.durum IN ('hazir', 'hazir_fiyat_eksik') THEN 1 ELSE 0 END) AS hazir, SUM(CASE WHEN s.durum LIKE 'yeni%' OR s.durum LIKE 'sabah%' THEN 1 ELSE 0 END) AS yeni "
                     "FROM siparisler s WHERE s.firma_id = ?", (f,), "bir")
         m = self._q("SELECT COUNT(*) AS n FROM taslaklar WHERE firma_id = ? AND durum = 'bekliyor'", (f,), "bir")
         return {"gorusme": sum(n for a, n in k.items() if a != "ONAY"), "bayi_teyidi": k.get("ONAY", 0),

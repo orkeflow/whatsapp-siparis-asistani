@@ -58,8 +58,13 @@ def sayfa_sinirla(sayfa, boyut) -> tuple[int, int]:
 
 
 # ------------------------------------------------------------------ siparişler
+ACIK_TALEP = ("EXISTS (SELECT 1 FROM siparis_talepleri t WHERE t.firma_id = s.firma_id AND t.siparis_no = s.siparis_no "
+              "AND t.durum IN ('bekliyor', 'inceleniyor'))")
+
+
 def siparis_kosulu(firma: str, f: dict) -> tuple[str, list]:
-    """Ortak sipariş filtresi: ara, no, bayi, telefon, bas, bit, durum, bayi_id, kontrol, olagan, fiyat_eksik, stok_sorunu."""
+    """Ortak sipariş filtresi: ara, no, bayi, telefon, bas, bit, durum, bayi_id, kontrol, olagan, fiyat_eksik, stok_sorunu,
+    talep (bayinin açık talebi ya da sorunu var)."""
     k, p = ["s.firma_id = ?"], [firma]
     ara = (f.get("ara") or "").strip()
     if ara:
@@ -82,7 +87,8 @@ def siparis_kosulu(firma: str, f: dict) -> tuple[str, list]:
         k.append("s.durum IN (?, ?)"); p += [f["durum"], f["durum"] + "_fiyat_eksik"]
     if f.get("bayi_id"):
         k.append(f"{BAYI_ANAHTARI} = ?"); p.append(f["bayi_id"])
-    for ad, sql in (("kontrol", KONTROL), ("gecerli", GECERLI), ("olagan", OLAGAN), ("fiyat_eksik", FIYAT_EKSIK), ("stok_sorunu", STOK_SORUNU)):
+    for ad, sql in (("kontrol", KONTROL), ("gecerli", GECERLI), ("olagan", OLAGAN), ("fiyat_eksik", FIYAT_EKSIK), ("stok_sorunu", STOK_SORUNU),
+                    ("talep", ACIK_TALEP)):
         if f.get(ad):
             k.append(sql)
     return " AND ".join(k), p

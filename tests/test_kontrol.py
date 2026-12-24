@@ -134,6 +134,8 @@ def istemci(monkeypatch):
     main = importlib.reload(main)
     giden = []
     monkeypatch.setattr(main.postaci, "_gonder_ve_kaydet", lambda alici, metin, tur, *a, **k: giden.append((alici, metin, tur)) or {})
+    # personel kararı haberi sipariş işlemiyle birlikte taslağa yazılır, işlem bitince buradan gönderilir
+    monkeypatch.setattr(main.postaci, "taslak_gonder", lambda tid: (lambda t: giden.append((t["alici"], t["metin"], t["tur"])) or {})(main.depo.taslak_al(tid)))
     c = TestClient(main.app, base_url="https://test")
     c.post("/giris", data={"sifre": "musteri-sifre"})
     return c, main, giden

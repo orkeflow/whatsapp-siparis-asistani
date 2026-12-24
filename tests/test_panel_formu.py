@@ -17,7 +17,7 @@ KOD = "\n".join(m for ad, m in JS.items() if ad != "ikonlar.js")
 
 
 def test_her_dugmenin_bir_islemi_var():
-    kullanilan = set(re.findall(r'data-eylem="([\w-]+)"', KOD)) | set(re.findall(r'\bB\("([\w-]+)"', KOD))
+    kullanilan = set(re.findall(r'data-eylem="([\w-]+)"', KOD)) | set(re.findall(r'\bB\("([\w-]+)"', KOD)) | set(re.findall(r'\btalepDugmesi\(t, "([\w-]+)"', KOD))
     tanimli = set(re.findall(r'\beylem\("([\w-]+)"', KOD))
     assert len(tanimli) > 35
     assert kullanilan - tanimli - {"ad"} == set()      # "ad": açıklama satırındaki örnek

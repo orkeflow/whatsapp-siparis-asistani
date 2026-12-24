@@ -78,6 +78,7 @@ def _doldur(kok):
             d.telegram_bagla(f"tg-{f}", "1", "905301110001")
             d.hata_bildirimi_ekle("x", "diger", None, f, None, {}, "2026-11-05T10:00:00")
             d.denetim(None, "deneme", "urun", "U1")
+            d.talep_ekle({"siparis_no": "SP-X", "telefon": "90", "bayi_adi": "B", "surum": 1}, "iptal")
             d._calistir("INSERT INTO stok_hareketleri (firma_id, tarih, kod, onceki, sonraki, degisim, sebep, kisi) "
                         "VALUES (?, 't', 'U1', 5, 4, -1, 'elle', 'x')", (f,))
     kok.log("sistem", "s")
@@ -288,6 +289,89 @@ def test_firma_silme_rls_ile_yalniz_o_firmayi_siler(rls):
     with pytest.raises(Exception):
         kok._calistir("UPDATE firmalar SET deneme_baslangic = NULL WHERE id = 'c'")
     assert kok.firma_al("c")["deneme_baslangic"] == "2026-11-17T10:00:00"
+
+
+def _sahte_baglam(depo):
+    """Servisin istediği üç parça; mesaj hattı bağlı değil (haberler taslakta bekler)."""
+    from types import SimpleNamespace
+    from app.katalog import Katalog
+    from app.mesajlasma import Postaci
+    k = Katalog(depo)
+    return SimpleNamespace(depo=depo, katalog=k, postaci=Postaci(SimpleNamespace(YONETICI_TELEFON=""), k, depo, None))
+
+
+def _pg_siparisi(d, ek, miktar=10, durum="kontrol_bekliyor"):
+    b = d.bayiler()[0]
+    k = [{"kod": "U1", "ad": "Un", "birim": "çuval", "miktar": miktar, "fiyat": 10, "tutar": 10 * miktar}]
+    return d.siparis_kaydet({"sepet_hash": ek, "gun": "2026-12-24", "tarih": "2026-12-24 10:00", "telefon": b["telefon"], "bayi_adi": b["bayi_adi"],
+                             "kalemler": k, "ara_toplam": 10 * miktar, "iskonto_orani": 0, "iskonto": 0, "toplam": 10 * miktar, "durum": durum})[0], b
+
+
+def test_siparis_yolculugu_postgreste(rls):
+    from app import sorgular
+    from app.depo import Kisi
+    from app.siparis_servisi import IslemHatasi, SiparisServisi
+    kok, *_ = rls
+    kok.firma_ekle("yol", "Yol")
+    d, kisi = kok.firma("yol"), Kisi("Ali", "firma")
+    d.urun_kaydet({"kod": "U1", "ad": "Un", "birim": "çuval", "fiyat": 10, "stok": 100})
+    d.bayi_kaydet({"telefon": "905301110001", "bayi_adi": "B"})
+    d.ayar_kaydet({"toptanci_telefon": "905321234567"})
+    s = SiparisServisi(_sahte_baglam(d))
+    no, b = _pg_siparisi(d, "y1")
+    s.bayi_duzenle(no, b, 1, {"U1": 12.0})
+    with pytest.raises(IslemHatasi):
+        s.bayi_duzenle(no, b, 2, {"U1": 101.0})   # stok yetmez: hiçbir şey yazılmaz
+    assert d.siparis_al(no)["surum"] == 2 and d.urun_al("U1")["stok"] == 88
+    s.karar(no, "onay", "", kisi, 2)
+    t = s.talep_ac(no, b, "duzenleme", 3, {"U1": 15.0})["talep"]
+    with pytest.raises(IslemHatasi):
+        s.talep_ac(no, b, "duzenleme", 3, {"U1": 16.0})   # tek açık talep
+    assert [x["siparis_no"] for x in sorgular.siparis_listesi(d, {"talep": True})["siparisler"]] == [no]
+    s.talep_karari(t["id"], True, kisi)
+    assert d.siparis_al(no)["toplam"] == 150 and d.urun_al("U1")["stok"] == 85
+    s.ilerlet(no, "hazir", 4, kisi, True)
+    s.ilerlet(no, "yolda", 5, kisi, True)
+    s.teslim_al(no, b, 6)
+    x = d.siparis_al(no)
+    assert x["durum"] == "teslim" and x["teslim_kaynagi"] == "bayi" and d.urun_al("U1")["stok"] == 85
+    assert d.siparis_sayfasi(("teslim",), 5, 0, b)[1] == 1 and d.tekrar_denenecekler("2099") and d.acik_talep_sayisi() == 0
+
+
+def test_iki_ayri_baglantidan_ayni_anda_islem(rls):
+    """Panel ve Telegram iki ayrı sunucuda olsa bile: onay, bayi iptali ve düzenlemesi aynı anda gelince yalnız biri geçer."""
+    import threading
+    from app.depo import Kisi
+    from app.siparis_servisi import IslemHatasi, SiparisServisi, SurumCakismasi
+    kok, uygulama, yonetici = rls
+    kok.firma_ekle("yaris", "Yarış")
+    d = kok.firma("yaris")
+    d.urun_kaydet({"kod": "U1", "ad": "Un", "birim": "çuval", "fiyat": 10, "stok": 1000})
+    d.bayi_kaydet({"telefon": "905301110001", "bayi_adi": "B"})
+    ayri = [Depo(uygulama, firma_id=None, yonetici_url=yonetici, rls=True) for _ in range(3)]
+    servisler = [SiparisServisi(_sahte_baglam(k.firma("yaris"))) for k in ayri]
+    try:
+        beklenen = 1000.0
+        for tur in range(8):
+            no, b = _pg_siparisi(d, f"r{tur}")
+            isler = [lambda s: s.karar(no, "onay", "", Kisi("P", "firma"), 1), lambda s: s.bayi_iptal(no, b, 1), lambda s: s.bayi_duzenle(no, b, 1, {"U1": 20.0})]
+            gecen, baska, kapi = [], [], threading.Barrier(3)
+
+            def calis(i):
+                kapi.wait()
+                try:
+                    isler[i](servisler[i]); gecen.append(i)
+                except (IslemHatasi, SurumCakismasi):
+                    pass
+                except Exception as e:
+                    baska.append(repr(e))
+            ipler = [threading.Thread(target=calis, args=(i,)) for i in range(3)]
+            [t.start() for t in ipler]; [t.join(20) for t in ipler]
+            assert len(gecen) == 1 and not baska, (gecen, baska)
+            beklenen -= {0: 10, 1: 0, 2: 20}[gecen[0]]
+            assert d.siparis_al(no)["surum"] == 2 and d.urun_al("U1")["stok"] == beklenen
+    finally:
+        [k._b.con.close() for k in ayri]
 
 
 YEDEK = os.getenv("TEST_YEDEK", "")

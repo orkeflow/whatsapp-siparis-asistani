@@ -188,9 +188,9 @@ def gelen_mesajlar(govde: dict) -> list[dict]:
 
 # --- giden mesaj yönetimi -----------------------------------------------------
 
-TOPTANCIYA = ("icmal", "yeni_siparis", "abonelik_hatirlatma")
+TOPTANCIYA = ("icmal", "yeni_siparis", "abonelik_hatirlatma", "siparis_olayi")   # siparis_olayi: bayinin düzenleme, iptal, teslim, sorun haberi
 # personelin bilinçli kararı (sipariş onay/ret) bayiye taslak beklemeden gider
-DOGRUDAN = ("personel_karari", "hata_cevabi")   # hata_cevabi: Orkeflow'un hata bildirimine cevabı, rapor kişisine
+DOGRUDAN = ("personel_karari", "hata_cevabi", "siparis_haberi")   # hata_cevabi: Orkeflow'un hata bildirimine cevabı, rapor kişisine
 
 
 ALICI_YOK = "Alıcı numarası tanımlı değil. Ayarlar bölümünden rapor numarasını yazın."
@@ -252,7 +252,8 @@ class Postaci:
                     continue  # sipariş zaten panelde
             butonlar = c.get("butonlar")
             if alici and tur in TOPTANCIYA:
-                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, butonlar, ek=c.get("ozet")))
+                no = (c.get("ozet") or {}).get("siparis_no") if tur == "yeni_siparis" else None
+                sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, butonlar, ek=c.get("ozet"), olay=f"{no}:yeni" if no else None))
             elif alici and tur in DOGRUDAN:
                 sonuc.append(self._gonder_ve_kaydet(alici, c["metin"], tur, butonlar))
             elif not alici:
@@ -278,9 +279,17 @@ class Postaci:
             sistem_depo.log("hata_bildirimi", {"firma": self.depo.firma_id}, None, hata=f"{type(e).__name__}: {e}")
             return {"durum": "hata"}
 
-    def _gonder_ve_kaydet(self, alici: str, metin: str, tur: str, butonlar: dict | None = None, ek: dict | None = None) -> dict:
-        tid = self.depo.taslak_ekle(alici, metin, tur, "gonderiliyor", butonlar, ek)
+    def _gonder_ve_kaydet(self, alici: str, metin: str, tur: str, butonlar: dict | None = None, ek: dict | None = None,
+                          olay: str | None = None) -> dict:
+        tid = self.depo.taslak_ekle(alici, metin, tur, "gonderiliyor", butonlar, ek, olay=olay)
+        if tid is None:   # bu olayın haberi zaten yazılmış
+            return {"id": None, "durum": "zaten"}
         return self.taslak_gonder(tid, sahipli=True)
+
+    def tekrar_dene(self, an: str) -> int:
+        """Zamanı gelen sipariş haberlerini yeniden gönderir. Yalnız mesajı yineler; sipariş işlemi tekrarlanmaz."""
+        idler = self.depo.tekrar_denenecekler(an)
+        return sum(1 for i in idler if self.taslak_gonder(i).get("durum") == "gonderildi")
 
     def taslak_gonder(self, taslak_id: int, sahipli: bool = False) -> dict:
         """Kayıtlı mesajı gönderir. Önce koşullu tek sorguyla sahiplenir: aynı anda iki istek (panel + panel ya da panel +
@@ -300,6 +309,8 @@ class Postaci:
             t["alici"] = alici
         if not self.gonderici:
             self.depo.taslak_guncelle(taslak_id, "bekliyor", BAGLANTI_YOK)
+            if t.get("olay"):
+                self.depo.taslak_tekrar_planla(taslak_id)
             return {"id": taslak_id, "durum": "bekliyor", "hata": BAGLANTI_YOK}
         bas = time.perf_counter()
         try:
@@ -322,6 +333,8 @@ class Postaci:
                 else:
                     hata = f"{PENCERE_UYARISI}. Alıcı yazınca yeniden gönderebilirsiniz."
             self.depo.taslak_guncelle(taslak_id, "hata", hata[:500])
+            if t.get("olay"):   # yalnız kesin gitmemiş haber kendiliğinden yeniden denenir; belirsizde çift mesaj riski alınmaz
+                self.depo.taslak_tekrar_planla(taslak_id) if gecici_mi(e) else self.depo.taslak_tekrar_yok(taslak_id)
             firma_eksigi = getattr(e, "pencere_kapali", False) or getattr(e, "bot_baslatilmadi", False)
             if not firma_eksigi:  # pencere kapalı / bot başlatılmadı: firma eksiği, teknisyen denetimi bulur
                 from .teknisyen import hata_kaydet

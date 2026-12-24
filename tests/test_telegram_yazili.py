@@ -242,15 +242,17 @@ def test_urun_ekraninda_sepetteyse_degistir_dugmesi(sistem):
     assert "m:d:YAG5" in _dugme_verileri(e) and "sepettekine eklenir" in e["text"]
 
 
-def test_ana_menu_dugmesi_hicbir_ekranda_yok(sistem):
+def test_ana_menu_dugmesi_her_alt_ekranda_var(sistem):
+    # 2026-12-24 kullanıcı isteği: her alt ekranda Ana Menü (2026-12-20'deki "hiçbir ekranda yok" kararının yerine)
     _bagla(sistem)
     _kisi(sistem, 77, "+" + BAYI)
     for veri in ("m:siparis", "m:g:0:0", "m:u:YAG5:0", "m:k:YAG5:1", "m:a:YAG5:2", "m:sepet", "m:d:YAG5", "m:t:YAG5:3",
-                 "m:durum", "m:ana"):
+                 "m:durum", "m:ol:a:0", "m:ol:t:0", "m:tl:0", "m:destek"):
         _dugme(sistem, 77, veri)
-    _metin(sistem, 77, "3 koli spagetti")
-    _metin(sistem, 77, "asdf")
-    gonderilen = [g for _, y, g in sistem.tg.cagrilar if y in ("sendMessage", "editMessageText")]
-    assert gonderilen and not any("m:ana" in str(g.get("reply_markup") or {}) for g in gonderilen)
-    _dugme(sistem, 77, "m:ana")   # eski mesajlardaki düğme hâlâ ana menüyü açar
-    assert "ne yapmak istersiniz" in _son_ekran(sistem)["text"]
+        assert "m:ana" in _dugme_verileri(_son_ekran(sistem)), veri
+    for yazi in ("3 koli spagetti", "asdf"):
+        _metin(sistem, 77, yazi)
+        assert "m:ana" in _dugme_verileri(_son_ekran(sistem)), yazi
+    _dugme(sistem, 77, "m:ana")
+    e = _son_ekran(sistem)
+    assert "Hoş geldiniz" in e["text"] and _dugme_verileri(e) == {"m:siparis", "m:sepet", "m:durum", "m:ol:t:0", "m:tl:0", "m:destek"}

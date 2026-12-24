@@ -55,6 +55,14 @@ def ornek_veri_yukle(depo, sadece_ayar_ve_mesaj: bool = False) -> None:
         depo.bayi_kaydet({**b, "telefon": telefon_normalize(b["telefon"]), "aktif": str(b.get("aktif", "evet")).lower() != "hayir"})
 
 
+# Kurulumla gelen metnin eski sürümü firmanın kaydında aynen duruyorsa firma onu değiştirmemiştir: yeni varsayılan
+# gösterilir. Firmanın kendi yazdığı metne dokunulmaz (kayıt da değişmez).
+ESKI_VARSAYILANLAR = {
+    "yeni_siparis": "Yeni sipariş: {siparis_no}\nBayi: {bayi}\n{kalemler}\nToplam: {toplam} TL",
+    "personel_onayladi": "{siparis_no} numaralı siparişiniz onaylandı, hazırlanıyor.\n{kalemler}\nToplam: {toplam} TL",
+}
+
+
 class Katalog:
     kaynak = "veritabani"
 
@@ -73,7 +81,8 @@ class Katalog:
                     urunler = self.depo.urunler()
                     bayiler = {b["telefon"]: b for b in self.depo.bayiler() if b["aktif"]}
                     self._veri = {"urunler": urunler, "urun_kod": {u["kod"]: u for u in urunler}, "bayiler": bayiler,
-                                  "mesajlar": {**self._varsayilan_mesaj, **self.depo.mesaj_metinleri()},
+                                  "mesajlar": {**self._varsayilan_mesaj, **{a: m for a, m in self.depo.mesaj_metinleri().items()
+                                                                              if m != ESKI_VARSAYILANLAR.get(a)}},
                                   "ayarlar": self.depo.ayarlar()}
                     self._zaman = time.time()
                 except Exception:
@@ -81,6 +90,11 @@ class Katalog:
                         raise
                     # veritabanı bir an cevap vermezse eldeki veriyle devam et
             return self._veri
+
+    def anlik(self) -> "Katalog":
+        """Şu anki verinin donmuş kopyası. Veritabanı işlemi içinde yalnız bu kullanılır: canlı katalog önbelleğini
+        yenilemek isterse kendi kilidiyle veritabanı kilidini ters sırada bekler ve iki istek birbirini kilitler."""
+        return _AnlikKatalog(self.veri())
 
     def yenile(self) -> dict:
         return self.veri(zorla=True)
@@ -128,3 +142,11 @@ class Katalog:
             if u["kod"] != urun["kod"] and u.get("aktif", True) and normalize(u["ad"]).split()[0] == ilk and (u.get("stok") or 0) > 0:
                 return u
         return None
+
+
+class _AnlikKatalog(Katalog):
+    def __init__(self, veri: dict):
+        self._veri = veri
+
+    def veri(self, zorla: bool = False) -> dict:
+        return self._veri
