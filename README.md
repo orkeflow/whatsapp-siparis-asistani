@@ -23,6 +23,29 @@ süresi bitmiş firmaya yazan bayiye günde bir kez "sipariş hattı şu an kapa
 - WhatsApp (Kapso) kodu silinmedi. Firma bazında `kanal` alanı vardır (`telegram` | `whatsapp`); `/yonetim` → "Eski kanal:
   WhatsApp (kenarda)" altından geri açılır. Geri dönüş tarifi: `TELEGRAM_GECIS.md`.
 
+## Siparişten teslimata (şema 13, 2026-12-24)
+
+Aynı botta iki ekran vardır. Rol her mesajda sunucuda yeniden belirlenir (`main._telegram_yetkisi`), kullanıcı seçemez.
+
+| Kim | Nasıl belirlenir | Ekran |
+|---|---|---|
+| Bayi | Doğrulanmış telefonu bayi listesinde | `app/menu.py` (sepet), `app/bayi_siparisleri.py` (Siparişlerim, düzenleme, iptal, teslim, sorun, tekrar); düğmeler `m:` |
+| Toptancı | Doğrulanmış telefonu rapor numarası | `app/toptanci_menu.py`; düğmeler `p:`; firma yöneticisi yetkisi |
+| Personel | Panelde Personel bölümünde telefonu yazılı ve hesabı açık | Aynı toptancı ekranı, kendi panel izni kadar |
+
+- **Kurallar tek yerde:** `app/siparis_servisi.py`. Panel uçları ve Telegram aynı işlevleri çağırır. Durum, stok, talep, geçmiş ve gidecek haber
+  tek veritabanı işleminde yazılır; mesaj işlem bittikten sonra gönderilir. İşlem içinde canlı katalog okunmaz (`Katalog.anlik`), yoksa kilitlenir.
+- **Yol:** kontrol_bekliyor → hazirlaniyor → hazir → yolda → teslim. Bayi kontrol_bekliyor / yeni / sabah_islenecek siparişini doğrudan düzenler ya da
+  iptal eder; hazirlaniyor / hazir siparişte yalnız talep açar; yolda ve teslimde ikisi de kapalıdır. Bekleyen talep varken sipariş yola çıkmaz.
+- **Talepler ve sorunlar** `siparis_talepleri` tablosundadır; sipariş durumuna karışmaz. Aynı siparişte aynı türden tek açık talep olur.
+- **Teslim kaynağı** `siparisler.teslim_kaynagi`: `bayi` (bayi doğruladı), `panel` ya da `telegram` (elle kaydedildi).
+- **Eski düğmeler:** düğme siparişin sürümünü taşır; sipariş değiştiyse işlem yapılmaz, güncel hali gösterilir.
+- **Gidemeyen haber:** `taslaklar.olay` aynı haberin ikinci kez oluşmasını engeller. Kesin gitmemişse 2, 10 ve 30 dakika sonra yeniden denenir;
+  gitmiş olabilecek (cevabı gelmeyen) mesaj kendiliğinden denenmez. Sipariş işlemi hiçbir durumda tekrarlanmaz.
+- **Yarım kalan düzenleme ya da sorun yazısı** açık sepetten ayrı, `konusmalar` tablosunda `<telefon>#is` anahtarında ve `BOS` durumunda durur, 60 dakikada düşer.
+- **Hazır metinler:** kurulumla gelen eski metin firmada aynen duruyorsa yeni varsayılan gösterilir (`katalog.ESKI_VARSAYILANLAR`); firmanın değiştirdiği metne dokunulmaz.
+- Testler: `tests/test_siparis_teslimat.py` (20 senaryo), `tests/test_rls_postgres.py` (gerçek Postgres, eşzamanlı işlem).
+
 ## Mimari
 
 Çok firmalı yapı tek Railway `Postgres` ve mevcut `siparis-asistani` servisidir (`COK_FIRMA=evet`). Etkin kanal Telegram: her firmanın kendi botu vardır, mesaj adresindeki firmaya özel anahtar firmayı seçer. (Kenardaki WhatsApp yolunda tek Orkeflow Kapso projesinde her müşterinin kendi numarası bulunur; webhook `phone_number_id` ile firmayı seçer.) Testler aynı veritabanındaki "Orkeflow Test" firmasında yapılır.
@@ -61,6 +84,8 @@ app/
                   (bot adresini yenile, gidemeyeni yeniden gönder, takılanı yeniden işle); tutarsa kendisi kapatıp firmaya yazar
   main.py         webhook, panel ve yönetim uçları, test ucu, gün sonu ve teknisyen zamanlayıcısı
   panel_uclari.py panelin okuma, rapor, dosya, personel ve Telegram uçları (main.py'deki kayıt uçlarının yanında)
+  siparis_servisi.py  siparişin bütün kuralları (panel ve Telegram ortak)
+  bayi_siparisleri.py, toptanci_menu.py, siparis_ekranlari.py  Telegram'daki sipariş yönetimi ekranları
   yetki.py        roller ve tek izin tablosu
   raporlar.py     dönem hesabı, Genel Bakış sayıları ve 9 rapor
   sorgular.py     sayfalı ve filtreli listeler
