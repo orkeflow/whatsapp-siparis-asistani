@@ -1077,7 +1077,7 @@ class Asistan:
     def _ayni_icerik_bugun(self, tel, kalemler) -> str | None:
         imza = self._icerik_imzasi(kalemler)
         for s in self.depo.siparisler(gun=self._gun()):
-            if s["telefon"] == tel and self._icerik_imzasi(s["kalemler"]) == imza:
+            if s["telefon"] == tel and not s["durum"].startswith("iptal") and self._icerik_imzasi(s["kalemler"]) == imza:
                 return s["siparis_no"]
         return None
 

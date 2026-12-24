@@ -79,7 +79,7 @@ def gercekleri_topla(t, b, r: dict, an) -> dict:
     """Bildirim için kayıtlardaki gerçekler (kuralla, taze). t: Teknisyen, b: firmanın bağlamı. Bir parça bozulursa
     yalnız o parça hata adıyla kalır. Dışarı giden kısım maskeli; içteki kimlikler (taslak, takılan) onarım içindir."""
     from .mesajlasma import BAGLANTI_YOK, PENCERE_UYARISI
-    from .telegram import BOT_BASLATILMADI, TelegramGonderici, webhook_durumu
+    from .telegram import TelegramGonderici, webhook_durumu
     g: dict = {"konu": r["konu"]}
     ic: dict = {}
 
@@ -110,13 +110,12 @@ def gercekleri_topla(t, b, r: dict, an) -> dict:
     parca("bot", _bot)
 
     sonra = (an - timedelta(hours=24)).replace(tzinfo=None).isoformat(timespec="seconds")
-    gidemez = (BOT_BASLATILMADI, PENCERE_UYARISI, BAGLANTI_YOK)
 
     def _gidemeyen():
         liste = b.depo.taslaklar_sonra("hata", sonra)
         if r.get("bayi"):
             liste = [x for x in liste if x["alici"] == r["bayi"]] or liste
-        tekrar = [x for x in liste if not any(k in (x["hata"] or "") for k in gidemez)][-EN_COK_YENIDEN_GONDERIM:]
+        tekrar = yeniden_gonderilebilir(liste)
         ic["taslaklar"] = [x["id"] for x in tekrar]
         return {"sayi": len(liste), "yeniden_gonderilebilir": len(tekrar),
                 "ornekler": [{"tur": x["tur"], "tarih": x["tarih"], "sebep": maskele((x["hata"] or "")[:160])} for x in liste[-5:]]}
@@ -139,6 +138,15 @@ def gercekleri_topla(t, b, r: dict, an) -> dict:
                                           for x in b.depo.bulgular(durum="acik", limit=10)])
     parca("firma_eksikleri", lambda: [{"tur": x["tur"], "aciklama": maskele(x["aciklama"])} for x in t.eksikleri_denetle(b, an)])
     return {"gercekler": g, "ic": ic}
+
+
+def yeniden_gonderilebilir(liste: list[dict]) -> list[dict]:
+    """Onarımla yeniden gönderilebilecek mesajlar. Sipariş haberleri (olay) hariç: onları zamanlayıcı kendi kuralıyla dener,
+    gitmiş olabilecek haber ikinci kez gönderilmez."""
+    from .mesajlasma import BAGLANTI_YOK, PENCERE_UYARISI
+    from .telegram import BOT_BASLATILMADI
+    gidemez = (BOT_BASLATILMADI, PENCERE_UYARISI, BAGLANTI_YOK)
+    return [x for x in liste if not x.get("olay") and not any(k in (x["hata"] or "") for k in gidemez)][-EN_COK_YENIDEN_GONDERIM:]
 
 
 def on_kosul(eylem: str, g: dict) -> str | None:

@@ -1376,7 +1376,8 @@ class Depo:
                     continue
                 # stok sipariş sırasında sıfırda kaldıysa istenenden az düşülmüştür; fark gerçekten düşülene göre alınır
                 fark = yeni.get(kod, 0) - dusulen.get(kod, 0 if r["stok_izi"] else eski.get(kod, 0))
-                if stok_denetle and fark > 0:
+                # azaltmak stok yüzünden geri çevrilmez: stoğu sonradan yazılan üründe fark artı çıkabilir
+                if stok_denetle and fark > 0 and yeni.get(kod, 0) > eski.get(kod, 0):
                     u = self._calistir("SELECT stok FROM urunler WHERE firma_id = ? AND kod = ?" + (" FOR UPDATE" if self.pg else ""),
                                        (self._f(), kod), getir="bir")
                     if u and u["stok"] is not None and fark > float(u["stok"]):
@@ -1861,7 +1862,7 @@ class Depo:
                               "ORDER BY id", (self._f(), durum, once), getir="hepsi")
 
     def taslaklar_sonra(self, durum: str, sonra: str) -> list[dict]:
-        return self._calistir("SELECT id, tarih, alici, tur, hata FROM taslaklar WHERE firma_id = ? AND durum = ? AND tarih >= ? "
+        return self._calistir("SELECT id, tarih, alici, tur, hata, olay FROM taslaklar WHERE firma_id = ? AND durum = ? AND tarih >= ? "
                               "ORDER BY id", (self._f(), durum, sonra), getir="hepsi")
 
     # --- aynı anda tek teknisyen turu (yayın sırasında iki örnek açık olabilir) ---

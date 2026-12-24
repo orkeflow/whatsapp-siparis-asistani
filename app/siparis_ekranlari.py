@@ -14,8 +14,10 @@ from .depo import _simdi
 from .siparis_servisi import EN_COK_MIKTAR, IslemHatasi
 
 SAYFA = 6
+DUZEN_SAYFA = 8   # düzenleme ekranında ürün: Telegram bir mesajda en çok 100 düğme kabul eder
 IS_OMRU_DK = 60
 MIKTAR = re.compile(r"\d{1,6}(?:\.\d{1,3})?")
+YAZILAN_MIKTAR = re.compile(r"(\d{1,6}(?:[.,]\d{1,3})?)\s*([^\W\d_]*)")   # "8", "8 koli", "2,5 kg"
 HAZIR_MIKTARLAR = (1, 2, 3, 5, 10, 20)
 
 
@@ -91,6 +93,9 @@ class Duzenleyici:
             return self.detay(s, "Bu sipariş bu arada değişti, düzenlemeniz kaydedilmedi. Güncel hali aşağıda.")
         if islem == "k":
             return kaydet(v, s)
+        if islem == "y":
+            v["s"] = sayi(p, 2)
+            return self._liste(v, s)
         if islem == "g" and self.gruplar:
             return self._urunler(v, sayi(p, 2, -1), sayi(p, 3))
         if islem == "u":
@@ -105,6 +110,28 @@ class Duzenleyici:
             return self._ayarla(v, s, kod, float(p[3]), teyitli=islem == "w")
         return self._liste(v, s)
 
+    def yazi(self, metin: str, siparis_al) -> dict | None:
+        """Düzenleme açıkken yazılan mesaj açık sepete karışmaz: miktarsa ekrandaki ürüne yazılır, değilse ekran yol gösterir.
+        Açık düzenleme yoksa None (normal akış)."""
+        v = self.is_.al("duzenle")
+        if not v or v["on"] != self.on:
+            return None
+        s = siparis_al(v["no"])
+        if not s or s["surum"] != v["surum"]:
+            self.is_.sil()
+            return self.detay(s, "Bu sipariş bu arada değişti, düzenlemeniz kaydedilmedi. Güncel hali aşağıda.") if s else ekran("Sipariş bulunamadı.", [self.geri()])
+        m, kod = YAZILAN_MIKTAR.fullmatch(metin.strip()), v.get("e")
+        ad = self._ad(s, kod) if kod else None
+        if m and ad and m[2].casefold() in ("", ad[1].casefold()) and float(m[1].replace(",", ".")) > 0:
+            return self._ayarla(v, s, kod, float(m[1].replace(",", ".")), teyitli=False)
+        return self._liste(v, s, "Şu an bir sipariş düzenliyorsunuz. Miktarı değiştirmek için ürüne basın. Başka bir şey yazmak için önce kaydedin ya da Vazgeç'e basın.")
+
+    def _ekranda(self, v: dict, kod: str | None) -> None:
+        """Yazılan miktarın hangi ürüne ait olduğunu bilmek için ekrandaki ürün taslakta durur."""
+        if v.get("e") != kod:
+            v["e"] = kod
+            self.is_.yaz(v)
+
     def detay(self, s: dict, onek: str) -> dict:   # çağıran kendi detay ekranını koyar
         return ekran(onek, [self.geri()])
 
@@ -117,8 +144,10 @@ class Duzenleyici:
         return (u["ad"], u["birim"]) if u and u.get("aktif", True) else None
 
     def _liste(self, v: dict, s: dict, onek: str = "") -> dict:
-        satirlar, dugmeler = [], []
-        for kod, m in v["m"].items():
+        self._ekranda(v, None)
+        satirlar, dugmeler, hepsi = [], [], list(v["m"].items())
+        sayfa = min(max(v.get("s", 0), 0), max(len(hepsi) - 1, 0) // DUZEN_SAYFA)
+        for kod, m in hepsi[sayfa * DUZEN_SAYFA:(sayfa + 1) * DUZEN_SAYFA]:
             ad = self._ad(s, kod)
             if not ad:
                 continue
@@ -127,6 +156,10 @@ class Duzenleyici:
             satirlar.append(f"• {ad[0]}: " + (f"{miktar_yaz(m)} {ad[1]}{not_}" if m else f"çıkarılacak ({miktar_yaz(eski)} {ad[1]})"))
             dugmeler.append([d(f"✏️ {ad[0]} ({miktar_yaz(m)} {ad[1]})"[:64], self._k(v, "u", kod))] + ([d("❌", self._k(v, "c", kod))] if m else []))
         toplam = ""
+        if len(hepsi) > DUZEN_SAYFA:
+            eskiler = {k["kod"]: float(k["miktar"]) for k in s["kalemler"]}
+            satirlar.append(f"\nSayfa {sayfa + 1}/{(len(hepsi) - 1) // DUZEN_SAYFA + 1}. Toplam {len(hepsi)} ürün, "
+                            f"{sum(m != eskiler.get(kod, 0) for kod, m in hepsi)} değişiklik.")
         if self.gruplar:   # bayi: bugünkü fiyat ve iskontoyla yeni toplam
             try:
                 y = self.s.yeni_kalemler(s, v["m"])
@@ -138,7 +171,7 @@ class Duzenleyici:
             bas += "\n\nSiparişiniz hazırlanıyor. Değişiklik talep olarak gönderilir, firma onaylayana kadar siparişiniz aynen kalır."
         kaydet = "📨 Talebi gönder" if v["talep"] else "💾 Değişiklikleri kaydet"
         return ekran((onek + "\n\n" if onek else "") + bas + "\n\n" + "\n".join(satirlar) + toplam,
-                     dugmeler + [[d("➕ Ürün ekle", self._k(v, "g"))] if self.gruplar else [], [d(kaydet, self._k(v, "k"))], [d("Vazgeç", self._k(v, "v"))]])
+                     dugmeler + [gezinti(self._k(v, "y"), sayfa, len(hepsi), DUZEN_SAYFA)] + [[d("➕ Ürün ekle", self._k(v, "g"))] if self.gruplar else [], [d(kaydet, self._k(v, "k"))], [d("Vazgeç", self._k(v, "v"))]])
 
     def _urunler(self, v: dict, gi: int, sayfa: int) -> dict:
         gruplar = self.gruplar()
@@ -157,6 +190,7 @@ class Duzenleyici:
         ad = self._ad(s, kod)
         if not ad:
             return self._liste(v, s, "Bu ürün artık listede yok.")
+        self._ekranda(v, kod)
         m, yaz = v["m"].get(kod, 0), lambda x: f"{x:g}"
         satir = ([d(f"➖ 1 ({miktar_yaz(m - 1)})", self._k(v, "s", kod, yaz(m - 1)))] if m - 1 > 0 else []) + [d(f"➕ 1 ({miktar_yaz(m + 1)})", self._k(v, "s", kod, yaz(m + 1)))]
         hazir = [d(str(x), self._k(v, "s", kod, x)) for x in HAZIR_MIKTARLAR if x != m]
@@ -168,6 +202,7 @@ class Duzenleyici:
         ad = self._ad(s, kod)
         if not ad:
             return self._liste(v, s, "Bu ürün artık listede yok.")
+        self._ekranda(v, kod)
         rakam = "".join(c for c in rakam if c.isdigit())[:6].lstrip("0")
         tus = lambda c: d(c, self._k(v, "t", kod, (rakam + c)[:6]))
         son = [d("⌫", self._k(v, "t", kod, rakam[:-1])), tus("0")] + ([d("✔ Tamam", self._k(v, "s", kod, rakam))] if rakam else [])
@@ -190,5 +225,7 @@ class Duzenleyici:
                              [[d("Evet, doğru", self._k(v, "w", kod, f"{miktar:g}"))], [d("Miktarı değiştir", self._k(v, "u", kod))]])
             if onceki is not None:
                 v["o"][kod] = onceki
+        if kod not in v["m"]:
+            v["s"] = len(v["m"]) // DUZEN_SAYFA   # eklenen ürün son sayfada görünür
         v["m"][kod] = miktar
         return self._liste(self.is_.yaz(v), s)

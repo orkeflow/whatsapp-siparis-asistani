@@ -595,3 +595,160 @@ def test_panelden_yetkisiz_talep_karari_yok(s):
         assert TestClient(s.main.app, base_url="https://test").post("/panel/talep/1", json={"islem": "onay"}).status_code == 403
     finally:
         s.main.app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------- bağımsız inceleme (2026-12-24) bulguları
+def test_duzenlerken_yazilan_miktar_sepete_degil_siparise_gider(s):
+    no = _olustur(s)
+    _metin(s, 77, "spagetti")   # sepet "kaç koli?" cevabını bekliyor
+    once = s.depo.konusma_al(BAYI)
+    _duzenle(s, no, "t:YAG5:", kaydet=False)
+    _metin(s, 77, "8")
+    assert s.depo.konusma_al(BAYI) == once and "8 koli" in _son_ekran(s)["text"] and "önce 5" in _son_ekran(s)["text"]
+    assert _sip(s, no)["kalemler"][0]["miktar"] == 5        # Kaydet'e basılmadı
+    _metin(s, 77, "5 koli spagetti")                        # düzenleme açıkken yazı sepete karışmaz, ekran yol gösterir
+    assert s.depo.konusma_al(BAYI) == once and "Vazgeç" in _son_ekran(s)["text"]
+    _dugme(s, 77, _veri(_son_ekran(s), "m:e:").rsplit(":", 2)[0].split(":u")[0].split(":y")[0] + ":v")
+    _metin(s, 77, "8")                                      # düzenleme kapandı: yazı yine sepetin cevabıdır
+    assert s.depo.konusma_al(BAYI) != once
+
+
+def test_gec_kalan_haber_siparis_ilerlediyse_gitmez(s, monkeypatch):
+    no = _olustur(s)
+    _onayla(s, no)
+    ac = _kopuk(s, monkeypatch, httpx.ConnectError("x"))
+    _dugme(s, 88, f"p:h:{no}:2")
+    ac()
+    _yola(s, no)
+    n = len(_giden(s, 77))
+    p = s.main.baglamlar.al("gunes").postaci
+    p.tekrar_dene("2099-01-01T00:00:00")
+    assert len(_giden(s, 77)) == n and _haber_kaydi(s, f"{no}:3:hazir")["durum"] == "iptal"
+    p.tekrar_dene("2099-01-01T00:00:00")
+    assert len(_giden(s, 77)) == n
+
+
+def test_panel_durum_ve_karar_sunucuyu_bekletmez(s, monkeypatch):
+    import asyncio
+    from app import telegram
+    asil, dongude = telegram._istek, []
+
+    def istek(*a, **k):
+        try:
+            asyncio.get_running_loop()
+            dongude.append(a[1])
+        except RuntimeError:
+            pass
+        return asil(*a, **k)
+    monkeypatch.setattr(telegram, "_istek", istek)
+    no = _olustur(s)
+    assert _panel(s, f"/panel/siparis/{no}/karar", {"karar": "onay"}).status_code == 200
+    assert _panel(s, f"/panel/siparis/{no}/durum", {"durum": "yolda"}).status_code == 200
+    assert dongude == []
+
+
+def _yag_stogu(s, stok):
+    u = s.depo.urun_al("YAG5")
+    s.depo.urun_kaydet({**{a: u[a] for a in ("kod", "ad", "birim", "fiyat", "grup")}, "stok": stok})
+    s.main.baglamlar.al("gunes").katalog.yenile()
+
+
+def test_miktar_azaltmak_stok_yuzunden_engellenmez(s):
+    _yag_stogu(s, None)
+    no = _olustur(s)            # stok boşken verildi: stoktan bir şey düşülmedi
+    _yag_stogu(s, 2)
+    _duzenle(s, no, "s:YAG5:4")
+    assert _sip(s, no)["kalemler"][0]["miktar"] == 4 and _stok(s) == 0   # eksiye inmez
+
+
+def test_cok_kalemli_siparis_sayfali_duzenlenir(s):
+    ks = []
+    for i in range(60):
+        k = {"kod": f"URUN{i}", "ad": f"Uzunca bir ürün adı numara {i}", "birim": "koli", "fiyat": 10}
+        s.depo.urun_kaydet({**k, "stok": 100, "grup": "A"})
+        ks.append({**k, "miktar": 2, "tutar": 20})
+    b = s.depo.bayiler()[0]
+    no, _ = s.depo.siparis_kaydet({"gun": "2026-12-24", "tarih": "2026-12-24 10:00", "telefon": BAYI, "bayi_adi": b["bayi_adi"], "kalemler": ks,
+                                   "ara_toplam": 1200, "iskonto_orani": 0, "iskonto": 0, "toplam": 1200, "durum": "yeni", "sepet_hash": "q"})
+    _dugme(s, 77, f"m:eb:{no}")
+    gorulen = set()
+    for _ in range(20):
+        e = _son_ekran(s)
+        v = _verileri(e)
+        assert len(v) <= 40 and len(e["text"]) < 4000
+        gorulen |= {x.split(":")[4] for x in v if x.split(":")[3:4] == ["u"]}
+        ileri = [b2["callback_data"] for r in e["reply_markup"]["inline_keyboard"] for b2 in r if "Sonraki" in b2["text"]]
+        if not ileri:
+            break
+        _dugme(s, 77, ileri[0])
+    assert len(gorulen) == 60
+
+
+def test_bayi_islemi_personel_raporuna_girmez(s):
+    from app.raporlar import Raporlar, donem_hesapla
+    no = _olustur(s)
+    _dugme(s, 77, f"m:ie:{no}:1")
+    b = s.main.baglamlar.al("gunes")
+    assert _sip(s, no)["durum"] == "iptal"
+    assert not [x for x in Raporlar(b.depo).personel(donem_hesapla("bugun", b.asistan._simdi(), "", "")) if x["rol"] in ("bayi", "Bayi")]
+
+
+def test_iptal_edilen_siparis_tekrarinda_yanlis_uyari_yok(s):
+    no = _olustur(s)
+    _dugme(s, 77, f"m:ie:{no}:1")
+    _dugme(s, 77, f"m:tk:{no}")
+    assert "zaten kaydedildi" not in _son_ekran(s)["text"]
+
+
+def test_duzenleme_talebinde_olagan_disi_miktar_gorunur(s):
+    no = _olustur(s)
+    _onayla(s, no)
+    _duzenle(s, no, "s:YAG5:45", "w:YAG5:45")
+    assert "Olağan dışı miktar" in _giden(s, 88, -1)["text"]
+    t = s.depo.talepler(no)[0]
+    _dugme(s, 88, f"p:to:{t['id']}")
+    from app.depo import Kisi
+    from app.siparis_servisi import SiparisServisi
+    if s.depo.talep_al(t["id"])["durum"] == "bekliyor":
+        SiparisServisi(s.main.baglamlar.al("gunes")).talep_karari(t["id"], True, Kisi("A", "firma"))
+    assert _sip(s, no)["kalemler"][0]["olagan_disi"] is True
+
+
+def test_teknisyen_siparis_haberini_yeniden_gondermez(s, monkeypatch):
+    no = _olustur(s)
+    _onayla(s, no)
+    ac = _kopuk(s, monkeypatch, httpx.ReadTimeout("belirsiz"))
+    _yola(s, no)
+    ac()
+    h = s.depo.taslaklar_sonra("hata", "2000")
+    assert h and all(x["olay"] for x in h)
+    from app import teshis
+    assert teshis.yeniden_gonderilebilir(h) == []
+
+
+def test_ayni_yazi_iki_kez_gelirse_aciklama_katlanmaz(s):
+    no = _olustur(s)
+    _onayla(s, no); _yola(s, no)
+    _dugme(s, 77, f"m:ss:{no}:0")
+    u = {"update_id": 555555, "message": {"message_id": 1, "from": {"id": 77}, "chat": {"id": 77, "type": "private"}, "text": "2 koli eksik"}}
+    _yolla(s, u); _yolla(s, u)
+    _dugme(s, 77, f"m:sg:{no}")
+    assert s.depo.talepler(no)[0]["aciklama"] == "2 koli eksik"
+
+
+def test_uzun_mesajin_yarisi_gittiyse_bastan_gonderilmez(s, monkeypatch):
+    from app import mesajlasma, telegram
+    monkeypatch.setattr(mesajlasma, "_uyku", lambda x: None)
+    p, giden, kopuk = s.main.baglamlar.al("gunes").postaci, [], [True]
+    tid = s.depo.taslak_ekle(BAYI, ("a" * 79 + "\n") * 80, "siparis_haberi", "bekliyor", olay="z")
+
+    def istek(a, y, g=None, zaman=20):
+        if giden and kopuk[0]:
+            raise httpx.ConnectError("x")
+        giden.append(g["text"])
+        return {"message_id": 1}
+    monkeypatch.setattr(telegram, "_istek", istek)
+    assert p.taslak_gonder(tid)["durum"] == "hata"
+    kopuk[0] = False
+    p.tekrar_dene("2099-01-01T00:00:00")
+    assert len(giden) == 1

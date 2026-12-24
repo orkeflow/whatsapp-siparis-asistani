@@ -1133,12 +1133,14 @@ def _telegram_mesaji(b: Baglam, g, m: dict, tel: str, bayi: dict | None, toptanc
             e = toptanci.ana(onek) if toptanci else menu.ana(tel, onek)
         _ekrani_gonder(g, m["sohbet_id"], e)
         return
-    yazi = m["tur"] == "text"
-    if yazi:   # beklenen bir cevap ya da sorun açıklaması varsa yazı ona gider, sipariş sayılmaz
+    yazi, mesaj_id = m["tur"] == "text", m["mesaj_id"]
+    if yazi and (not bayi or YarimIs(b.depo, tel).al()):   # yarım cevap, sorun açıklaması ya da düzenleme varsa yazı ona gider, sipariş sayılmaz
+        if not b.depo.mesaj_yeni_mi(mesaj_id):   # yazmadan önce: Telegram aynı mesajı iki kez yollarsa açıklama katlanmaz
+            return
+        mesaj_id = None   # aşağıda sipariş akışına düşerse "zaten işlendi" sayılmasın
         e = (toptanci.yazi(metin) if toptanci else None) or (BayiSiparisleri(menu, servis, tel, bayi).yazi(metin) if bayi else toptanci.ana())
         if e:
-            if b.depo.mesaj_yeni_mi(m["mesaj_id"]):
-                _ekrani_gonder(g, m["sohbet_id"], e)
+            _ekrani_gonder(g, m["sohbet_id"], e)
             return
     if m["tur"] == "interactive" and metin.startswith("m:"):
         if not b.depo.mesaj_yeni_mi(m["mesaj_id"]):
@@ -1148,7 +1150,7 @@ def _telegram_mesaji(b: Baglam, g, m: dict, tel: str, bayi: dict | None, toptanc
             ekranlar[0]["satirlar"].append([{"id": "p:ana", "baslik": "🏪 Sipariş Yönetimi"}])
     else:   # bayinin yazdığı sipariş ya da sipariş akışının kendi düğmeleri (onay, iptal, seçim)
         # mükerrer kontrolü mesaj_isle içinde (burada ayrıca yapılırsa mesaj "zaten işlendi" sayılır)
-        ekranlar, cevaplar = [], b.asistan.mesaj_isle(tel, m["metin"], m["mesaj_id"])
+        ekranlar, cevaplar = [], b.asistan.mesaj_isle(tel, m["metin"], mesaj_id)
     for i, e in enumerate(ekranlar):
         _ekrani_gonder(g, m["sohbet_id"], e, m.get("mesaj_no") if i == 0 else None)
     if cevaplar:
@@ -1729,7 +1731,8 @@ async def siparis_durum(siparis_no: str, request: Request, er: Erisim = Depends(
     kararı yalnız /karar verir (bayiye haber de oradan gider). İptal sebep ve sipariş yetkisi ister."""
     v = await _govde_ya_bos(request)
     durum, sebep = str(v.get("durum", "")), " ".join(str(v.get("sebep") or "").split())
-    return SiparisServisi(er).ilerlet(siparis_no, durum, _surum(v), er.kisi, "siparis.karar" in er.izinler, sebep, rol=er.rol)
+    # Telegram yavaşsa sunucu beklemesin: gönderim ayrı iş parçacığında
+    return await run_in_threadpool(SiparisServisi(er).ilerlet, siparis_no, durum, _surum(v), er.kisi, "siparis.karar" in er.izinler, sebep, rol=er.rol)
 
 
 def _surum(v: dict) -> int | None:
@@ -1763,7 +1766,7 @@ async def siparis_duzelt(siparis_no: str, request: Request, er: Erisim = Depends
             return JSONResponse({"hata": "Miktarlar rakam olmalı."}, status_code=422)
         if not math.isfinite(istenen[str(k["kod"])]):
             return JSONResponse({"hata": "Miktarlar rakam olmalı."}, status_code=422)
-    return SiparisServisi(er).duzelt(siparis_no, istenen, _surum(v), er.kisi, er.rol)
+    return await run_in_threadpool(SiparisServisi(er).duzelt, siparis_no, istenen, _surum(v), er.kisi, er.rol)
 
 
 @app.post("/panel/siparis/{siparis_no}/karar")
@@ -1776,7 +1779,7 @@ async def siparis_karar(siparis_no: str, request: Request, er: Erisim = Depends(
         return JSONResponse({"hata": "Geçersiz karar."}, status_code=422)
     if karar == "ret" and not 3 <= len(sebep) <= 300:
         return JSONResponse({"hata": "Ret sebebini yazın (en az 3 karakter)."}, status_code=422)
-    sonuc, hata, kod = _karar_ver(er.depo, er.katalog, er.postaci, siparis_no, karar, sebep, er.rol, er.kisi, _surum(v))
+    sonuc, hata, kod = await run_in_threadpool(_karar_ver, er.depo, er.katalog, er.postaci, siparis_no, karar, sebep, er.rol, er.kisi, _surum(v))
     if hata:
         return JSONResponse({"hata": hata}, status_code=kod)
     return sonuc

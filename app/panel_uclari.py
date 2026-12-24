@@ -22,7 +22,7 @@ from starlette.staticfiles import StaticFiles
 from . import pdf, raporlar, sorgular, telegram, yetki, yonetim
 from .katalog import telefon_normalize
 from .mesajlasma import TOPTANCIYA, sade_hata
-from .siparis_servisi import TALEP_ADLARI, TALEP_DURUMLARI, SiparisServisi, fark_metni
+from .siparis_servisi import TALEP_ADLARI, TALEP_DURUMLARI, SiparisServisi, fark_metni, olagan_uyarisi
 from .yonetim import DogrulamaHatasi
 
 VARLIK = Path(__file__).parent / "varlik"
@@ -174,7 +174,7 @@ def yonlendirici(m: Baglanti) -> APIRouter:
         s["bayi"] = {a: bayi[0][a] for a in ("bayi_adi", "yetkili", "telefon", "iskonto_orani", "aktif", "telegram", "ay_adet", "ay_tutar")
                      if "bayi.gor" in er.izinler or a not in ("iskonto_orani", "ay_adet", "ay_tutar")} if bayi else None
         talepler = [{"id": t["id"], "tur": t["tur"], "ad": TALEP_ADLARI[t["tur"]], "durum": t["durum"], "durum_adi": TALEP_DURUMLARI[t["durum"]],
-                     "fark": fark_metni(t["eski_kalemler"] or [], t["yeni_kalemler"] or []) if t["tur"] == "duzenleme" else "", "sorun": t["sorun_turu"] or "",
+                     "fark": fark_metni(t["eski_kalemler"] or [], t["yeni_kalemler"] or []) + olagan_uyarisi(t["yeni_kalemler"] or []) if t["tur"] == "duzenleme" else "", "sorun": t["sorun_turu"] or "",
                      "aciklama": t["aciklama"] or "", "cevap": t["cevap"] or "", "foto": bool(t["foto"]), "tarih": t["olusturma"], "karar_veren": t["karar_veren"] or ""}
                     for t in er.depo.talepler(siparis_no)]
         return {**s, "talepler": talepler, "gecmis": gecmis, "mesajlar": sorgular.bayinin_yazdiklari(er.depo, ham)}

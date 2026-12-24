@@ -123,7 +123,13 @@ class TelegramGonderici:
             govde = {"chat_id": sohbet, "text": p, "disable_web_page_preview": True}
             if isaret and i == len(parcalar) - 1:
                 govde["reply_markup"] = isaret
-            kimlikler.append(self._dene("sendMessage", govde))
+            try:
+                kimlikler.append(self._dene("sendMessage", govde))
+            except Exception as e:
+                if i == 0:
+                    raise
+                # baştaki parça gitti: geçici hata sayılmaz, yoksa yeniden denemede baştan gönderilir
+                raise GonderimHatasi(f"Mesajın yalnız bir kısmı gitti: {type(e).__name__}") from e
         return kimlikler[0]
 
     def foto_gonder(self, sohbet: str, dosya: str, metin: str = "") -> str:

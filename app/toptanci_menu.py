@@ -252,7 +252,9 @@ class ToptanciMenu:
         return ekran(metin, [[d("📨 Gönder", f"p:sg:{tid}")] if v["metin"] else [], [d("Vazgeç", f"p:tt:{tid}"), ANA]])
 
     def yazi(self, metin: str) -> dict | None:
-        """Cevap yazılması bekleniyorsa yazıyı taslağa koyar. Beklenmiyorsa None."""
+        """Cevap yazılması bekleniyorsa yazıyı taslağa koyar; miktar düzeltiliyorsa düzenlemeye verir. İkisi de yoksa None."""
+        if "siparis.karar" in self.izinler and self.is_.al("duzenle"):
+            return self.duzenleyici().yazi(metin, self.depo.siparis_al)
         v = self.is_.al("cevap")
         t = self.depo.talep_al(v["talep"]) if v and "siparis.karar" in self.izinler else None
         if not t:

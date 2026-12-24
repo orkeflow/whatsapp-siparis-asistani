@@ -110,7 +110,7 @@ class BayiSiparisleri:
     def kaydet(self, v: dict, s: dict) -> dict:
         try:
             if v["talep"]:
-                self.s.talep_ac(v["no"], self.bayi, "duzenleme", v["surum"], v["m"])
+                self.s.talep_ac(v["no"], self.bayi, "duzenleme", v["surum"], v["m"], v["o"])
                 onek = "📨 Düzenleme talebiniz firmaya iletildi. Sonucu buradan haber vereceğiz."
             else:
                 self.s.bayi_duzenle(v["no"], self.bayi, v["surum"], v["m"], v["o"])
@@ -180,10 +180,11 @@ class BayiSiparisleri:
         return ekran(metin, [[d("📨 Gönder", f"m:sg:{no}")] if hazir else [], [d("Vazgeç", f"m:od:{no}:a:0"), ANA]])
 
     def yazi(self, metin: str, foto: str | None = None) -> dict | None:
-        """Sorun bildirimi açıkken gelen yazı ya da fotoğraf açıklamaya eklenir. Açık bildirim yoksa None (normal sipariş akışı)."""
+        """Sorun bildirimi açıkken gelen yazı ya da fotoğraf açıklamaya eklenir; düzenleme açıkken yazı düzenlemeye gider.
+        Yarım iş yoksa None (normal sipariş akışı)."""
         v = self.is_.al("sorun")
         if not v:
-            return None
+            return None if foto else self.duzenleyici().yazi(metin, lambda n: self.s.bayinin(n, self.bayi))
         v["foto"] = foto or v["foto"]
         v["metin"] = (v["metin"] + "\n" + metin.strip()).strip()[:ACIKLAMA_SINIRI]
         return self._sorun_taslagi(self.is_.yaz(v))

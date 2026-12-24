@@ -52,6 +52,11 @@ def fark_metni(eski: list[dict], yeni: list[dict]) -> str:
     return "\n".join(satirlar)
 
 
+def olagan_uyarisi(kalemler: list[dict]) -> str:
+    l = [f"- {x['ad']}: {miktar_yaz(x['miktar'])} {x['birim']}" for x in kalemler if x.get("olagan_disi")]
+    return "\n\nOlağan dışı miktar:\n" + "\n".join(l) if l else ""
+
+
 class SiparisServisi:
     def __init__(self, b):
         """b: firmanın bağlamı (depo, katalog, postaci)."""
@@ -321,9 +326,8 @@ class SiparisServisi:
             self._kalemleri_yaz(s, y, sade_durum(s["durum"]), self._bayi_kisi(bayi))
             yeni = self.depo.siparis_al(no)
             bekliyor = sade_durum(s["durum"]) == "kontrol_bekliyor"
-            uyari = [f"- {x['ad']}: {miktar_yaz(x['miktar'])} {x['birim']}" for x in y["kalemler"] if x.get("olagan_disi")]
             self._toptanciya(kuyruk, k, f"✏️ Bayi siparişini değiştirdi\n\n{fark_metni(s['kalemler'], yeni['kalemler'])}\n\n{siparis_metni(yeni, True)}"
-                             + ("\n\nOlağan dışı miktar:\n" + "\n".join(uyari) if uyari else ""),
+                             + olagan_uyarisi(y["kalemler"]),
                              f"{no}:{yeni['surum']}:bayi_duzenle", toptanci_karar_dugmeleri(no, yeni['surum']) if bekliyor else self._toptanci_detay(no))
         self.depo.log("bayi_siparis_duzenle", {"telefon": bayi["telefon"], "siparis_no": no}, {"toplam": y["toplam"]})
         return {"siparis": yeni, "gonderim": self._bitir(kuyruk)}
@@ -349,7 +353,8 @@ class SiparisServisi:
         return {"siparis": yeni, "gonderim": self._bitir(kuyruk)}
 
     # ------------------------------------------------------------ bayi: talep ve sorun
-    def talep_ac(self, no: str, bayi: dict, tur: str, surum: int, miktarlar: dict[str, float] | None = None) -> dict:
+    def talep_ac(self, no: str, bayi: dict, tur: str, surum: int, miktarlar: dict[str, float] | None = None,
+                 olagan: dict | None = None) -> dict:
         """Hazırlığı başlamış siparişte düzenleme ya da iptal talebi. Karar verilene kadar sipariş ve stok değişmez."""
         k, kuyruk = self.k.anlik(), []
         with self.depo.islem():
@@ -364,7 +369,7 @@ class SiparisServisi:
             if tur == "duzenleme":
                 if _miktarlar(s["kalemler"]) == {a: m for a, m in (miktarlar or {}).items() if m}:
                     raise IslemHatasi("Siparişte bir değişiklik yapmadınız.", 422)
-                yeni = self.yeni_kalemler(s, miktarlar or {})["kalemler"]
+                yeni = self.yeni_kalemler(s, miktarlar or {}, olagan)["kalemler"]
             t = self.depo.talep_ekle(s, tur, eski_kalemler=s["kalemler"], yeni_kalemler=yeni)
             if not t:
                 raise IslemHatasi("Bu sipariş için bekleyen bir talebiniz zaten var.")
@@ -380,7 +385,7 @@ class SiparisServisi:
         if s:
             m += f"\nSipariş durumu: {durum_adi(s['durum'])}\nToplam: {tl(s['toplam'])}"
         if t["tur"] == "duzenleme":
-            m += "\n\nİstenen değişiklik:\n" + fark_metni(t["eski_kalemler"] or [], t["yeni_kalemler"] or [])
+            m += "\n\nİstenen değişiklik:\n" + fark_metni(t["eski_kalemler"] or [], t["yeni_kalemler"] or []) + olagan_uyarisi(t["yeni_kalemler"] or [])
         if t.get("sorun_turu"):
             m += f"\n\nSorun: {t['sorun_turu']}"
         if t.get("aciklama"):
@@ -417,7 +422,8 @@ class SiparisServisi:
                     self.depo.talep_guncelle(d["id"], "gecersiz", kisi)
                 metin = f"✅ İptal talebiniz onaylandı.\n\n{no} numaralı siparişiniz iptal edildi."
             else:
-                y = self.yeni_kalemler(s, {x["kod"]: float(x["miktar"]) for x in t["yeni_kalemler"]})
+                y = self.yeni_kalemler(s, {x["kod"]: float(x["miktar"]) for x in t["yeni_kalemler"]},
+                                       {x["kod"]: x.get("olagan_onceki") for x in t["yeni_kalemler"] if x.get("olagan_disi")})
                 self._kalemleri_yaz(s, y, "hazirlaniyor", kisi)   # ürünler değişti: hazır olan sipariş yeniden hazırlanır
                 self.depo.talep_guncelle(talep_id, "onaylandi", kisi)
                 metin = f"✅ Düzenleme talebiniz onaylandı.\n\n{siparis_metni(self.depo.siparis_al(no))}"

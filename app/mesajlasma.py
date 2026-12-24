@@ -288,8 +288,33 @@ class Postaci:
 
     def tekrar_dene(self, an: str) -> int:
         """Zamanı gelen sipariş haberlerini yeniden gönderir. Yalnız mesajı yineler; sipariş işlemi tekrarlanmaz."""
-        idler = self.depo.tekrar_denenecekler(an)
-        return sum(1 for i in idler if self.taslak_gonder(i).get("durum") == "gonderildi")
+        gitti = 0
+        for i in self.depo.tekrar_denenecekler(an):
+            if self._gecikmis_mi(self.depo.taslak_al(i)):
+                if self.depo.taslak_sahiplen(i):
+                    self.depo.taslak_guncelle(i, "iptal", "Sipariş bu arada ilerlediği için gönderilmedi")
+                continue
+            gitti += self.taslak_gonder(i).get("durum") == "gonderildi"
+        return gitti
+
+    def _gecikmis_mi(self, t: dict | None) -> bool:
+        """Haber beklerken sipariş ilerlediyse eski haber yanıltır ("hazır" haberi iptalden sonra gitmesin)."""
+        from .depo import sade_durum
+        from .telegram import TelegramGonderici
+        p = str((t or {}).get("olay") or "").split(":")
+        if p[0] == "talep" and len(p) == 3 and p[2] == "yeni":
+            x = self.depo.talep_al(int(p[1]))
+            return not x or x["durum"] not in ("bekliyor", "inceleniyor")
+        s = self.depo.siparis_al(p[0]) if len(p) > 1 and p[0] != "talep" else None
+        if not s:
+            return False
+        durum = sade_durum(s["durum"])
+        if p[1] == "yeni":
+            return durum == "iptal"
+        if not p[1].isdigit() or int(s["surum"]) <= int(p[1]):
+            return False
+        # onay haberi, sonraki adımların haberi gitmeyen kanalda (WhatsApp) sipariş ilerlese de geçerlidir
+        return p[-1] != "karar" or durum == "iptal" or isinstance(self.gonderici, TelegramGonderici)
 
     def taslak_gonder(self, taslak_id: int, sahipli: bool = False) -> dict:
         """Kayıtlı mesajı gönderir. Önce koşullu tek sorguyla sahiplenir: aynı anda iki istek (panel + panel ya da panel +

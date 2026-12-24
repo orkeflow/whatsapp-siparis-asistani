@@ -207,7 +207,7 @@ class Raporlar:
 
     def personel(self, d: Donem) -> list[dict]:
         """Denetim kaydından kişi başına iş sayıları. Kayıt, bu sürümle başladı; öncesi yoktur."""
-        rows = self._q("SELECT kisi, rol, islem, ayrinti FROM denetim_kayitlari WHERE firma_id = ? AND tarih >= ? AND tarih < ? AND rol <> 'sistem'",
+        rows = self._q("SELECT kisi, rol, islem, ayrinti FROM denetim_kayitlari WHERE firma_id = ? AND tarih >= ? AND tarih < ? AND rol NOT IN ('sistem', 'bayi')",
                        (self.depo._f(), d.bas, (date.fromisoformat(d.bit) + timedelta(days=1)).isoformat()))
         s: dict[tuple, dict] = {}
         for r in rows:
