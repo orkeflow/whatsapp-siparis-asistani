@@ -43,7 +43,8 @@ svg.ikon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentCol
 .hesap .kim { padding: 0 8px 8px; font-size: 13px; line-height: 1.4; }
 .hesap .kim b, .hesap .kim span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hesap .kim span { color: var(--soluk); }
-.hesap .eylemler { display: flex; gap: 4px; }
+.hesap .eylemler { display: flex; flex-wrap: wrap; gap: 4px; }
+.hesap .secim { order: -1; flex-basis: 100%; justify-content: flex-start; }
 .perde { position: fixed; inset: 0; background: rgb(15 16 18 / .45); z-index: 25; }
 .ana { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ust { position: sticky; top: var(--serit); z-index: 20; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 28px; background: var(--zemin); border-bottom: 1px solid var(--cizgi); }
@@ -64,6 +65,7 @@ main { padding: 20px 28px 48px; width: 100%; max-width: 1560px; outline: none; }
   [data-menu="dar"] .sayac { position: absolute; top: -2px; right: -2px; min-width: 17px; height: 17px; line-height: 17px; font-size: 10.5px; padding: 0 4px; }
   [data-menu="dar"] .hesap .eylemler { flex-direction: column; align-items: center; }
   [data-menu="dar"] .hesap .eylemler span { display: none; }
+  [data-menu="dar"] .hesap .secim { flex-basis: auto; justify-content: center; }
 }
 
 /* düğmeler */

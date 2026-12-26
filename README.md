@@ -23,6 +23,19 @@ süresi bitmiş firmaya yazan bayiye günde bir kez "sipariş hattı şu an kapa
 - WhatsApp (Kapso) kodu silinmedi. Firma bazında `kanal` alanı vardır (`telegram` | `whatsapp`); `/yonetim` ekranında
   WhatsApp kurulumu yoktur, yalnız hala o kanaldaki firmada "Telegram'a geç" görünür; WhatsApp'a dönüş `POST /yonetim/firmalar/<id>/kanal` ucuyladır. Geri dönüş tarifi: `TELEGRAM_GECIS.md`.
 
+## İki panel, tek giriş (şema 15, 2026-12-26)
+
+Tezgah Sesli Sipariş (telefon) bu uygulamanın içindedir. Çok firmalı kurulumda girişten sonra `/secim` kart ekranı açılır:
+
+- **Yazılı Sipariş** `/panel`: Telegram siparişleri. **Sesli Sipariş** `/sesli`: telefon siparişleri. Paketin dışındaki kart soluktur.
+- Firmanın panellerini yalnız Orkeflow yöneticisi seçer: `/yonetim` > firma > Teknik ayarlar > Paneller (`firmalar.yazili_acik`, `firmalar.sesli_firma_id`).
+- Sesli tarafın **ayrı veritabanı** vardır (`TEZGAH_DATABASE_URL`). Ürün, bayi, stok ve siparişler ortak değildir. Adres yoksa ya da
+  veritabanı kapalıysa Yazılı tam çalışır, yalnız sesli kart kapanır. `/saglik` bunu `sesli` alanında söyler: ok, ulasilamiyor, kapali.
+- Telefon uçları eski sunucudakiyle aynıdır: `/vapi/{kisa_ad}`, `/f/{kisa_ad}/arac/*` (anahtar: `X-Tezgah-Anahtar`).
+- İzinler `app/yetki.py`'dendir: görmek `siparis.gor`, ilerletmek `siparis.ilerlet`, iptal `siparis.karar`, ürün adı önerisi `urun.duzenle`.
+  Yazılı'nın deneme ya da üyelik bitişi sesli paneli kilitlemez; durdurulan firma ikisine de giremez.
+- Kod `app/sesli/`, denemeler `tests/sesli/`, araçlar `araclar/sesli/` (firma ekleme, ürün ve bayi yükleme, şema, Vapi kontrolü).
+
 ## Siparişten teslimata (şema 13, 2026-12-24)
 
 Aynı botta iki ekran vardır. Rol her mesajda sunucuda yeniden belirlenir (`main._telegram_yetkisi`), kullanıcı seçemez.
