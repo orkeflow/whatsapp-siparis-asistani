@@ -1,0 +1,110 @@
+{% extends "taban.html" %}
+{% block baslik %}{{ s.no }}{% endblock %}
+{% block govde %}
+{% include "_ust.html" %}
+{% set DUGME = {"hazirlaniyor": "Hazırlanıyor yap", "yolda": "Yola çıktı yap", "teslim": "Teslim edildi yap", "iptal": "İptal et"} %}
+<main class="kap">
+  <a class="geri soluk" href="/sesli">← Siparişler</a>
+  <div class="ust-bilgi">
+    <div>
+      <h1>{{ s.no }}</h1>
+      <p class="soluk" style="margin:2px 0 0">{{ s.tarih }} · {{ s.saat }} · telefonla alındı</p>
+    </div>
+    <span class="rozet d-{{ s.durum }}">{{ DURUMLAR[s.durum] }}</span>
+  </div>
+
+  {% if s.numara_dogrulandi == false %}
+  <p class="kart dogrulama"><span class="uyari">Numara tanınmadı.</span> Bu sipariş bayinin kayıtlı numarası dışında
+    bir numaradan verildi. Hazırlamadan önce bayiyi kayıtlı numarasından arayıp doğrulayın.</p>
+  {% endif %}
+
+  {% if s.sonraki %}
+  <div class="eylemler">
+    {% for d in s.sonraki %}
+    <form method="post" action="/sesli/siparis/{{ s.no|urlencode }}/durum"
+          {% if d == "iptal" %}onsubmit="return confirm('Sipariş iptal edilsin mi? Ürünler stoğa geri eklenir.')"{% endif %}>
+      <input type="hidden" name="csrf" value="{{ oturum.csrf }}">
+      <input type="hidden" name="durum" value="{{ d }}">
+      <button type="submit" class="{% if d == 'iptal' %}tehlike{% elif loop.first %}birincil{% endif %}">{{ DUGME[d] }}</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="izgara">
+    <section class="kart blok">
+      <h2>Ürünler</h2>
+      <table>
+        <thead><tr><th>Ürün</th><th class="sag">Miktar</th><th class="sag">Tutar</th></tr></thead>
+        <tbody>
+        {% for k in s.kalemler %}
+          <tr><td>{{ k.ad }}</td><td class="sag nowrap">{{ k.miktar }} {{ k.birim }}</td>
+              <td class="sag nowrap">{% if k.tutar %}{{ k.tutar|tl }} TL{% else %}<span class="soluk">·</span>{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+        {% if s.toplam %}
+        <tfoot><tr><td colspan="2">Liste toplamı <span class="soluk">(KDV hariç)</span></td><td class="sag nowrap">{{ s.toplam|tl }} TL</td></tr></tfoot>
+        {% endif %}
+      </table>
+      {% if s.notu %}<p class="not"><b>Not:</b> {{ s.notu }}</p>{% endif %}
+    </section>
+
+    <div class="yan">
+      <section class="kart blok">
+        <h2>Bayi</h2>
+        <p class="buyuk">{{ s.bayi_ad }} <span class="soluk">{{ s.bayi_kod }}</span></p>
+        <dl>
+          {% if s.yetkili %}<dt>Yetkili</dt><dd>{{ s.yetkili }}</dd>{% endif %}
+          {% if s.telefon %}<dt>Telefon</dt><dd><a href="tel:{{ s.telefon }}">{{ s.telefon }}</a></dd>{% endif %}
+          {% if s.bolge %}<dt>Bölge</dt><dd>{{ s.bolge }}</dd>{% endif %}
+          {% if s.adres %}<dt>Adres</dt><dd>{{ s.adres }}</dd>{% endif %}
+        </dl>
+      </section>
+
+      {% if s.ozet %}
+      <section class="kart blok">
+        <h2>Görüşme özeti{% if s.sure_sn %} <span class="soluk">· {{ (s.sure_sn // 60) }} dk {{ s.sure_sn % 60 }} sn</span>{% endif %}</h2>
+        <p>{{ s.ozet }}</p>
+      </section>
+      {% endif %}
+
+      <section class="kart blok">
+        <h2>Geçmiş</h2>
+        <ol class="gecmis">
+          <li><span class="rozet d-yeni">Yeni</span><small class="soluk">{{ s.tarih[:5] }} {{ s.saat }} · Tezgah</small></li>
+          {% for h in s.hareketler %}
+          <li><span class="rozet d-{{ h.yeni }}">{{ DURUMLAR[h.yeni] }}</span><small class="soluk">{{ h.zaman }}{% if h.kim %} · {{ h.kim }}{% endif %}</small></li>
+          {% endfor %}
+        </ol>
+      </section>
+    </div>
+  </div>
+</main>
+<style>
+.geri{display:inline-block;text-decoration:none;font-size:14px;margin-bottom:10px}
+.ust-bilgi{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+.eylemler{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.eylemler form{margin:0}
+.izgara{display:grid;gap:14px}
+.yan{display:grid;gap:14px;align-content:start}
+.izgara>*{min-width:0}
+@media (min-width:820px){.izgara{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}}
+.blok{padding:16px 18px}
+.blok h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--soluk);margin:0 0 10px;font-weight:600}
+.blok h2 .soluk{text-transform:none;letter-spacing:0}
+.blok p{margin:0}
+.buyuk{font-size:17px;font-weight:600}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;font-weight:500;color:var(--soluk);text-align:left;padding:0 0 8px}
+td{padding:9px 0;border-top:1px solid var(--cizgi);vertical-align:top}
+td+td,th+th{padding-left:12px}
+tfoot td{font-weight:600}
+.sag{text-align:right}
+.nowrap{white-space:nowrap}
+.not{margin-top:12px!important;padding:10px 12px;border-radius:10px;background:var(--zemin)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:10px 0 0}
+dt{color:var(--soluk)} dd{margin:0}
+.gecmis{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.gecmis li{display:flex;align-items:center;justify-content:space-between;gap:10px}
+</style>
+{% endblock %}

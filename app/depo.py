@@ -26,7 +26,7 @@ import pg8000.dbapi
 
 pg8000.dbapi.paramstyle = "qmark"
 
-SEMA_SURUMU = 14
+SEMA_SURUMU = 15
 VARSAYILAN_FIRMA = "varsayilan"   # tek firmalı kurulumlarda (demo, deneme) bütün veri bu firmadadır
 
 _KIMLIK_SEMA = """
@@ -55,7 +55,9 @@ CREATE TABLE IF NOT EXISTS firmalar (
     lisans_kaynagi TEXT,
     manager_surum INTEGER NOT NULL DEFAULT 0,
     giris_bilgisi TEXT,
-    giris_bilgisi_tarihi TEXT
+    giris_bilgisi_tarihi TEXT,
+    sesli_firma_id BIGINT,
+    yazili_acik INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS silinen_firmalar (
     id TEXT PRIMARY KEY,
@@ -352,6 +354,7 @@ CREATE INDEX IF NOT EXISTS hata_bildirimi_firma_durum ON hata_bildirimleri (firm
 CREATE INDEX IF NOT EXISTS telegram_baglar_telefon ON telegram_baglar (firma_id, telefon);
 CREATE UNIQUE INDEX IF NOT EXISTS firmalar_telegram_anahtar ON firmalar (telegram_anahtar);
 CREATE UNIQUE INDEX IF NOT EXISTS firmalar_manager_anahtari ON firmalar (manager_anahtari);
+CREATE UNIQUE INDEX IF NOT EXISTS firmalar_sesli_firma ON firmalar (sesli_firma_id);
 CREATE INDEX IF NOT EXISTS siparisler_firma_gun ON siparisler (firma_id, gun);
 CREATE INDEX IF NOT EXISTS siparisler_firma_telefon ON siparisler (firma_id, telefon);
 CREATE INDEX IF NOT EXISTS stok_yok_firma_gun ON stok_yok_talepler (firma_id, gun);
@@ -844,6 +847,18 @@ def _goc_13_14(con, pg: bool) -> None:
         _toplu(con, pg, k)
 
 
+# sürüm 15: iki panel tek girişte. sesli_firma_id: firmanın Sesli Sipariş veritabanındaki kaydı (boşsa sesli yok, bir kayıt tek
+# firmaya bağlanır). yazili_acik: firma Yazılı Sipariş'i kullanıyor mu. Yalnız sütun eklenir, var olan firma Yazılı'da kalır.
+_EK_SUTUNLAR_15 = (("sesli_firma_id", "BIGINT"), ("yazili_acik", "INTEGER NOT NULL DEFAULT 1"))
+
+
+def _goc_14_15(con, pg: bool) -> None:
+    var = _sutunlar(con, pg, "firmalar")
+    k = [f"ALTER TABLE firmalar ADD COLUMN {ad} {tur}" for ad, tur in _EK_SUTUNLAR_15 if ad not in var]
+    if k:
+        _toplu(con, pg, k)
+
+
 def _bayi_kimlikleri(con, pg: bool) -> None:
     """Kimliği olmayan bayiye kalıcı kimlik verir, eski siparişi telefonuyla o kimliğe bağlar. Her açılışta güvenle
     yeniden çalışır (yayın sırasında eski sürümün eklediği bayi de kimlik alsın). RLS sahibine de uygulandığı için
@@ -958,6 +973,8 @@ def sema_kur(con, pg: bool, rls: bool = False, uygulama_rolu: str | None = None,
         _goc_12_13(con, pg)
     if (surum or 0) < 14:
         _goc_13_14(con, pg)
+    if (surum or 0) < 15:
+        _goc_14_15(con, pg)
     _toplu(con, pg, _komutlar(_SEMA, pg))
     _bayi_kimlikleri(con, pg)
     if (surum or 0) < SEMA_SURUMU:
@@ -1083,7 +1100,8 @@ class Depo:
         izinli = {"ad", "durum", "kapso_numara_id", "kapso_musteri_id", "plan", "deneme_bitis", "abonelik_bitis", "whatsapp_numara",
                   "kapso_waba_id", "baglanti_turu", "baglanti_durumu", "baglanti_tarihi",
                   "kanal", "telegram_bot_adi", "telegram_bot_gizli", "telegram_anahtar",
-                  "manager_anahtari", "hizmet_durumu", "lisans_kaynagi", "manager_surum", "giris_bilgisi", "giris_bilgisi_tarihi"}
+                  "manager_anahtari", "hizmet_durumu", "lisans_kaynagi", "manager_surum", "giris_bilgisi", "giris_bilgisi_tarihi",
+                  "sesli_firma_id", "yazili_acik"}
         if not alanlar or set(alanlar) - izinli:
             raise ValueError("geçersiz firma alanı")
         atama = ", ".join(f"{a} = ?" for a in alanlar)
@@ -1096,6 +1114,12 @@ class Depo:
                            "WHERE id = ? AND plan = 'baslamadi' AND deneme_baslangic IS NULL RETURNING id",
                            (baslangic, bitis, firma_id), getir="bir")
         return r is not None
+
+    def yeni_siparis_sayisi(self) -> int:
+        """Henüz hazırlanmaya başlanmamış siparişler: onay bekleyen, yeni ve sabah işlenecek (kart ekranındaki sayı)."""
+        r = self._calistir("SELECT COUNT(*) AS n FROM siparisler WHERE firma_id = ? AND (durum LIKE 'kontrol%' OR durum LIKE 'yeni%' "
+                           "OR durum LIKE 'sabah%')", (self._f(),), getir="bir")
+        return int(r["n"])
 
     def silinmis_mi(self, firma_id: str) -> bool:
         return self._calistir("SELECT 1 AS v FROM silinen_firmalar WHERE id = ?", (firma_id,), getir="bir") is not None

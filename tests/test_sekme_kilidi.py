@@ -148,7 +148,7 @@ def test_oturumsuz_giristen_sonra_hedef_onayi(sistem):
     assert r.headers["location"] == "/panel/ac/b-gida"
     assert "B Gıda" in c.get("/panel/ac/b-gida").text                               # yine onay ekranı
     assert _basliklar(c)["X-Firma"] == "a-gida"
-    assert c.get("/giris", follow_redirects=False).headers["location"] == "/panel"  # hedef bir kez kullanılır
+    assert c.get("/giris", follow_redirects=False).headers["location"] == "/secim"  # hedef bir kez kullanılır
 
 
 def test_oturumsuz_musteri_kendi_paneline_gider(sistem):

@@ -87,7 +87,7 @@ def test_surum_13_veritabani_kayipsiz_yukselir(rls):  # noqa: F811
     for a in ("manager_anahtari", "hizmet_durumu", "lisans_kaynagi", "manager_surum", "giris_bilgisi", "giris_bilgisi_tarihi"):
         cur.execute(f"ALTER TABLE firmalar DROP COLUMN {a}")
     cur.execute("ALTER TABLE silinen_firmalar DROP COLUMN manager_anahtari")
-    cur.execute("DELETE FROM sema_surumu WHERE surum = 14"); cur.execute("INSERT INTO sema_surumu VALUES (13, '2026') ON CONFLICT DO NOTHING")
+    cur.execute("DELETE FROM sema_surumu WHERE surum >= 14"); cur.execute("INSERT INTO sema_surumu VALUES (13, '2026') ON CONFLICT DO NOTHING")
     cur.execute("INSERT INTO firmalar (id, ad, durum, olusturuldu, plan) VALUES ('eski', 'Eski Firma', 'aktif', '2026', 'suresiz')")
     con.commit()
     cur.execute("SELECT id, ad, durum, plan FROM firmalar ORDER BY id"); once = cur.fetchall(); con.commit()

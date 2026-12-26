@@ -20,6 +20,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs
 from contextlib import asynccontextmanager
@@ -48,6 +49,7 @@ from .oturum import CEREZ, SURE_SN, Oturum, sekme_anahtari
 from .urun_arama import Gomucu
 from .yapay_zeka import YapayZeka
 from .kasa import Kasa
+from .sesli import db as sesli_db, panel as sesli_panel, panel_veri as sesli_veri, telefon as sesli_telefon
 from .mesajlasma import sade_hata
 from .mesajlasma import gelen_mesajlar, imza_dogru, kapso_gelen_mesajlar, kapso_imza_dogru
 from .teknisyen import SahipPostasi, Teknisyen, hata_kaydet
@@ -81,6 +83,8 @@ zamanlayici = BackgroundScheduler(timezone=ayar.SAAT_DILIMI)
 PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8").replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
 GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8")
 YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8").replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
+sesli_panel.sablonlar.globals["V"] = "v-" + panel_uclari.varlik_surumu()
+SECIM_HTML = sesli_panel.sablonlar.from_string((Path(__file__).parent / "secim.html").read_text(encoding="utf-8"))
 SEKME_BETIGI = "<script>\n" + (Path(__file__).parent / "sekme.js").read_text(encoding="utf-8") + "</script>"
 oturum = Oturum(ayar.PANEL_SIFRE, ayar.MUSTERI_SIFRE, ayar.OTURUM_ANAHTARI)  # çok firmada yalnız deneme sınırı için kullanılır
 TEST_FIRMASI = "orkeflow-test"   # telefon testlerinin firması: süresiz, numarası yeni akışlarla değişmez
@@ -337,6 +341,14 @@ class AbonelikBitti(Exception):
         self.durduruldu = durduruldu
 
 
+class YaziliKapali(Exception):
+    """Firma yalnız Sesli Sipariş kullanıyor; Yazılı panel kapalı."""
+
+
+class SesliKapali(Exception):
+    """Firmanın Sesli Sipariş kaydı yok."""
+
+
 class SekmeKilidi(Exception):
     """İstek, sekmenin açıldığı firma ya da oturumla uyuşmuyor; hiçbir işlem yapılmaz."""
 
@@ -458,6 +470,8 @@ def panel_yetki(request: Request, k: HTTPBasicCredentials | None = Depends(guven
     f = kok_depo.firma_al(firma_id) if firma_id else None
     if not f:
         raise FirmaSecilmeli()
+    if not f["yazili_acik"]:
+        raise YaziliKapali()
     _sekme_denetle(request, kul, f)
     if kul["rol"] != "orkeflow" and request.method not in ("GET", "HEAD") and not (ab := _abonelik(f))["yazilir"]:
         raise AbonelikBitti(ab["durduruldu"])
@@ -508,8 +522,37 @@ def orkeflow_yetki(request: Request) -> dict:
     return kul
 
 
+def _sesli_mi(request: Request) -> bool:
+    """Sesli panel düz sayfa ve formlardan oluşur; durum.json dışında cevap okunur bir sayfa olmalı."""
+    yol = request.url.path
+    return (yol == "/sesli" or yol.startswith("/sesli/")) and not yol.endswith(".json")
+
+
 def _sayfa_mi(request: Request) -> bool:
-    return request.method == "GET" and request.url.path in ("/panel", "/yonetim", "/admin")
+    return request.method == "GET" and request.url.path in ("/panel", "/yonetim", "/admin", "/secim") or _sesli_mi(request)
+
+
+@app.exception_handler(YaziliKapali)
+async def yazili_kapali(request: Request, exc: YaziliKapali):
+    if _sayfa_mi(request):
+        return RedirectResponse("/secim", status_code=303)
+    return JSONResponse({"hata": "Yazılı Sipariş paketinizde yok."}, status_code=403)
+
+
+@app.exception_handler(SesliKapali)
+async def sesli_kapali(request: Request, exc: SesliKapali):
+    if _sayfa_mi(request):
+        return RedirectResponse("/secim", status_code=303)
+    return JSONResponse({"hata": "Sesli Sipariş paketinizde yok."}, status_code=403)
+
+
+@app.exception_handler(sesli_db.Ulasilamiyor)
+async def sesli_ulasilamiyor(request: Request, exc: sesli_db.Ulasilamiyor):
+    sesli_panel.log.warning("sesli_veritabani_ulasilamiyor yol=%s hata=%s", request.url.path, exc)
+    yazi = "Sesli Sipariş şu an ulaşılamıyor. Birazdan yeniden deneyin."
+    if _sesli_mi(request):
+        return sesli_panel.mesaj("Şu an ulaşılamıyor", yazi, 503, "/secim", "Panel seçimine dön")
+    return JSONResponse({"hata": yazi}, status_code=503)
 
 
 @app.exception_handler(GirisGerekli)
@@ -537,6 +580,9 @@ async def firma_secilmeli(request: Request, exc: FirmaSecilmeli):
 
 @app.exception_handler(IzinYok)
 async def izin_yok(request: Request, exc: IzinYok):
+    if _sesli_mi(request):
+        return sesli_panel.mesaj("Yetkiniz yok", "Bu bölümü görme yetkiniz yok. Firma yöneticinizden isteyebilirsiniz.", 403,
+                                 "/secim", "Panel seçimine dön")
     return JSONResponse({"hata": "Bu işlem için yetkiniz yok. Firma yöneticinizden isteyebilirsiniz."}, status_code=403)
 
 
@@ -553,6 +599,8 @@ async def islem_hatasi(request: Request, exc: IslemHatasi):
 
 @app.exception_handler(SekmeKilidi)
 async def sekme_kilidi(request: Request, exc: SekmeKilidi):
+    if _sesli_mi(request):
+        return sesli_panel.mesaj("İşlem yapılmadı", exc.hata, exc.kod)
     if request.url.path.endswith((".xlsx", ".pdf", ".png")):  # bağlantıya tıklanarak açılır, okunur bir sayfa gerekir
         return HTMLResponse(_bilgi_sayfasi("Dosya indirilmedi", html.escape(exc.hata)).body, status_code=exc.kod)
     return JSONResponse({"hata": exc.hata, "sekme_kilidi": True}, status_code=exc.kod)
@@ -592,7 +640,7 @@ HEDEF_CEREZ, HEDEF_SN = "hedef_firma", 900
 
 def _panel_yolu(request: Request) -> str:
     hedef = request.cookies.get(HEDEF_CEREZ) or ""
-    return f"/panel/ac/{hedef}" if FIRMA_KIMLIGI.fullmatch(hedef) else "/panel"
+    return f"/panel/ac/{hedef}" if FIRMA_KIMLIGI.fullmatch(hedef) else "/secim"
 
 
 # ------------------------------------------------------------------ giriş
@@ -895,7 +943,82 @@ def saglik():
     v = {"durum": "ok" if db == "ok" else "sorunlu", "veritabani": db, "cok_firma": COK}
     if not COK:
         v.update({"katalog": katalog.kaynak, "whatsapp": ayar.whatsapp_hazir, "gonderim_modu": postaci.mod()})
+    elif sesli_db.acik():   # sesli tarafın sorunu Yazılı'nın "durum" bilgisini değiştirmez
+        v["sesli"] = "ok" if _sesli_oku(lambda c: c.run("select 1")) else "ulasilamiyor"
+    else:
+        v["sesli"] = "kapali"
     return v
+
+
+# ------------------------------------------------------------------ kart ekranı ve sesli panel
+SESLI_BEKLEME_SN = 2
+_sesli_okuyucu = ThreadPoolExecutor(max_workers=4, thread_name_prefix="sesli")
+
+
+def _sesli_oku(is_):
+    """Sesli veritabanından kısa bilgi okur. En fazla iki saniye bekler; cevap gelmezse None döner, ekran beklemez."""
+    def calis():
+        with sesli_db.baglanti() as c:
+            return is_(c)
+    gelecek = _sesli_okuyucu.submit(calis)
+    try:
+        return gelecek.result(SESLI_BEKLEME_SN)
+    except Exception:
+        gelecek.cancel()
+        return None
+
+
+def sesli_yetki(request: Request) -> sesli_panel.Oturum:
+    """Sesli panelin kapısı. Sesli firma yalnız oturumdaki firmanın kaydından bulunur; adres ya da form onu değiştiremez.
+    Yazılı'nın deneme ve üyelik süresi burada aranmaz."""
+    if not COK:
+        raise HTTPException(404)
+    kul, f = _oturum_firmasi(request)
+    if not f["sesli_firma_id"]:
+        raise SesliKapali()
+    izinler = frozenset(yetki.izinler(kul["rol"], kul.get("izinler")))
+    if "siparis.gor" not in izinler:
+        raise IzinYok()
+    if (sekme := request.headers.get("x-firma")) and sekme != f["id"]:
+        raise SekmeKilidi(ESKI_SAYFA, 409)
+    return sesli_panel.Oturum(int(f["sesli_firma_id"]), f["id"], f["ad"], (kul["ad"] or kul["eposta"])[:40],
+                              _sekme_anahtari(kul, "sesli", f["id"]), izinler)
+
+
+def _oturum_firmasi(request: Request) -> tuple[dict, dict]:
+    """Girişi tamamlanmış kullanıcı ve oturumundaki firma (çok firma)."""
+    o = _oturum_kullanicisi(request)
+    if not o:
+        raise GirisGerekli()
+    kul, v = o
+    if kul["sifre_degismeli"]:
+        raise SifreDegismeli()
+    if _iki_asama_bekliyor(kul, v):
+        raise IkiAsamaGerekli()
+    f = kok_depo.firma_al(v["f"]) if v.get("f") else None
+    if not f:
+        raise FirmaSecilmeli()
+    return kul, f
+
+
+@app.get("/secim", response_class=HTMLResponse)
+def secim(request: Request):
+    """Girişten sonra açılan kart ekranı: Yazılı Sipariş ya da Sesli Sipariş."""
+    if not COK:
+        return RedirectResponse("/panel", status_code=303)
+    kul, f = _oturum_firmasi(request)
+    siparis_gorur = "siparis.gor" in yetki.izinler(kul["rol"], kul.get("izinler"))
+    yazili = {"acik": bool(f["yazili_acik"]), "not": "Paketinizde yok. Açtırmak için Orkeflow'a yazın.", "sayi": None}
+    if yazili["acik"] and siparis_gorur:
+        yazili["sayi"] = kok_depo.firma(f["id"]).yeni_siparis_sayisi()
+    sesli = {"acik": False, "not": yazili["not"], "sayi": None}
+    if f["sesli_firma_id"] and not siparis_gorur:
+        sesli["not"] = "Bu paneli görme yetkiniz yok. Firma yöneticinizden isteyebilirsiniz."
+    elif f["sesli_firma_id"]:
+        sesli["sayi"] = _sesli_oku(lambda c: sesli_veri.yeni_sayisi(c, int(f["sesli_firma_id"])))
+        sesli["acik"], sesli["not"] = sesli["sayi"] is not None, "Şu an ulaşılamıyor. Birazdan sayfayı yenileyin."
+    return HTMLResponse(SECIM_HTML.render(firma=f["ad"], kim=kul["ad"] or kul["eposta"], orkeflow=kul["rol"] == "orkeflow",
+                                          yazili=yazili, sesli=sesli), headers=sesli_panel.BASLIKLAR)
 
 
 # ---------------------------------------------------------------- webhook
@@ -2296,6 +2419,7 @@ def _firma_ozeti(f: dict) -> dict:
     v["abonelik"] = _abonelik(f)
     v["manager"] = {"bagli": bool(f.get("manager_anahtari")), "lisans": f.get("lisans_kaynagi") == "manager",
                     "hizmet": f.get("hizmet_durumu") or "aktif", "giris_bilgisi": f.get("giris_bilgisi")}
+    v["paneller"] = {"yazili": bool(f["yazili_acik"]), "sesli_firma_id": f["sesli_firma_id"]}
     v["kanal"] = f.get("kanal") or "telegram"
     v["whatsapp"] = _whatsapp_durumu(f)
     v["telegram"] = _telegram_durumu(f)
@@ -2523,11 +2647,45 @@ async def yonetim_firma_durum(firma_id: str, request: Request, kul: dict = Depen
     return _firma_ozeti(kok_depo.firma_al(f["id"]))
 
 
+@app.get("/yonetim/sesli-firmalar")
+def yonetim_sesli_firmalar(kul: dict = Depends(orkeflow_yetki)):
+    """Sesli veritabanındaki firmalar ve hangisinin hangi firmaya bağlı olduğu (eşleştirme penceresi)."""
+    bagli = {f["sesli_firma_id"]: f["id"] for f in kok_depo.firmalar() if f["sesli_firma_id"]}
+    with sesli_db.baglanti() as c:
+        return {"firmalar": [{**s, "bagli": bagli.get(s["id"])} for s in sesli_veri.firmalar(c)]}
+
+
+@app.post("/yonetim/firmalar/{firma_id}/paneller")
+def yonetim_paneller(firma_id: str, kul: dict = Depends(orkeflow_yetki), g: dict = Depends(_govde)):
+    """Firmanın kullandığı paneller: Yazılı açık mı, Sesli hangi kayda bağlı. İki veritabanındaki siparişlere dokunmaz."""
+    f = _firma_bul(firma_id)
+    yazili, ham = g.get("yazili") is True, str(g.get("sesli_firma_id") or "").strip()
+    if ham and not re.fullmatch(r"\d{1,18}", ham):
+        return _dogrulama_cevabi(DogrulamaHatasi({"sesli_firma_id": "Listeden bir sesli firma seçin."}))
+    sesli = int(ham) if ham else None
+    if not yazili and not sesli:
+        return _dogrulama_cevabi(DogrulamaHatasi({"yazili": "En az bir panel açık olmalı."}))
+    if not yazili and (f.get("telegram_bot_gizli") or f.get("kapso_numara_id")):
+        return _dogrulama_cevabi(DogrulamaHatasi({"yazili": "Önce firmanın botunu kaldırın. Yoksa gelen siparişleri kimse göremez."}))
+    if sesli and sesli != f["sesli_firma_id"]:
+        sahibi = next((d for d in kok_depo.firmalar() if d["sesli_firma_id"] == sesli), None)
+        if sahibi:
+            return _dogrulama_cevabi(DogrulamaHatasi({"sesli_firma_id": f"Bu sesli kayıt {sahibi['ad']} firmasına bağlı."}))
+        with sesli_db.baglanti() as c:
+            if not any(s["id"] == sesli for s in sesli_veri.firmalar(c)):
+                return _dogrulama_cevabi(DogrulamaHatasi({"sesli_firma_id": "Bu sesli kayıt bulunamadı."}))
+    kok_depo.firma_guncelle(f["id"], yazili_acik=int(yazili), sesli_firma_id=sesli)
+    kok_depo.log("firma_paneller", {"firma": f["id"], "yonetici": kul["eposta"]}, {"yazili": yazili, "sesli_firma_id": sesli})
+    return _firma_ozeti(kok_depo.firma_al(f["id"]))
+
+
 @app.post("/yonetim/firmalar/{firma_id}/numara")
 async def yonetim_firma_numara(firma_id: str, request: Request, kul: dict = Depends(orkeflow_yetki)):
     """Firmanın WhatsApp numarasının Kapso kimliği (phone_number_id). Boş gönderilirse bağ kaldırılır."""
     f = _firma_bul(firma_id)
     numara = str((await _govde(request)).get("kapso_numara_id") or "").strip()
+    if numara and not f["yazili_acik"]:
+        return JSONResponse({"hata": "Bu firmada Yazılı Sipariş kapalı. Önce Teknik ayarlar'dan açın."}, status_code=409)
     if numara and not re.fullmatch(r"\d{6,25}", numara):
         return _dogrulama_cevabi(DogrulamaHatasi({"kapso_numara_id": "Numara kimliği yalnız rakamlardan oluşur."}))
     sahibi = kok_depo.firma_numaradan(numara) if numara else None
@@ -2581,6 +2739,8 @@ def _telegram_bagla(f: dict, anahtar: str, kim: str, taban_adres: str, mevcudu_k
     mevcudu_koru: firmaya zaten başka bir bot bağlıysa üzerine yazma (Bot Manager kendi kendine bot değiştiremez)."""
     if not telegram.ANAHTAR_BICIMI.match(anahtar):
         return _dogrulama_cevabi(DogrulamaHatasi({"anahtar": "Bot anahtarı 123456789:AA... biçiminde olmalı. BotFather'ın verdiği metni olduğu gibi yapıştırın."}))
+    if not f["yazili_acik"]:
+        return JSONResponse({"hata": "Bu firmada Yazılı Sipariş kapalı. Önce Teknik ayarlar'dan açın."}, status_code=409)
     if not kasa.hazir:
         return JSONResponse({"hata": "Sunucuda şifreleme anahtarı (SIFRELEME_ANAHTARI) tanımlı değil, bot bağlanamaz."}, status_code=503)
     try:
@@ -2807,6 +2967,8 @@ def _silme_engelleri(f: dict) -> list[str]:
         e.append("Test firması silinemez.")
     if f["durum"] != "durduruldu":
         e.append("Önce firmayı durdurun.")
+    if f["sesli_firma_id"]:
+        e.append("Önce Sesli Sipariş eşleşmesini kaldırın. Sesli kayıtlar ayrı veritabanındadır, buradan silinmez.")
     return e
 
 
@@ -2936,6 +3098,8 @@ app.include_router(panel_uclari.yonlendirici(panel_uclari.Baglanti(
     izin=izin, ayar=ayar, cok=COK, kok_depo=kok_depo, kasa=kasa, postane=postane, er_firmasi=_er_firmasi, telegram_durumu=_telegram_durumu,
     whatsapp_durumu=_whatsapp_durumu, firma_bilgisi=_firma_bilgisi, firma_dogrula=firma_dogrula, gecici_sifre_ver=_gecici_sifre_ver,
     yeni_kullanici_dogrula=_yeni_kullanici_dogrula, siparis_filtresi=_siparis_filtresi)))
+app.include_router(sesli_telefon.yonlendirici)
+app.include_router(sesli_panel.yonlendirici(sesli_yetki, _form))
 app.include_router(teknik_yonetim.yonlendirici(teknik_yonetim.Baglanti(
     yetki=orkeflow_yetki, ayar=ayar, kok_depo=kok_depo, kasa=kasa, postane=postane, teknisyen=teknisyen, telegram=telegram,
     firma_bul=_firma_bul, firma_ozeti=_firma_ozeti, abonelik=_abonelik, webhook_adresi=_webhook_adresi, simdi=_tr_simdi)))

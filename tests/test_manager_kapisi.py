@@ -210,7 +210,7 @@ def test_kendi_sifresini_belirleyenin_sifresi_sifirlanmaz(s):
     s.main.kok_depo.firma_guncelle("ork-000001", giris_bilgisi="hata", giris_bilgisi_tarihi=None)
     r = iste(s, "giris-bilgisi", {"anahtar": K1, "yeniden": True, "eposta": "baska@x.test"})
     assert r["giris_bilgisi"]["durum"] == "gonderildi" and r["hesap"]["sifre_belirlendi"] and len(s.posta.giden) == 1
-    assert _gir(s, "ali@ozdemir.test", "yeni-Sifrem-2026")[1].headers["location"] == "/panel"
+    assert _gir(s, "ali@ozdemir.test", "yeni-Sifrem-2026")[1].headers["location"] == "/secim"
 
 
 def test_yanlis_yazilan_eposta_ilk_giristen_once_duzelir(s):

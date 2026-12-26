@@ -1,0 +1,19 @@
+/* Tezgah renk, ölçü ve yazı tipi değişkenleri. Paneller, yönetim, kart ekranı ve sesli panel ortak kullanır. */
+@font-face { font-family: Inter; src: url("../font/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  --zemin: #F6F7F9; --kart: #FFFFFF; --ic: #F6F7F9; --ustune: #F1F3F6; --yazi: #171717; --soluk: #64748B; --soluk-zemin: #566377; --cizgi: #E5E7EB; --cizgi-koyu: #CBD1DA;
+  --marka: #FF6B00; --marka-ustu: #F26500; --marka-yazi: #171717; --marka-acik: #FFF1E6; --baglanti: #B84A00;
+  --iyi: #16A34A; --iyi-yazi: #14713A; --iyi-acik: #E9F7EE; --uyari: #D97706; --uyari-yazi: #92500A; --uyari-acik: #FDF3E1;
+  --hata: #DC2626; --hata-yazi: #B01E1E; --hata-acik: #FDECEC; --notr-acik: #EEF1F5; --notr-yazi: #475569;
+  --grafik: #E85F00; --grafik-2: #64748B; --izgara: #EDEFF3;
+  --kose: 12px; --kose-k: 10px; --golge: 0 1px 2px rgb(23 23 23 / .04); --golge-ust: 0 12px 40px rgb(23 23 23 / .16); --serit: 0px; --yan-en: 244px;
+  color-scheme: light;
+}
+[data-tema="koyu"] {
+  --zemin: #0F1012; --kart: #18191C; --ic: #121316; --ustune: #222428; --yazi: #F2F3F5; --soluk: #A0A9B8; --soluk-zemin: #A0A9B8; --cizgi: #2A2D33; --cizgi-koyu: #41464F;
+  --marka-ustu: #FF7D1F; --marka-acik: #33200F; --baglanti: #FF9A52;
+  --iyi: #35B567; --iyi-yazi: #6FD598; --iyi-acik: #14291C; --uyari: #E08E22; --uyari-yazi: #F2B765; --uyari-acik: #2E2210;
+  --hata: #EF5350; --hata-yazi: #FF9A96; --hata-acik: #351919; --notr-acik: #25282E; --notr-yazi: #BCC4D0;
+  --grafik: #F06A10; --grafik-2: #8D98A9; --izgara: #25282D; --golge: none; --golge-ust: 0 12px 40px rgb(0 0 0 / .55);
+  color-scheme: dark;
+}

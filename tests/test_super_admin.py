@@ -64,7 +64,7 @@ def test_admin_adresi_yalniz_dogrulanmis_yoneticiye(sistem):
     assert musteri.get("/yonetim/firmalar").status_code == 403
     assert musteri.post("/yonetim/firmalar/a-gida/abonelik", json={"islem": "suresiz"}).status_code == 403
     assert musteri.post("/yonetim/firmalar/b-gida/numara-esle").status_code == 403
-    assert musteri.get("/iki-asama", follow_redirects=False).headers["location"] == "/panel"  # müşteriye kod sorulmaz
+    assert musteri.get("/iki-asama", follow_redirects=False).headers["location"] == "/secim"  # müşteriye kod sorulmaz
     anonim = TestClient(sistem.main.app, base_url="https://test")
     assert anonim.get("/admin", follow_redirects=False).headers["location"] == "/giris"
 
@@ -93,11 +93,11 @@ def test_kod_tekrar_kullanilamaz_kurtarma_kodu_bir_kez_gecer(sistem):
     c = yeni()
     assert c.post("/iki-asama", data={"kod": "000000"}).status_code == 401
     assert c.post("/iki-asama", data={"kod": totp(sistem.gizli)}).status_code == 401  # kurulumda kullanılan kod tekrar geçmez
-    assert c.post("/iki-asama", data={"kod": totp(sistem.gizli, 1)}, follow_redirects=False).headers["location"] == "/panel"
+    assert c.post("/iki-asama", data={"kod": totp(sistem.gizli, 1)}, follow_redirects=False).headers["location"] == "/secim"
     assert c.get("/yonetim/firmalar").status_code == 200
     kod = sistem.kurtarma[0]
     c2 = yeni()
-    assert c2.post("/iki-asama", data={"kod": kod.upper()}, follow_redirects=False).headers["location"] == "/panel"
+    assert c2.post("/iki-asama", data={"kod": kod.upper()}, follow_redirects=False).headers["location"] == "/secim"
     c3 = yeni()
     assert c3.post("/iki-asama", data={"kod": kod}).status_code == 401
     assert any("kurtarma_kodu" in (r["cikti"] or "") for r in _loglar(sistem, "iki_asama"))
@@ -503,10 +503,10 @@ def test_dogrulama_kapaliyken_yonetici_yalniz_sifreyle_girer(sistem, monkeypatch
     """IKI_ASAMA kapalı (canlının varsayılanı): kod sorulmaz, /admin ve paneller şifreyle açılır; müşteri yine giremez."""
     monkeypatch.setattr(sistem.main.ayar, "IKI_ASAMA", False)
     c = TestClient(sistem.main.app, base_url="https://test")
-    assert c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/panel"
+    assert c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/secim"
     assert c.get("/admin").status_code == 200 and c.get("/yonetim/firmalar").status_code == 200
     assert c.get("/panel/veri").status_code == 200
-    assert c.get("/iki-asama", follow_redirects=False).headers["location"] == "/panel"
+    assert c.get("/iki-asama", follow_redirects=False).headers["location"] == "/secim"
     assert c.get("/sifre").status_code == 200
     assert _giris(sistem, "a-gida").get("/admin", follow_redirects=False).status_code == 403
     anonim = TestClient(sistem.main.app, base_url="https://test")

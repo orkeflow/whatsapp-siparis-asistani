@@ -1,0 +1,12 @@
+{% extends "taban.html" %}
+{% block baslik %}{{ baslik }}{% endblock %}
+{% block govde %}
+<main class="kap" style="min-height:100vh;display:grid;place-items:center;padding:24px 16px">
+  <div class="kart" style="padding:28px 24px;max-width:400px;width:100%;text-align:center">
+    <div class="marka" style="justify-content:center;margin-bottom:18px"><img src="/varlik/{{ V }}/panel/amblem.png" alt="" width="28" height="28">Tezgah</div>
+    <h1 style="font-size:20px;margin-bottom:8px">{{ baslik }}</h1>
+    <p class="soluk" style="margin:0 0 20px">{{ metin }}</p>
+    <a class="dugme" href="{{ git }}">{{ dugme }}</a>
+  </div>
+</main>
+{% endblock %}

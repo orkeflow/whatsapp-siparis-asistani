@@ -89,6 +89,8 @@ function ayar(f) {
   return h`<section class="bolum"><h3>Telegram botu</h3>${s(t.bagli ? "@" + t.bot : "Bağlı bot yok", t.bagli ? "Yeni botlar Orkeflow Manager'dan bağlanır. Bağlı botu değiştirmek ya da elle açılmış botu kaldırmak buradan yapılır." : "Yeni botu Orkeflow Manager'dan bağlayın. BotFather'dan alınmış eski bir anahtar varsa buradan bağlanır.",
       h`<button type="button" class="d k" data-eylem="bot-bagla">${t.bagli ? "Botu değiştir" : "Anahtarla bağla"}</button>${t.bagli ? h`<button type="button" class="d k tehlike" data-eylem="bot-kaldir">Botu kaldır</button>` : ""}`)}
       ${telegramda(f) ? "" : s("Mesaj kanalı WhatsApp", "Bu firma hala eski kanalda. Geçince mesajlar Telegram botundan işlenir, eski kayıtlar durur.", h`<button type="button" class="d k" data-eylem="kanal-telegram">Telegram'a geç</button>`)}</section>
+    <section class="bolum"><h3>Paneller</h3>${s(`Yazılı ${f.paneller.yazili ? "açık" : "kapalı"}, Sesli ${f.paneller.sesli_firma_id ? "açık" : "kapalı"}`, "Firmanın girişte açabildiği paneller. Sesli Sipariş için telefon hattının kaydı buradan eşleştirilir.",
+      h`<button type="button" class="d k" data-eylem="paneller">Panelleri düzenle</button>`)}</section>
     <section class="bolum"><h3>Deneme ve üyelik</h3>${s(p, h`${ek}. ${f.manager.lisans ? "Bu firmanın deneme ve üyeliği Orkeflow Manager'dan yönetilir." : neden}`,
       f.manager.lisans ? "" : h`${neden ? "" : h`<button type="button" class="d k birincil" data-eylem="deneme-baslat">14 günlük denemeyi başlat</button>`}${test ? "" : h`<button type="button" class="d k" data-eylem="uyelik">${f.abonelik.plan === "aktif" ? "Üyelik süresini değiştir" : "Ücretli üyelik başlat"}</button>`}`)}</section>
     <section class="bolum"><h3>Firma</h3>${s(aktif ? "Firma açık" : "Firma durduruldu", aktif ? "Durdurulunca bayi mesajları işlenmez, kullanıcılar giremez. Veri silinmez." : "Açılınca mesajlar yeniden işlenir, kullanıcılar girebilir.", h`<button type="button" class="d k ${aktif ? "tehlike" : ""}" data-eylem="firma-durum">${ikon(aktif ? "power" : "play")}${aktif ? "Firmayı durdur" : "Firmayı aç"}</button>`)}
@@ -103,6 +105,18 @@ eylem("bot-bagla", async () => {
     aciklama: t.bagli ? `${D.ad} firmasında şu an @${t.bot} bağlı. Bot değişince bayiler eski bottan sipariş veremez, yeni botu başlatmaları gerekir.` : `${D.ad} firmasının bayileri siparişi bu bota yazacak.`,
     govde: h`<div class="alanlar">${alan({ad: "anahtar", etiket: "BotFather'ın verdiği anahtar", tur: "password", zorunlu: true, tam: true, autocomplete: "off", spellcheck: "false", ipucu: "Şifreli saklanır, bir daha hiçbir ekranda görünmez."})}</div>`, gonder: f => api(yol("/telegram"), degerler(f))});
   if (v) { bildir(`@${v.telegram.bot} bağlandı.`); await degisti(); }
+});
+eylem("paneller", async () => {
+  let liste = [], uyari = "Bir sesli kayıt yalnız bir firmaya bağlanır.";
+  try { liste = (await api("/yonetim/sesli-firmalar")).firmalar; } catch (x) { uyari = x.message; }
+  const p = D.paneller, simdi = String(p.sesli_firma_id ?? "");
+  const secenek = liste.filter(x => !x.bagli || x.bagli === D.id).map(x => [String(x.id), `${x.ad} (${x.kisa_ad})`]);
+  if (simdi && !secenek.some(([d]) => d === simdi)) secenek.push([simdi, "Şu anki kayıt"]);
+  const v = await pencere({baslik: "Paneller", aciklama: `${D.ad} kullanıcıları girişte yalnız burada açık olan panelleri kullanabilir. Siparişler silinmez.`, dugme: "Kaydet",
+    govde: h`<div class="alanlar">${alan({ad: "yazili", etiket: "Yazılı Sipariş", tur: "select", deger: p.yazili ? "1" : "0", secenekler: [["1", "Açık"], ["0", "Kapalı"]], tam: true})}
+      ${alan({ad: "sesli_firma_id", etiket: "Sesli Sipariş kaydı", tur: "select", deger: simdi, secenekler: [["", "Yok"], ...secenek], tam: true, ipucu: uyari})}</div>`,
+    gonder: f => { const g = degerler(f); return api(yol("/paneller"), {yazili: g.yazili === "1", sesli_firma_id: g.sesli_firma_id}); }});
+  if (v) { bildir("Paneller kaydedildi."); await degisti(); }
 });
 eylem("bot-kaldir", async () => { if (await sor(`@${D.telegram.bot} kaldırılsın mı?`, `${D.ad} bayilerinin mesajları sisteme gelmez olur. Bayi eşleşmeleri silinmez.`, "Botu kaldır", true)) { await api(yol("/telegram/kaldir"), {}); bildir("Bot kaldırıldı."); await degisti(); } });
 eylem("kanal-telegram", async () => { if (await sor("Telegram'a geçilsin mi?", `${D.ad} firmasının mesajları artık Telegram botundan işlenir. WhatsApp kayıtları silinmez.`, "Telegram'a geç")) { await api(yol("/kanal"), {kanal: "telegram"}); bildir("Firma Telegram'a geçti."); await degisti(); } });

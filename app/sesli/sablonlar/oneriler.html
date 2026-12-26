@@ -1,0 +1,47 @@
+{% extends "taban.html" %}
+{% block baslik %}Öneriler{% endblock %}
+{% block govde %}
+{% include "_ust.html" %}
+<main class="kap">
+  <a class="geri soluk" href="/sesli">← Siparişler</a>
+  <h1>Ürün adı önerileri</h1>
+  <p class="soluk aciklama">Birden çok bayi bir ürüne listenizde olmayan bir adla seslendi. „Ekle” derseniz Tezgah bu adı
+    bütün bayiler için tanır ve bir daha sormadan doğru ürünü bulur. „Ekleme” derseniz ad yalnız onu kullanan bayiler için hatırlanır.</p>
+
+  {% if oneriler %}
+  <div class="kart liste" role="list">
+    {% for o in oneriler %}
+    <div class="oneri" role="listitem">
+      <div class="metin">
+        <p><b>„{{ o.ifade_orijinal }}”</b> <span class="soluk">→</span> {{ o.urun_ad }} <span class="soluk">{{ o.urun_kod }}</span></p>
+        <small class="soluk">{{ o.bayi_sayisi }} farklı bayi bu adla sipariş verdi · {{ o.tarih }}</small>
+      </div>
+      <form method="post" action="/sesli/oneri/{{ o.id }}" class="kararlar">
+        <input type="hidden" name="csrf" value="{{ oturum.csrf }}">
+        <button type="submit" name="karar" value="e" class="birincil">Ekle</button>
+        <button type="submit" name="karar" value="h">Ekleme</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="kart bos">
+    <b>Bekleyen öneri yok</b>
+    <p class="soluk">Yeni bir ad birden çok bayide görülünce burada çıkar ve üstte „Öneriler” yazısı belirir.</p>
+  </div>
+  {% endif %}
+</main>
+<style>
+.geri{display:inline-block;text-decoration:none;font-size:14px;margin-bottom:12px}
+.aciklama{margin:6px 0 18px;max-width:640px}
+.liste{overflow:hidden}
+.oneri{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:14px 16px;border-top:1px solid var(--cizgi)}
+.oneri:first-child{border-top:0}
+.oneri .metin{min-width:0;flex:1 1 260px}
+.oneri p{margin:0 0 2px;overflow-wrap:anywhere}
+.oneri small{font-size:13px}
+.kararlar{display:flex;gap:8px;margin:0}
+.bos{padding:32px 20px;text-align:center}
+.bos p{margin:6px auto 0;max-width:420px}
+</style>
+{% endblock %}

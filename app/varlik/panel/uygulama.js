@@ -40,6 +40,7 @@ function menuCiz() {
     <div class="hesap"><div class="kim"><b title="${v.firma}">${v.firma}</b><span>${v.kullanici_adi || v.kullanici || "Kullanıcı"}</span><span>${v.rol_adi}</span></div>
       <div class="eylemler"><button type="button" class="d duz k ikonlu" data-eylem="tema" aria-label="Açık ya da koyu tema" title="Tema">${ikon(document.documentElement.dataset.tema === "koyu" ? "sun" : "moon")}</button>
       <button type="button" class="d duz k ikonlu daralt" data-eylem="daralt" aria-label="Menüyü daralt ya da genişlet" title="Menüyü daralt">${ikon(document.documentElement.dataset.menu === "dar" ? "chevrons-right" : "chevrons-left")}</button>
+      ${v.cok_firma ? h`<a class="d duz k" href="/secim" title="Panel değiştir">${ikon("rotate-ccw")}<span>Panel değiştir</span></a>` : ""}
       <a class="d duz k" href="/cikis" title="Çıkış yap">${ikon("log-out")}<span>Çıkış yap</span></a></div></div>`);
   $$("[data-menu-k]").forEach(x => { if (x.dataset.menuK === a) x.setAttribute("aria-current", "page"); });
   $(".menu").scrollTop = kaydirma;

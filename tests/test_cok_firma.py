@@ -90,7 +90,7 @@ def _giris(s, fid, yeni_sifre="kendi-sifrem-123"):
     assert r.headers["location"] == "/sifre"
     assert c.get("/panel/veri").status_code == 403  # şifre değişmeden panel yok
     r = c.post("/sifre", data={"mevcut": gecici, "yeni": yeni_sifre, "yeni2": yeni_sifre}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/panel", r.text
+    assert r.status_code == 303 and r.headers["location"] == "/secim", r.text
     return c
 
 
@@ -134,7 +134,7 @@ def test_giris_sifre_degistirme_ve_yanlis_sifre(sistem):
     # geçici şifre artık geçmez, yenisi geçer
     c2 = TestClient(sistem.main.app, base_url="https://test")
     assert c2.post("/giris", data={"eposta": eposta, "sifre": gecici}).status_code == 401
-    assert c2.post("/giris", data={"eposta": eposta, "sifre": "kendi-sifrem-123"}, follow_redirects=False).headers["location"] == "/panel"
+    assert c2.post("/giris", data={"eposta": eposta, "sifre": "kendi-sifrem-123"}, follow_redirects=False).headers["location"] == "/secim"
 
 
 def test_cok_hatali_denemede_e_posta_kilitlenir(sistem):
@@ -249,7 +249,7 @@ def test_durdurulan_firma_giremez_mesaji_islenmez_verisi_kalir(sistem):
     assert len(sistem.main.kok_depo.firma("b-gida").urunler()) == 1  # veri silinmedi
     sistem.yon.post("/yonetim/firmalar/b-gida/durum", json={"durum": "aktif"})
     assert TestClient(sistem.main.app, base_url="https://test").post(
-        "/giris", data={"eposta": eposta, "sifre": "kendi-sifrem-123"}, follow_redirects=False).headers["location"] == "/panel"
+        "/giris", data={"eposta": eposta, "sifre": "kendi-sifrem-123"}, follow_redirects=False).headers["location"] == "/secim"
 
 
 def test_sifre_sifirlama_ve_giris_kapatma_oturumu_dusurur(sistem):
@@ -326,7 +326,7 @@ def test_yonetici_giriste_dogrudan_panele_duser(sistem):
     def gir():
         c = TestClient(sistem.main.app, base_url="https://test")
         assert c.post("/giris", data={"eposta": YONETICI[0], "sifre": YONETICI[1]}, follow_redirects=False).headers["location"] == "/iki-asama"
-        assert c.post("/iki-asama", data={"kod": next(kodlar)}, follow_redirects=False).headers["location"] == "/panel"
+        assert c.post("/iki-asama", data={"kod": next(kodlar)}, follow_redirects=False).headers["location"] == "/secim"
         assert c.get("/panel", follow_redirects=False).status_code == 200
         return c, c.get("/panel/veri").json()["firma"]
     c, firma = gir()

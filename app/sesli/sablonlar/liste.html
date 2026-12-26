@@ -1,0 +1,94 @@
+{% extends "taban.html" %}
+{% block baslik %}Siparişler{% endblock %}
+{% block govde %}
+{% include "_ust.html" %}
+<main class="kap">
+  <div class="baslik-satiri">
+    <div>
+      <h1>Siparişler</h1>
+      <p class="soluk" style="margin:2px 0 0">{{ adet }} sipariş{% if toplam %} · {{ toplam|tl }} TL liste toplamı{% endif %}</p>
+    </div>
+  </div>
+
+  <nav class="hizli" aria-label="Tarih">
+    {% for ad, x, y, secili in hizli %}
+    <a href="?bas={{ x }}&bit={{ y }}" class="hap{% if secili %} secili{% endif %}">{{ ad }}</a>
+    {% endfor %}
+  </nav>
+
+  <form class="suzgec" method="get" action="/sesli">
+    <label><span>Başlangıç</span><input type="date" name="bas" value="{{ bas }}"></label>
+    <label><span>Bitiş</span><input type="date" name="bit" value="{{ bit }}"></label>
+    <label class="genis"><span>Bayi ara</span><input type="search" name="ara" value="{{ ara }}" placeholder="Bayi adı ya da kodu"></label>
+    {% if durum %}<input type="hidden" name="durum" value="{{ durum }}">{% endif %}
+    <button type="submit">Göster</button>
+  </form>
+
+  <nav class="durumlar" aria-label="Durum">
+    <a href="?bas={{ bas }}&bit={{ bit }}&ara={{ ara|urlencode }}" class="hap{% if not durum %} secili{% endif %}">Hepsi <b>{{ adet }}</b></a>
+    {% for kod, ad in DURUMLAR.items() %}
+    <a href="?bas={{ bas }}&bit={{ bit }}&ara={{ ara|urlencode }}&durum={{ kod }}" class="hap{% if durum == kod %} secili{% endif %}">{{ ad }} <b>{{ sayac[kod] }}</b></a>
+    {% endfor %}
+  </nav>
+
+  {% if siparisler %}
+  <div class="kart liste" role="list">
+    <div class="satir bas" aria-hidden="true">
+      <span>Sipariş</span><span>Bayi</span><span class="sag">Kalem</span><span class="sag">Tutar</span><span>Durum</span>
+    </div>
+    {% for s in siparisler %}
+    <a class="satir" role="listitem" href="/sesli/siparis/{{ s.no|urlencode }}">
+      <span class="no"><b>{{ s.no }}</b><small class="soluk">{% if bas != bit %}{{ s.tarih }} {% endif %}{{ s.saat }}</small></span>
+      <span class="bayi"><b>{{ s.bayi_ad }}</b><small class="soluk">{{ s.bayi_kod }}</small>{% if s.numara_dogrulandi == false %}<small class="uyari">Numara tanınmadı</small>{% endif %}</span>
+      <span class="sag kalem">{{ s.kalem_sayisi }} kalem</span>
+      <span class="sag tutar">{% if s.toplam %}{{ s.toplam|tl }} TL{% else %}<span class="soluk">·</span>{% endif %}</span>
+      <span class="drm"><span class="rozet d-{{ s.durum }}">{{ DURUMLAR[s.durum] }}</span></span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="kart bos">
+    <b>Bu aralıkta sipariş yok</b>
+    <p class="soluk">Telefondan gelen her sipariş buraya düşer. Panel açıkken yeni siparişte zil çalar (üstteki zil simgesiyle açılır).</p>
+  </div>
+  {% endif %}
+</main>
+<style>
+.baslik-satiri{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:16px}
+.hizli,.durumlar{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px;scrollbar-width:none}
+.hizli::-webkit-scrollbar,.durumlar::-webkit-scrollbar{display:none}
+.hap{flex:none;text-decoration:none;border:1px solid var(--cizgi);background:var(--yuzey);border-radius:999px;padding:6px 12px;font-size:14px;white-space:nowrap}
+.hap b{font-weight:600;color:var(--soluk);margin-left:2px}
+.hap.secili{background:var(--murekkep);border-color:var(--murekkep);color:var(--zemin)}
+.hap.secili b{color:inherit;opacity:.7}
+.suzgec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-bottom:14px;align-items:end}
+.suzgec label{display:grid;gap:4px;font-size:13px;color:var(--soluk)}
+.suzgec input{width:100%;min-width:0}
+.suzgec .genis{grid-column:1/-1}
+.suzgec button{grid-column:1/-1}
+@media (min-width:720px){.suzgec{grid-template-columns:160px 160px 1fr auto}.suzgec .genis,.suzgec button{grid-column:auto}}
+.liste{overflow:hidden}
+.satir{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"no drm" "bayi tutar";gap:4px 12px;padding:14px 16px;
+  border-top:1px solid var(--cizgi);text-decoration:none;align-items:center}
+.satir:first-of-type{border-top:0}
+.satir:hover{background:color-mix(in srgb,var(--zemin) 60%,var(--yuzey))}
+.satir.bas{display:none}
+.satir .no{grid-area:no} .satir .bayi{grid-area:bayi} .satir .tutar{grid-area:tutar} .satir .drm{grid-area:drm;justify-self:end}
+.satir .kalem{display:none}
+.satir .no,.satir .bayi{display:flex;gap:8px;align-items:baseline;min-width:0}
+.satir .bayi b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.satir small{font-size:13px}
+.sag{text-align:right}
+@media (min-width:720px){
+  .satir{grid-template-columns:200px minmax(0,1fr) 80px 130px 140px;grid-template-areas:none;padding:12px 18px}
+  .satir>*{grid-area:auto!important}
+  .satir .kalem{display:block;color:var(--soluk)}
+  .satir .drm{justify-self:start}
+  .satir.bas{display:grid;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--soluk);padding:10px 18px;
+    background:color-mix(in srgb,var(--zemin) 50%,var(--yuzey))}
+  .satir.bas:hover{background:color-mix(in srgb,var(--zemin) 50%,var(--yuzey))}
+}
+.bos{padding:32px 20px;text-align:center}
+.bos p{margin:6px auto 0;max-width:420px}
+</style>
+{% endblock %}

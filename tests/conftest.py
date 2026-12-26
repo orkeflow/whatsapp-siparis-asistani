@@ -10,6 +10,7 @@ def _yapay_zeka_kapali(monkeypatch):
     # .env'deki DATABASE_URL CANLI veritabanıdır: hiçbir test ona bağlanmasın (test kendi adresini verir)
     monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
     monkeypatch.setenv("DATABASE_ADMIN_URL", "")
+    monkeypatch.setenv("TEZGAH_DATABASE_URL", "")   # sesli veritabanı: aynı sebeple
 
 
 def pytest_configure(config):
