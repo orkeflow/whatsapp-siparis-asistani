@@ -5,11 +5,8 @@ export const DOGRULANAMADI = "Doğrulanamadı";
 export const deger = n => n == null ? h`<span class="belirsiz">${DOGRULANAMADI}</span>` : Number(n).toLocaleString("tr-TR");
 const SISTEM = {calisiyor: ["iyi", "circle-check", "Çalışıyor"], dikkat: ["uyari", "triangle-alert", "Dikkat"], sorun: ["hata", "circle-alert", "Sorun var"],
   dogrulanamadi: ["uyari", "info", DOGRULANAMADI], denetlenmedi: ["", "clock", "Henüz denetlenmedi"], durduruldu: ["", "ban", "Durduruldu"]};
-const BAGLANTI = {calisiyor: ["iyi", "circle-check", "Bağlı"], sorunlu: ["hata", "circle-alert", "Bağlantı sorunu"], ulasilamadi: ["uyari", "info", DOGRULANAMADI],
-  denetlenmedi: ["", "clock", "Henüz denetlenmedi"], bagli_degil: ["", "ban", "Bot yok"]};
 const rozet = ([s, i, y], ek) => h`<span class="rozet ${s}"${ek ? h` title="${ek}"` : ""}>${ikon(i)}${y}</span>`;
 export const sistemRozeti = s => rozet(SISTEM[s.durum], s.nedenler.join(" "));
-export const baglantiRozeti = b => rozet(BAGLANTI[b.durum], b.aciklama);
 export const SISTEM_ADLARI = Object.fromEntries(Object.entries(SISTEM).map(([k, v]) => [k, v[2]]));
 export const seciliMi = x => x ? h` selected` : "";
 export const secim = (ad, etiket, deger_, secenekler) => h`<select class="kutu" data-filtre="${ad}" aria-label="${etiket}">${secenekler.map(([k, y]) => h`<option value="${k}"${seciliMi(k === (deger_ || ""))}>${y}</option>`)}</select>`;
@@ -40,11 +37,6 @@ eylem("satir-menu", b => {
 window.addEventListener("scroll", () => { const m = $("#satir-menu"); if (m) m.hidePopover(); }, {passive: true, capture: true});
 
 eylem("panel-ac", async b => { await api(`/yonetim/firmalar/${b.dataset.id}/gec`, {}); });   // cevap adresi taşır, sayfa oraya gider
-eylem("baglanti-kontrol", async b => {
-  const {baglanti: v} = await api(`/yonetim/firmalar/${b.dataset.id}/baglanti-kontrol`, {});
-  bildir(v.durum === "calisiyor" ? "Bot çalışıyor, bağlantı sağlıklı." : v.aciklama, v.durum === "calisiyor" ? "basari" : v.durum === "sorunlu" ? "hata" : "bilgi");
-  await degisti();
-});
 
 export async function sifreGoster(v, baslik) {
   if (v.eposta_gonderildi) { bildir(`Giriş bilgisi ${v.eposta} adresine gönderildi.`); return; }

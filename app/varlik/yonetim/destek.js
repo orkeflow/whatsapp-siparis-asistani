@@ -40,7 +40,7 @@ function inceleme(b) {
 function baglam(g) {
   if (!g) return "";
   const t = g.bot, y = g.bayi;
-  return h`${t ? h`<section class="bolum"><h3>Gönderildiği andaki bot</h3><dl class="bilgi">${satir("Durum", t.bagli ? `Bağlı${t.bot ? ", @" + t.bot : ""}` : "Bağlı değil")}${satir("Botu başlatan bayi", t.bayi == null ? deger(null) : `${sayi(t.bagli_bayi)} / ${sayi(t.bayi)}`)}</dl></section>` : ""}
+  return h`${t ? h`<section class="bolum"><h3>Gönderildiği andaki bot</h3><dl class="bilgi">${satir("Durum", t.bagli ? "Bağlı" : "Bağlı değil")}${satir("Botu başlatan bayi", t.bayi == null ? deger(null) : `${sayi(t.bagli_bayi)} / ${sayi(t.bayi)}`)}</dl></section>` : ""}
     ${y ? h`<section class="bolum"><h3>Seçilen bayi</h3>${bozuk(y) ? h`<p>Alınamadı.</p>` : h`<dl class="bilgi">${satir("Bayi", `${y.ad}, ${y.telefon}`)}${satir("Durum", `${y.aktif ? "Aktif" : "Pasif"}, botu ${y.telegram_bagli ? "başlattı" : "başlatmadı"}`)}${satir("Son sipariş", y.son_siparis ? `${y.son_siparis.no}, ${tarihSaat(y.son_siparis.tarih)}` : "Yok")}</dl>
       ${(y.son_kayitlar || []).map(k => h`<div class="kayit"><small>${tarihSaat(k.tarih)} · ${k.adim}</small><div>${k.girdi}${k.hata ? h`<br>${k.hata}` : ""}</div></div>`)}`}</section>` : ""}
     ${liste("Firmanın o andaki hataları", g.son_hatalar, x => h`<div class="kayit"><small>${tarihSaat(x.tarih)} · ${x.adim}</small><div>${x.hata}</div></div>`)}

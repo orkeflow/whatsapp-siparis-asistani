@@ -10,8 +10,8 @@ süresi bitmiş firmaya yazan bayiye günde bir kez "sipariş hattı şu an kapa
 
 ## Kanal: Telegram (2026-12-07'den beri), WhatsApp kenarda
 
-- Her firmanın kendi botu vardır (BotFather'dan, firmanın adıyla). Yeni bot Orkeflow Manager'dan bağlanır; elle bağlamak ya da
-  değiştirmek için yönetici `/yonetim` → firma detayı → **Teknik ayarlar** penceresine BotFather'ın verdiği anahtarı yapıştırır. Sunucu botu doğrular (`getMe`), mesaj adresini kurar
+- Her firmanın kendi botu vardır (BotFather'dan, firmanın adıyla). Bot Orkeflow Manager'dan bağlanır ve kaldırılır;
+  yalnız firmanın kendi panelinde (Telegram Bağlantısı) görünür, `/yonetim` ekranında gösterilmez. Sunucu botu doğrular (`getMe`), mesaj adresini kurar
   (`setWebhook`, adres `/webhook/telegram/<firmaya özel anahtar>`), bot anahtarını `SIFRELEME_ANAHTARI` ile şifreli saklar.
   Telegram'ın yolladığı gizli başlık adresteki anahtardan `SIFRELEME_ANAHTARI` ile türetilir; adres görünse bile tahmin edilemez.
 - Bayi botu bir kez başlatır ve **Numaramı paylaş** düğmesine basar. Telegram'ın verdiği numara (yalnız kişinin kendi numarası

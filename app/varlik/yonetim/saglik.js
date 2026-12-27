@@ -1,6 +1,6 @@
 /* Sistem Sağlığı ve Teknisyen: gerçek kontrollerin son sonuçları. */
-import {api, bosGenis, h, hataKutusu, ikon, sayi, tablo, tarihSaat, yaz, Hata} from "../panel/cekirdek.js";
-import {baglantiRozeti, deger} from "./ortak.js";
+import {api, bosGenis, h, hataKutusu, ikon, sayi, tarihSaat, yaz, Hata} from "../panel/cekirdek.js";
+import {deger} from "./ortak.js";
 import {hataSatiri} from "./firmalar.js";
 
 /* Yenilenince baştan çizilen sayfa; geç gelen eski cevap atılır, sessiz yenilemede hata eskisini silmez. */
@@ -22,9 +22,6 @@ export const saglik = kok => sayfa(kok, "/yonetim/saglik", v => {
     <section class="kart kpiler kisa">${kpi("Veritabanı", vt.durum === "calisiyor" ? "Çalışıyor" : "Ulaşılamadı", vt.sure_ms == null ? "Cevap alınamadı" : `${sayi(vt.sure_ms)} ms, şimdi denendi`, vt.durum !== "calisiyor")}
       ${kpi("Son başarılı kontrol", t.son_basarili ? tarihSaat(t.son_basarili) : "Henüz yok", t.son_tur ? `Son tur ${tarihSaat(t.son_tur)}${t.yarim ? ", yarım kaldı" : ""}` : "Bu açılışta tur olmadı")}
       ${kpi("Sistem hatası", deger(v.hata_sayisi), "Son 24 saat", v.hata_sayisi)}${kpi("Gönderilemeyen mesaj", v.okunamayan.length ? deger(null) : deger(v.gitmeyen_sayisi), "Son 24 saat", v.gitmeyen_sayisi)}</section>
-    ${kart("Telegram bağlantıları", "Teknisyen beş dakikada bir bakar. Kontrol et düğmesi yalnız okur, kimseye mesaj göndermez.", v.botlar.length ? tablo([{ad: "Firma"}, {ad: "Bot"}, {ad: "Durum"}, {ad: "Son kontrol"}, {ad: "Son başarılı"}, {ad: "İşlem", gizli: 1}], v.botlar.map(b => h`<tr class="${b.firma_durum === "aktif" ? "" : "pasif"}"><td><a href="#firmalar/${b.firma_id}">${b.firma}</a>${b.firma_durum === "aktif" ? "" : h`<span class="alt">Firma durduruldu</span>`}</td>
-      <td class="tek">@${b.bot}</td><td class="tam">${baglantiRozeti(b)}${b.durum === "calisiyor" ? "" : h`<span class="alt">${b.aciklama}</span>`}</td><td class="tam sayi" data-ad="Son kontrol">${b.zaman ? tarihSaat(b.zaman) : "-"}</td><td class="tam sayi" data-ad="Son başarılı">${b.son_basarili ? tarihSaat(b.son_basarili) : "-"}</td>
-      <td class="islem"><span class="kalemler"><button type="button" class="d k" data-eylem="baglanti-kontrol" data-id="${b.firma_id}">Kontrol et</button></span></td></tr>`), {ad: "Telegram bağlantıları"}) : bosSatir("Bağlı bot yok."))}
     ${kart("Sistem hataları", "Son 24 saat, en yeni 50 kayıt. Telefon, e-posta ve anahtarlar gizlenir.", v.hatalar.length ? v.hatalar.map(x => hataSatiri(x, true)) : bosSatir(v.hata_sayisi == null ? "Doğrulanamadı, bilgi okunamadı." : "Son 24 saatte hata yok."))}
     ${kart("Gönderilemeyen mesajlar", "Son 24 saat, en yeni 50 kayıt.", v.gitmeyenler.length ? v.gitmeyenler.map(x => h`<div class="kayit"><small>${tarihSaat(x.tarih)} · ${x.firma} · ${x.tur} · ${x.alici}</small><div>${x.sebep}</div></div>`) : bosSatir("Gönderilemeyen mesaj yok."))}
     ${kart("Cevapsız kalan bayi mesajları", "Hata yüzünden işlenemeyen mesajlar. Teknisyen yeniden dener.", bekleyen.length ? bekleyen.map(x => h`<div class="kayit"><b>${x.firma}</b><div>${sayi(x.bekliyor)} bekliyor, ${sayi(x.yeniden_islendi)} yeniden işlendi, ${sayi(x.atlandi)} atlandı</div></div>`) : bosSatir("Cevapsız kalan mesaj yok."))}

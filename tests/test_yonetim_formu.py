@@ -52,6 +52,16 @@ def test_eski_whatsapp_kurulumu_genel_ekranda_yok():
 
 def test_yikici_islemler_onay_ister():
     """Her birinin gövdesinde sor(...) ya da onay penceresi, istekten önce gelir."""
-    for ad in ("kul-sifre", "kul-durum", "bot-kaldir", "kanal-telegram", "deneme-baslat", "firma-durum", "bot-bagla", "uyelik", "talep-kaydet"):
+    for ad in ("kul-sifre", "kul-durum", "kanal-telegram", "deneme-baslat", "firma-durum", "uyelik", "talep-kaydet"):
         govde = KOD.split(f'eylem("{ad}"', 1)[1].split("\neylem(", 1)[0]
         assert re.search(r"await (sor|pencere)\(", govde) and re.search(r"await (sor|pencere)\(", govde).start() < govde.index("api("), ad
+
+
+def test_yonetimde_firmanin_botu_gorunmez_firma_panelinde_durur():
+    """Bot firmanındır: yönetim ekranı adını göstermez, bağlayıp kaldıramaz. Firma kendi panelinde görmeye devam eder."""
+    for iz in ("telegram.bot", "bagli_bot", "bot-bagla", "bot-kaldir", "baglanti-kontrol", "/telegram/kaldir", "v.botlar"):
+        assert iz not in KOD, iz
+    panel = (KOK / "varlik/panel/uygulama.js").read_text(encoding="utf-8")
+    assert 'telegram: {ad: "Telegram Bağlantısı"' in panel
+    assert 'k === "telegram" && O.veri.yonetim && O.veri.kanal === "telegram"' in panel
+    assert panel.count("gorunur(") == 3 and panel.count("izinli(...") == 1

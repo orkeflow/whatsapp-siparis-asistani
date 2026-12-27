@@ -26,6 +26,8 @@ const BOLUMLER = [
     destek: {ad: "Destek Merkezi", ikon: "life-buoy", izin: ["destek"], ciz: destek, rozet: "destek"}}],
 ];
 const SAYFALAR = Object.assign({}, ...BOLUMLER.map(b => b[1]));
+/* Bot firmanındır: Orkeflow yöneticisi firmanın panelini açınca Telegram sayfasını görmez. */
+const gorunur = (k, x) => izinli(...x.izin) && !(k === "telegram" && O.veri.yonetim && O.veri.kanal === "telegram");
 let simdiki = {anahtar: "", tazele: null}, sonYenileme = null;
 
 function menuCiz() {
@@ -33,7 +35,7 @@ function menuCiz() {
   const kaydirma = $(".menu")?.scrollTop || 0;
   yaz($("#yan"), h`<div class="marka"><img src="${new URL("./amblem.png", import.meta.url).pathname}" alt="" width="30" height="30"><div><b>Tezgah</b><span>by Orkeflow</span></div></div>
     <nav class="menu">${BOLUMLER.map(([ad, s]) => {
-      const gorunen = Object.entries(s).filter(([, x]) => izinli(...x.izin));
+      const gorunen = Object.entries(s).filter(([k, x]) => gorunur(k, x));
       return gorunen.length ? h`<h2>${ad}</h2><ul>${gorunen.map(([k, x]) => { const n = x.rozet ? v.rozet[x.rozet] : 0; const adi = k === "telegram" && v.kanal !== "telegram" ? "WhatsApp Bağlantısı" : x.ad;
         return h`<li><a href="#${k}" title="${adi}" aria-label="${adi}${n ? `, ${n} bekleyen` : ""}" data-menu-k="${k}">${ikon(x.ikon)}<span>${adi}</span>${n ? h`<span class="sayac">${n > 99 ? "99+" : n}</span>` : ""}</a></li>`; })}</ul>` : "";
     })}</nav>
@@ -87,8 +89,8 @@ async function sayfaAc() {
   if (!O.veri) return;   // kabuk bilgisi gelmeden adres değiştiyse açılış zaten yeni adresi okur
   merkezKapat(); menuKapat();
   const a = adres(), s = SAYFALAR[a.bolum || "genel"];
-  if (!s || !izinli(...s.izin)) {
-    const ilk = Object.entries(SAYFALAR).find(([, x]) => izinli(...x.izin))[0];
+  if (!s || !gorunur(a.bolum || "genel", s)) {
+    const ilk = Object.entries(SAYFALAR).find(([k, x]) => gorunur(k, x))[0];
     if (a.bolum) bildir("Bu bölümü görme yetkiniz yok.", "bilgi");
     location.replace("#" + ilk); return;
   }
