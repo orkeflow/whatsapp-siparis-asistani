@@ -51,6 +51,8 @@ export function grafik(kutu, {veri, alan, tur, bicim, etiket, yukseklik = 220}) 
     const imlec = el("line", {class: "imlec", y1: ust, y2: y0, visibility: "hidden"}), nok = el("circle", {class: "nok", r: 5, visibility: "hidden"}), cubuklar = [];
     if (tur === "hat") {
       const yol = veri.map((v, i) => `${i ? "L" : "M"}${x(i)},${y(v[alan])}`).join("");
+      const gecis = el("linearGradient", {id: "grafik-gecis", x1: 0, y1: 0, x2: 0, y2: 1}), tanim = el("defs", {});
+      gecis.append(el("stop", {offset: "0", "stop-opacity": ".32"}), el("stop", {offset: "1", "stop-opacity": ".02"})); tanim.append(gecis); s.append(tanim);
       if (n > 1) s.append(el("path", {class: "alan-dolgu", d: `${yol}L${x(n - 1)},${y0}L${x(0)},${y0}Z`}), el("path", {class: "hat", d: yol}));
       s.append(imlec, nok);
       if (n === 1) { nok.setAttribute("cx", x(0)); nok.setAttribute("cy", y(veri[0][alan])); nok.setAttribute("visibility", "visible"); }

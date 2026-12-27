@@ -11,8 +11,8 @@ code { font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; back
 .liste-s a:hover { background: var(--ustune); }
 .liste-s b { font-weight: 600; }
 .liste-s small { display: block; font-size: 13px; color: var(--soluk); }
-.acilir { position: fixed; inset: auto; margin: 0; padding: 5px; min-width: 224px; border: 1px solid var(--cizgi-koyu); border-radius: 12px; background: var(--kart); color: var(--yazi); box-shadow: var(--golge-ust); }
-.acilir :is(button, a) { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.acilir { position: fixed; inset: auto; margin: 0; padding: 5px; min-width: 224px; border: 1px solid var(--cizgi); border-radius: var(--kose-k); background: var(--kart); color: var(--yazi); box-shadow: var(--golge-ust); }
+.acilir :is(button, a) { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 9px; border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .acilir :is(button, a):is(:hover, :focus-visible) { background: var(--ustune); }
 .acilir .ikon { color: var(--soluk); }
 .kimlik-kutu { padding: 14px 16px; border: 1px solid var(--cizgi); border-radius: 12px; background: var(--ic); }
@@ -22,9 +22,9 @@ code { font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; back
 .durum-kutu { display: flex; gap: 12px; align-items: flex-start; }
 .durum-kutu ul { font-size: 13.5px; padding-top: 2px; }
 .cekmece .sekmeler { margin: -6px 0 18px; }
-.sekmeler button { padding: 9px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--soluk-zemin); font-weight: 550; white-space: nowrap; cursor: pointer; }
+.sekmeler button { padding: 5px 12px; border: 0; border-radius: 7px; background: none; color: var(--soluk-zemin); font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .sekmeler button:hover { color: var(--yazi); }
-.sekmeler button[aria-pressed="true"] { color: var(--yazi); border-color: var(--marka); }
+.sekmeler button[aria-pressed="true"] { background: var(--sekme); color: var(--yazi); box-shadow: 0 1px 2px rgb(0 0 0 / .1); }
 .ayar-satir { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid var(--cizgi); }
 .ayar-satir:first-of-type { border-top: 0; padding-top: 4px; }
 .ayar-satir p { font-size: 13px; color: var(--soluk); max-width: 52ch; }
@@ -52,11 +52,10 @@ code { font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; back
   .sik table.kartli td:nth-child(6) { text-align: left; }
   .sik table.kartli :is(td:nth-child(4), td:nth-child(8)) { justify-self: end; }
 }
-@media (max-width: 1024px) { .kpiler[style*="--n:3"] .kpi:last-child { border-left: 0; } }
 @media (max-width: 640px) {
   .ayar-satir { flex-direction: column; align-items: flex-start; gap: 10px; } .ayar-satir .dizi { max-width: none; justify-content: flex-start; }
   .filtre-ic { flex-basis: 100%; }
   .kpiler.kisa .deger { font-size: 16px; line-height: 1.6; }
-  .cekmece .sekmeler button { padding: 9px 7px; font-size: 13px; }
+  .cekmece .sekmeler button { padding: 6px 8px; font-size: 13px; }
   .filtre select.kutu { flex: 1 1 140px; }
 }

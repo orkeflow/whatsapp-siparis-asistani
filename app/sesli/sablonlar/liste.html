@@ -57,7 +57,7 @@
 .baslik-satiri{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:16px}
 .hizli,.durumlar{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px;scrollbar-width:none}
 .hizli::-webkit-scrollbar,.durumlar::-webkit-scrollbar{display:none}
-.hap{flex:none;text-decoration:none;border:1px solid var(--cizgi);background:var(--yuzey);border-radius:999px;padding:6px 12px;font-size:14px;white-space:nowrap}
+.hap{flex:none;text-decoration:none;border:1px solid var(--cizgi);background:var(--yuzey);border-radius:var(--kose-k);box-shadow:var(--golge);font-weight:500;padding:6px 12px;font-size:13.5px;white-space:nowrap}
 .hap b{font-weight:600;color:var(--soluk);margin-left:2px}
 .hap.secili{background:var(--murekkep);border-color:var(--murekkep);color:var(--zemin)}
 .hap.secili b{color:inherit;opacity:.7}
@@ -84,7 +84,7 @@
   .satir>*{grid-area:auto!important}
   .satir .kalem{display:block;color:var(--soluk)}
   .satir .drm{justify-self:start}
-  .satir.bas{display:grid;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--soluk);padding:10px 18px;
+  .satir.bas{display:grid;font-size:13px;font-weight:500;color:var(--soluk-zemin);padding:10px 18px;
     background:color-mix(in srgb,var(--zemin) 50%,var(--yuzey))}
   .satir.bas:hover{background:color-mix(in srgb,var(--zemin) 50%,var(--yuzey))}
 }

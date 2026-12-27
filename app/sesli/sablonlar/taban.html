@@ -11,7 +11,7 @@
 <script>try { if (localStorage.getItem("tezgah-tema") === "koyu") document.documentElement.dataset.tema = "koyu"; } catch (e) {}</script>
 <style>
 /* bu şablonların kendi adları, Tezgah değişkenlerine bağlı */
-:root{--yuzey:var(--kart);--murekkep:var(--yazi);--vurgu:var(--marka);--vurgu-yazi:var(--marka-yazi);--tehlike:var(--hata-yazi);
+:root{--zemin:var(--sayfa);--yuzey:var(--kart);--murekkep:var(--yazi);--vurgu:var(--marka);--vurgu-yazi:var(--marka-yazi);--tehlike:var(--hata-yazi);
   --yeni-z:var(--uyari-acik);--yeni-y:var(--uyari-yazi);--haz-z:var(--marka-acik);--haz-y:var(--baglanti);--yol-z:var(--notr-acik);--yol-y:var(--notr-yazi);
   --tes-z:var(--iyi-acik);--tes-y:var(--iyi-yazi);--ipt-z:var(--hata-acik);--ipt-y:var(--hata-yazi)}
 *{box-sizing:border-box}
@@ -26,26 +26,26 @@ header.ust .kap{display:flex;align-items:center;gap:12px;height:56px}
 .marka{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:-.01em;text-decoration:none}
 .firma{color:var(--soluk);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .bosluk{flex:1}
-button,.dugme{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--cizgi);background:var(--yuzey);color:var(--murekkep);
+button,.dugme{font:inherit;cursor:pointer;border-radius:var(--kose-k);border:1px solid var(--cizgi);background:var(--yuzey);box-shadow:var(--golge);font-size:14px;font-weight:500;color:var(--murekkep);
   padding:9px 14px;min-height:40px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
-button:hover,.dugme:hover{border-color:var(--soluk)}
+button:hover,.dugme:hover{background:var(--ustune)}
 button:focus-visible,.dugme:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--vurgu);outline-offset:2px}
 .birincil{background:var(--vurgu);border-color:var(--vurgu);color:var(--vurgu-yazi);font-weight:600}
-.birincil:hover{border-color:var(--vurgu);filter:brightness(1.06)}
-.sade{border-color:transparent;background:transparent;color:var(--soluk);padding:8px 10px}
+.birincil:hover{background:var(--marka-ustu);border-color:var(--marka-ustu)}
+.sade{border-color:transparent;background:transparent;box-shadow:none;color:var(--soluk);padding:8px 10px}
 .tehlike{color:var(--tehlike)}
 .uyari{color:var(--tehlike);font-weight:600}
 .dogrulama{border-left:3px solid var(--tehlike);padding:10px 14px;margin:0 0 14px;line-height:1.45}
-.kart{background:var(--yuzey);border:1px solid var(--cizgi);border-radius:14px;box-shadow:var(--golge)}
-.rozet{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap}
+.kart{background:var(--yuzey);border:1px solid var(--cizgi);border-radius:var(--kose);box-shadow:var(--golge)}
+.rozet{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;padding:2px 9px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:999px;white-space:nowrap}
 .rozet::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .d-yeni{background:var(--yeni-z);color:var(--yeni-y)} .d-hazirlaniyor{background:var(--haz-z);color:var(--haz-y)}
 .d-yolda{background:var(--yol-z);color:var(--yol-y)} .d-teslim{background:var(--tes-z);color:var(--tes-y)}
 .d-iptal{background:var(--ipt-z);color:var(--ipt-y)}
 .soluk{color:var(--soluk)}
 main,main.kap{padding-block:20px 48px}
-h1{font-size:22px;letter-spacing:-.02em;margin:0}
-input,select{font:inherit;color:var(--murekkep);background:var(--yuzey);border:1px solid var(--cizgi);border-radius:10px;padding:8px 10px;min-height:40px}
+h1{font-size:20px;font-weight:600;letter-spacing:-.02em;margin:0}
+input,select{font:inherit;color:var(--murekkep);background:var(--yuzey);border:1px solid var(--cizgi);border-radius:var(--kose-k);box-shadow:var(--golge);padding:8px 10px;min-height:40px}
 </style>
 </head>
 <body>

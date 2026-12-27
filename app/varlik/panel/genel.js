@@ -1,4 +1,4 @@
-import {$, adres, api, baglanti, bos, donemParam, donemSecici, durumAdi, h, hataKutusu, Hata, izinli, para, saat, sayi, sorgu, sure, tarih, tarihSaat, yaz} from "./cekirdek.js";
+import {$, adres, api, baglanti, bos, donemParam, donemSecici, durumAdi, h, hataKutusu, Hata, ikon, izinli, para, saat, sayi, sorgu, sure, tarih, tarihSaat, yaz} from "./cekirdek.js";
 import {cubukListe, grafik, seriHazirla} from "./grafik.js";
 import {siparisSatirEtiketleri} from "./siparis.js";
 
@@ -7,18 +7,24 @@ function kiyas(v, yeni, eski, yaziFn) {
   if (eski == null) return "Önceki dönemde veri yok";
   const f = yeni - eski;
   if (!f) return `${KIYAS[v.donem.ad]} değişmedi`;
-  return `${KIYAS[v.donem.ad]} ${f > 0 ? "+" : "-"}${yaziFn(Math.abs(f))}${eski ? ` (%${sayi(Math.round(Math.abs(f) / eski * 100))})` : ""}`;
+  return `${KIYAS[v.donem.ad]} ${f > 0 ? "+" : "-"}${yaziFn(Math.abs(f))}`;
+}
+/* Kartın köşesindeki yüzde. Artış her rakamda iyi haber olmadığı için renksizdir. */
+function egilim(yeni, eski) {
+  if (!eski || yeni === eski) return "";
+  const artti = yeni > eski;
+  return h`<span class="rozet egilim">${artti ? ikon("trending-up") : ikon("trending-down")}${artti ? "+" : "-"}%${sayi(Math.round(Math.abs(yeni - eski) / eski * 100))}</span>`;
 }
 function kpiler(v) {
   if (!v.toplam) return "";
   const t = v.toplam, o = v.onceki, a = {bas: v.donem.bas, bit: v.donem.bit, gecerli: 1};
   return h`<section class="kart kpiler" aria-label="Özet">
-    <a class="kpi" href="${baglanti("siparisler", a)}"><div class="ad">Sipariş sayısı</div><div class="deger">${sayi(t.adet)}</div><div class="not">${kiyas(v, t.adet, o && o.adet, sayi)}</div>${t.iptal_adet ? h`<div class="not">${sayi(t.iptal_adet)} iptal dahil değil</div>` : ""}</a>
-    <a class="kpi" href="${baglanti("siparisler", {...a, sirala: "toplam", artan: 0})}"><div class="ad">Sipariş tutarı</div><div class="deger">${para(t.tutar)}</div><div class="not">${kiyas(v, t.tutar, o && o.tutar, para)}</div>
+    <a class="kpi" href="${baglanti("siparisler", a)}">${egilim(t.adet, o?.adet)}<div class="ad">Sipariş sayısı</div><div class="deger">${sayi(t.adet)}</div><div class="not">${kiyas(v, t.adet, o && o.adet, sayi)}</div>${t.iptal_adet ? h`<div class="not">${sayi(t.iptal_adet)} iptal dahil değil</div>` : ""}</a>
+    <a class="kpi" href="${baglanti("siparisler", {...a, sirala: "toplam", artan: 0})}">${egilim(t.tutar, o?.tutar)}<div class="ad">Sipariş tutarı</div><div class="deger">${para(t.tutar)}</div><div class="not">${kiyas(v, t.tutar, o && o.tutar, para)}</div>
       ${t.bekleyen_adet ? h`<div class="not">Onaylı ${para(t.onayli_tutar)}, bekleyen ${para(t.bekleyen_tutar)}</div>` : t.adet ? h`<div class="not">Teslim edilen ${para(t.teslim_tutar)}</div>` : ""}${t.fiyat_eksik ? h`<div class="not eksik">${sayi(t.fiyat_eksik)} siparişte fiyat eksik, tutar kesin değil</div>` : ""}</a>
     ${(() => { const ic = h`<div class="ad">Personel onayı bekleyen</div><div class="deger">${sayi(v.onay.adet)}</div><div class="not">${v.onay.adet ? `En eskisi ${sure(v.onay.en_eski, v.zaman)} bekliyor` : "Bekleyen sipariş yok"}</div>${v.onay.adet ? h`<div class="not">Bütün günler, ${para(v.onay.tutar)}</div>` : ""}`;
       return h`<a class="kpi ${v.onay.adet ? "dikkat" : ""}" href="${izinli("siparis.karar") ? "#onay" : baglanti("siparisler", {durum: "kontrol_bekliyor"})}">${ic}</a>`; })()}
-    ${(() => { const ic = h`<div class="ad">Stokta karşılanamayan talep</div><div class="deger">${sayi(v.karsilanamayan)}</div><div class="not">${kiyas(v, v.karsilanamayan, o || v.karsilanamayan_onceki ? v.karsilanamayan_onceki : null, sayi)}</div>`;
+    ${(() => { const ic = h`${egilim(v.karsilanamayan, v.karsilanamayan_onceki)}<div class="ad">Stokta karşılanamayan talep</div><div class="deger">${sayi(v.karsilanamayan)}</div><div class="not">${kiyas(v, v.karsilanamayan, o || v.karsilanamayan_onceki ? v.karsilanamayan_onceki : null, sayi)}</div>`;
       return izinli("rapor.stok", "rapor.siparis") ? h`<a class="kpi" href="${baglanti("raporlar/karsilanamayan", {donem: v.donem.ad, bas: v.donem.ad === "ozel" ? v.donem.bas : "", bit: v.donem.ad === "ozel" ? v.donem.bit : ""})}">${ic}</a>` : h`<div class="kpi">${ic}</div>`; })()}
   </section>`;
 }
