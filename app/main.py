@@ -654,8 +654,9 @@ def _sifre_alani(ad: str, etiket: str, otomatik: str, odak: bool = False) -> str
 
 
 def _html_sayfa(baslik: str, alt: str, form: str, not_: str, hata: str = "", durum: int = 200) -> HTMLResponse:
-    sayfa = (GIRIS_HTML.replace("{{FIRMA}}", html.escape(baslik))
-             .replace("{{BAS_HARF}}", html.escape(baslik[:1].upper() or "S"))
+    # "Sipariş Paneli" ürünün genel adıdır, başlığın altında tekrar edilmez; yalnız gerçek firma adı yazılır
+    sayfa = (GIRIS_HTML.replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
+             .replace("{{FIRMA}}", "" if baslik == "Sipariş Paneli" else html.escape(baslik))
              .replace("{{ALT}}", html.escape(alt)).replace("{{NOT}}", html.escape(not_))
              .replace("{{HATA}}", f'<div class="hata" role="alert">{html.escape(hata)}</div>' if hata else "")
              .replace("{{FORM}}", form))
