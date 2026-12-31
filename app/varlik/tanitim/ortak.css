@@ -1,0 +1,24 @@
+/* Tanıtım sayfası ve giriş ekranının ortak parçaları: Barlow (OFL, ../font/BARLOW-LISANS.txt), renkler ve sipariş fişi.
+   Renkler orkeflow.com ile aynıdır; panelin kendi renkleri ../panel/degiskenler.css'te kalır. */
+@font-face { font-family: Barlow; font-weight: 400; font-display: swap; src: url("../font/barlow-latin-ext-400-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: Barlow; font-weight: 400; font-display: swap; src: url("../font/barlow-latin-400-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: Barlow; font-weight: 500; font-display: swap; src: url("../font/barlow-latin-ext-500-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: Barlow; font-weight: 500; font-display: swap; src: url("../font/barlow-latin-500-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: Barlow; font-weight: 600; font-display: swap; src: url("../font/barlow-latin-ext-600-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: Barlow; font-weight: 600; font-display: swap; src: url("../font/barlow-latin-600-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: Barlow; font-weight: 700; font-display: swap; src: url("../font/barlow-latin-ext-700-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: Barlow; font-weight: 700; font-display: swap; src: url("../font/barlow-latin-700-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+:root { --krem: #F5F3EE; --krem-koyu: #E8E4DB; --grafit: #0E0E12; --murekkep: #111111; --turuncu: #E6531D; --turuncu-ustu: #F0652F; --turuncu-koyu: #B8410F; }
+
+/* Fiş: alt kenarı yırtık kağıt. Gölge maskeyle kesilmesin diye dış kaba verilir. */
+.fis { width: 17.5rem; max-width: 100%; margin: 0; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .18)) drop-shadow(0 14px 18px rgb(0 0 0 / .22)); }
+.fis > div { padding: 1.25rem 1.25rem 1.875rem; background: #fff; color: var(--murekkep); font: 400 .9375rem/1.4 Barlow, system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; }
+.fis p, .fis dl, .fis dd { margin: 0; }
+.fis .no { display: flex; justify-content: space-between; gap: .75rem; font-size: .8125rem; color: #5B5852; }
+.fis .bayi { margin-top: .125rem; font-size: 1.25rem; font-weight: 700; line-height: 1.2; }
+.fis dl { margin-top: .75rem; border-top: 1px dashed #B9B4A9; }
+.fis dl > div { display: flex; justify-content: space-between; gap: .75rem; padding-top: .5rem; }
+.fis dd { flex: none; font-weight: 600; }
+.fis .toplam { display: flex; justify-content: space-between; margin-top: .75rem; padding-top: .625rem; border-top: 1px dashed #B9B4A9; font-size: 1.125rem; font-weight: 700; }
+.fis .durum { margin-top: .5rem; font-weight: 600; color: var(--turuncu-koyu); }

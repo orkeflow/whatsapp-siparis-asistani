@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tezgah | Bayi siparişini Telegram'dan alan sipariş paneli</title>
+<meta name="description" content="Bayiniz siparişi Telegram'dan yazar, bot stoğu ve iskontoyu hesaplar, sipariş onayınıza düşer. Toptancılar için sipariş hattı ve paneli.">
+<link rel="canonical" href="https://tezgah.orkeflow.com/">
+<meta name="theme-color" content="#F5F3EE">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="tr_TR">
+<meta property="og:site_name" content="Tezgah">
+<meta property="og:url" content="https://tezgah.orkeflow.com/">
+<meta property="og:title" content="Bayiniz Telegram'dan yazar, sipariş tezgahınıza düşer.">
+<meta property="og:description" content="Toptancılar için sipariş hattı ve paneli. Stok ve iskonto hesaplanır, son sözü siz söylersiniz.">
+<meta property="og:image" content="https://tezgah.orkeflow.com/varlik/{{V}}/tanitim/paylasim.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/varlik/{{V}}/panel/amblem.png">
+<link rel="preload" as="font" type="font/woff2" href="/varlik/{{V}}/font/barlow-latin-700-normal.woff2" crossorigin>
+<link rel="stylesheet" href="/varlik/{{V}}/tanitim/ortak.css">
+<link rel="stylesheet" href="/varlik/{{V}}/tanitim/tanitim.css">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Tezgah", "url": "https://tezgah.orkeflow.com/",
+ "applicationCategory": "BusinessApplication", "operatingSystem": "Web, Telegram", "inLanguage": "tr",
+ "description": "Toptancılar için bayi siparişini Telegram'dan alan sipariş hattı ve paneli.",
+ "publisher": {"@type": "Organization", "name": "Orkeflow", "url": "https://orkeflow.com/"}}
+</script>
+</head>
+<body>
+<a class="atla" href="#icerik">İçeriğe geç</a>
+
+<header class="ust kap">
+  <a class="marka" href="/"><img src="/varlik/{{V}}/panel/amblem.png" alt="" width="36" height="36">Tezgah</a>
+  <nav aria-label="Sayfa bölümleri">
+    <a href="#nasil">Nasıl çalışır</a>
+    <a href="#panel">Panel</a>
+    <a href="#sorular">Sorular</a>
+  </nav>
+  <a class="giris" href="/giris">Giriş yap</a>
+  <a class="dugme" href="https://orkeflow.com/?hizmet=siparis-asistani#iletisim">Görüşme iste</a>
+</header>
+
+<main id="icerik">
+  <section class="on">
+    <div class="kap on-ic">
+      <div class="soz">
+        <h1>Bayiniz Telegram'dan yazar, sipariş tezgahınıza düşer.</h1>
+        <p>Tezgah, toptancının sipariş hattıdır. Bot ürünü listenizden bulur, stoğa bakar, bayinin iskontosunu düşer. Sipariş önünüze hesaplanmış gelir, son sözü siz söylersiniz.</p>
+        <div class="dugmeler">
+          <a class="dugme buyuk" href="https://orkeflow.com/?hizmet=siparis-asistani#iletisim">Görüşme iste</a>
+          <a class="dugme buyuk ikinci" href="https://wa.me/905441089676?text=Merhaba%2C%20Tezgah%20hakk%C4%B1nda%20bilgi%20almak%20istiyorum." target="_blank" rel="noopener">WhatsApp'tan yazın</a>
+        </div>
+      </div>
+
+      <div class="sahne" role="group" aria-label="Örnek sipariş: bayinin yazdığı mesaj ve toptancıya düşen fiş">
+        <div class="sohbet">
+          <p class="kim"><b>Örnek Gıda Sipariş</b> Telegram botu</p>
+          <p class="balon bayi">5 koli ayçiçek 5 lt<br>3 koli burgu makarna</p>
+          <div class="balon bot">
+            <p>Akın Toptan sipariş özeti:</p>
+            <p>1. Ayçiçek Yağı 5 L: 5 koli x 1.140 = 5.700&nbsp;TL<br>2. Makarna Burgu 500 g: 3 koli x 390 =&nbsp;1.170&nbsp;TL</p>
+            <p>Ara toplam: 6.870 TL<br>İskonto (%10): -687 TL<br>Toplam: 6.183 TL</p>
+          </div>
+          <p class="balon bayi basti">Onayla</p>
+        </div>
+        <div class="fis dusen">
+          <div>
+            <p class="no"><span>Yeni sipariş</span><span>SP-261207-001</span></p>
+            <p class="bayi">Akın Toptan</p>
+            <dl>
+              <div><dt>Ayçiçek Yağı 5 L</dt><dd>5 koli</dd></div>
+              <div><dt>Makarna Burgu 500 g</dt><dd>3 koli</dd></div>
+            </dl>
+            <p class="toplam"><span>Genel toplam</span><span>6.183 TL</span></p>
+            <p class="durum">Onayınızı bekliyor</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="arka" id="nasil">
+    <div class="kap">
+      <h2>Bir siparişin yolu</h2>
+      <ol class="yol">
+        <li><h3>Bayi yazar ya da seçer</h3><p>"5 koli ayçiçek 5 lt" yazar ya da ürünü ve miktarı düğmelerden seçer. Hangi ürünü istediği belli değilse bot sorar.</p></li>
+        <li><h3>Bot hesaplar</h3><p>Stoğa bakar, bayinin kendi iskontosunu düşer, özeti gösterir. Bayi onaylamadan sipariş oluşmaz.</p></li>
+        <li><h3>Siz onaylarsınız</h3><p>Sipariş hem Telegram'ınıza hem panele gelir. Onaylayın, miktarı düzeltin ya da sebebini yazıp reddedin.</p></li>
+        <li><h3>Teslime kadar izlenir</h3><p>Hazır, yolda, teslim edildi. Her adımda bayiye haber gider, malı alınca teslimi kendisi doğrular.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="panel" id="panel">
+    <div class="kap">
+      <div class="baslik">
+        <h2>Bütün siparişler tek panelde</h2>
+        <p>Bilgisayardan ve telefondan açılır. Hangi sipariş onay bekliyor, hangisi yolda, bakınca görürsünüz.</p>
+      </div>
+      <figure class="ekran">
+        <picture>
+          <source media="(max-width: 700px)" srcset="/varlik/{{V}}/tanitim/panel-telefon.webp" width="780" height="1360">
+          <source media="(max-width: 1000px)" srcset="/varlik/{{V}}/tanitim/panel-960.webp" width="960" height="600">
+          <img src="/varlik/{{V}}/tanitim/panel-1600.webp" width="1600" height="1000" loading="lazy" decoding="async"
+               alt="Tezgah panelinde siparişler: kontrol bekleyen, hazırlanan, hazır, yolda ve teslim edilen siparişler; bayi adı, tutar ve sıradaki adımın düğmesiyle.">
+        </picture>
+        <figcaption>Panelin kendi ekranı. Firma ve siparişler örnektir.</figcaption>
+      </figure>
+      <dl class="isler">
+        <div><dt>Ürün ve stok</dt><dd>Listenizi Excel'den yüklersiniz. Sipariş geldikçe stok düşer.</dd></div>
+        <div><dt>Bayi ve iskonto</dt><dd>Her bayinin iskontosu ayrıdır. Listenizde olmayan numara sipariş veremez.</dd></div>
+        <div><dt>Personel</dt><dd>Depo siparişi hazırlar, fiyata dokunamaz. Kimin ne göreceğini siz seçersiniz.</dd></div>
+        <div><dt>Gün sonu</dt><dd>Günün raporu seçtiğiniz saatte Telegram'ınıza gelir.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="kurulum">
+    <div class="kap iki">
+      <div>
+        <h2>Başlamak için üç şey gerekir</h2>
+        <ul class="gerek">
+          <li><b>Ürün listeniz.</b> Ad, birim, fiyat ve stok yazan bir Excel yeter.</li>
+          <li><b>Bayi listeniz.</b> Bayinin adı, telefonu ve iskontosu.</li>
+          <li><b>Firmanızın Telegram botu.</b> Sizin adınızı taşır, başka firmayla ortak değildir. Açarken yanınızdayız.</li>
+        </ul>
+      </div>
+      <aside class="sesli">
+        <h2>Bayiniz telefon etmeyi seviyorsa</h2>
+        <p>Tezgah Sesli Sipariş telefonu açar, siparişi konuşarak alır ve panele yazar. Nasıl çalıştığını görüşmede gösteriyoruz.</p>
+        <a href="https://orkeflow.com/?hizmet=siparis-asistani#iletisim">Görüşme iste</a>
+      </aside>
+    </div>
+  </section>
+
+  <section class="sorular" id="sorular">
+    <div class="kap iki">
+      <h2>Merak edilenler</h2>
+      <div>
+        <details open><summary>Bayimin Telegram'ı yoksa ne olur?</summary><p>Telegram ücretsizdir. Bayi uygulamayı kurar, botunuzu açar, numarasını bir kez paylaşır. Kullanmak istemeyen bayi sizi eskisi gibi arar, ama o sipariş panelde görünmez.</p></details>
+        <details><summary>Stok yetmezse bot ne yapar?</summary><p>Bayiye kalan miktarı söyler ve o kadarını eklemeyi önerir. Ürün bittiyse yerine stoktaki başka bir ürünü önerir. Seçimi bayi yapar.</p></details>
+        <details><summary>Bayi yanlış miktar yazarsa?</summary><p>Miktar, bayinin daha önce aldığının çok üstündeyse bot bir kez daha sorar. Siz onaylamadan önce bayi siparişini kendisi düzeltebilir. Siz de miktarı düzeltip öyle onaylayabilirsiniz.</p></details>
+        <details><summary>Bilgilerimi başka firma görür mü?</summary><p>Hayır. Her firmanın kaydı ayrı tutulur. Ürün, bayi ve sipariş listenizi istediğiniz zaman Excel olarak indirirsiniz. Kayıtlar Orkeflow'un sunucusunda durur, mesajlar Telegram üzerinden geçer.</p></details>
+        <details><summary>Muhasebe programıma bağlanıyor mu?</summary><p>Bugün bağlanmıyor. Siparişleri Excel ya da PDF olarak alır, programınıza siz aktarırsınız.</p></details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="alt">
+  <div class="kap">
+    <div class="son">
+      <h2>Siparişleriniz bugün nasıl geliyor, onu konuşalım.</h2>
+      <div class="dugmeler">
+        <a class="dugme buyuk" href="https://orkeflow.com/?hizmet=siparis-asistani#iletisim">Görüşme iste</a>
+        <a class="dugme buyuk ikinci" href="https://wa.me/905441089676?text=Merhaba%2C%20Tezgah%20hakk%C4%B1nda%20bilgi%20almak%20istiyorum." target="_blank" rel="noopener">WhatsApp'tan yazın</a>
+      </div>
+    </div>
+    <div class="kunye">
+      <p>Tezgah bir <a href="https://orkeflow.com/">Orkeflow</a> ürünüdür.</p>
+      <ul>
+        <li><a href="/giris">Müşteri girişi</a></li>
+        <li><a href="mailto:info@orkeflow.com">info@orkeflow.com</a></li>
+        <li><a href="https://orkeflow.com/gizlilik">Gizlilik</a></li>
+        <li><a href="https://orkeflow.com/gizlilik#kvkk">KVKK</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

@@ -36,6 +36,20 @@ Tezgah Sesli Sipariş (telefon) bu uygulamanın içindedir. Çok firmalı kurulu
   Yazılı'nın deneme ya da üyelik bitişi sesli paneli kilitlemez; durdurulan firma ikisine de giremez.
 - Kod `app/sesli/`, denemeler `tests/sesli/`, araçlar `araclar/sesli/` (firma ekleme, ürün ve bayi yükleme, şema, Vapi kontrolü).
 
+## Tanıtım sayfası ve tezgah.orkeflow.com (2026-12-31)
+
+- `/` çok firmalı kurulumda tanıtım sayfasıdır (`app/tanitim.html`, `app/varlik/tanitim/`); demo `/demo`, tek firma `/panel` açar. Düz HTML ve CSS,
+  JavaScript yok. Sayfadaki bot konuşması ve panel görüntüsü örnek veriyle bu uygulamadan alınmıştır. Fiyat ve müşteri adı yazılmaz.
+- `/giris` ve bütün giriş adımları `app/giris.html` kalıbını kullanır: 900 px üstünde solda tanıtım, sağda form; altında yalnız form.
+- **Alan adı Cloudflare'deki kapıdan gelir** (`kapi/`, Worker `tezgah-kapi`): `*.orkeflow.com` Railway'de örnek sitelerin servisine kayıtlı olduğu için
+  Railway `tezgah.orkeflow.com`'u bu servise eklemiyor. Kapı isteği Railway adresine iletir, `/varlik` dışında hiçbir şeyi önbelleğe almaz
+  (Excel ve PDF'ler firmaya özeldir), `/webhook`, `/ic`, `/vapi`, `/f`, `/test` yollarını iletmez.
+- `KAPI_SIRRI` iki tarafta aynıdır (Railway değişkeni ve Worker gizli değeri). Sunucu gerçek ziyaretçi adresini yalnız bu sırla gelen istekte okur;
+  yoksa şifre deneme sınırı bütün ziyaretçileri tek kişi sayar.
+- `PANEL_ADRESI` kişilerin gördüğü adres, `WEBHOOK_ADRESI` botların ve Kapso'nun yazdığı adrestir. İkincisi Railway adresinde kalır; değişirse
+  teknisyen bütün botları yeniden kurar. Eski adreste yalnız `/` ve oturumsuz `/giris` yeni adrese yönlenir.
+- Denemeler: `tests/test_tanitim.py` ve `node --test kapi/kapi.test.mjs`.
+
 ## Siparişten teslimata (şema 13, 2026-12-24)
 
 Aynı botta iki ekran vardır. Rol her mesajda sunucuda yeniden belirlenir (`main._telegram_yetkisi`), kullanıcı seçemez.

@@ -47,6 +47,11 @@ class Ayar:
     YONETICI_EPOSTA: str = field(default_factory=lambda: _e("YONETICI_EPOSTA").lower())
     OTURUM_ANAHTARI: str = field(default_factory=lambda: _e("OTURUM_ANAHTARI"))
     PANEL_ADRESI: str = field(default_factory=lambda: _e("PANEL_ADRESI").rstrip("/"))
+    # Botların ve Kapso'nun mesaj yolladığı adres. Boşsa PANEL_ADRESI. Panel yeni bir alan adına taşınınca eskisi buraya
+    # yazılır ki bağlı botlar yeniden kurulmasın.
+    WEBHOOK_ADRESI: str = field(default_factory=lambda: _e("WEBHOOK_ADRESI").rstrip("/"))
+    # tezgah.orkeflow.com'daki Cloudflare kapısının (kapi/) sırrı, en az 32 karakter. Boşsa kapı tanınmaz.
+    KAPI_SIRRI: str = field(default_factory=lambda: _e("KAPI_SIRRI"))
     # Geçici şifre e-postası (Gmail API; gönderim izni olan hesabın OAuth bilgileri)
     GMAIL_ISTEMCI_ID: str = field(default_factory=lambda: _e("GMAIL_ISTEMCI_ID"))
     GMAIL_ISTEMCI_SIRRI: str = field(default_factory=lambda: _e("GMAIL_ISTEMCI_SIRRI"))

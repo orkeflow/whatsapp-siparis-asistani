@@ -1,0 +1,10 @@
+{
+  // Yayın: KAPI_SIRRI gizli değer olarak ayrıca yazılır (Railway'deki KAPI_SIRRI ile aynı).
+  "name": "tezgah-kapi",
+  "main": "kapi.js",
+  "compatibility_date": "2026-11-20",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "tezgah.orkeflow.com", "custom_domain": true }],
+  "vars": { "HEDEF": "https://siparis-asistani-production.up.railway.app" }
+}

@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -81,7 +81,9 @@ else:
 postane = Postane(ayar)
 zamanlayici = BackgroundScheduler(timezone=ayar.SAAT_DILIMI)
 PANEL_HTML = (Path(__file__).parent / "panel.html").read_text(encoding="utf-8").replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
-GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8")
+GIRIS_HTML = (Path(__file__).parent / "giris.html").read_text(encoding="utf-8").replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
+TANITIM_HTML = (Path(__file__).parent / "tanitim.html").read_text(encoding="utf-8").replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
+TANITIM_ADRESI = "https://tezgah.orkeflow.com"
 YONETIM_HTML = (Path(__file__).parent / "yonetim.html").read_text(encoding="utf-8").replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
 sesli_panel.sablonlar.globals["V"] = "v-" + panel_uclari.varlik_surumu()
 SECIM_HTML = sesli_panel.sablonlar.from_string((Path(__file__).parent / "secim.html").read_text(encoding="utf-8"))
@@ -619,7 +621,24 @@ async def abonelik_bitti(request: Request, exc: AbonelikBitti):
     return JSONResponse({"hata": f"{neden} Değişiklik yapmak için Orkeflow ile iletişime geçin."}, status_code=403)
 
 
+def _kapidan_mi(request: Request) -> bool:
+    """İstek tezgah.orkeflow.com'daki Cloudflare kapısından mı geldi (kapi/kapi.js)? Kapı ortak sırrı her istekte yazar."""
+    return len(ayar.KAPI_SIRRI) >= 32 and hmac.compare_digest(request.headers.get("x-tezgah-kapi", "").encode(), ayar.KAPI_SIRRI.encode())
+
+
+def _yeni_adrese(request: Request) -> Response | None:
+    """Eski Railway adresini açan kişiyi yeni adrese yollar. Yalnız ana sayfa ve giriş sayfası çağırır: botların, telefon
+    hattının ve Manager'ın uçları eski adreste çalışmaya devam eder. Kalıcı (301) değildir, geri alınabilsin."""
+    yeni, simdiki = urlsplit(ayar.PANEL_ADRESI).hostname, request.url.hostname or ""
+    if not yeni or yeni == simdiki or not simdiki.endswith(".up.railway.app") or _kapidan_mi(request):
+        return None
+    return RedirectResponse(ayar.PANEL_ADRESI + request.url.path, status_code=302)
+
+
 def _istemci_adresi(request: Request) -> str:
+    # kapıdan gelen bütün istekler Cloudflare'in adresini taşır; gerçek ziyaretçiyi yalnız sırrı bilen kapı söyleyebilir
+    if _kapidan_mi(request) and (ip := request.headers.get("x-tezgah-istemci", "").strip()):
+        return ip[:64]
     ileri = request.headers.get("x-forwarded-for", "")
     return ileri.split(",")[0].strip() or (request.client.host if request.client else "?")
 
@@ -655,12 +674,13 @@ def _sifre_alani(ad: str, etiket: str, otomatik: str, odak: bool = False) -> str
 
 def _html_sayfa(baslik: str, alt: str, form: str, not_: str, hata: str = "", durum: int = 200) -> HTMLResponse:
     # "Sipariş Paneli" ürünün genel adıdır, başlığın altında tekrar edilmez; yalnız gerçek firma adı yazılır
-    sayfa = (GIRIS_HTML.replace("{{V}}", "v-" + panel_uclari.varlik_surumu())
+    # tek firma ve demo kurulumunda tanıtım sayfası yoktur, dönüş bağlantısı da çıkmaz
+    sayfa = (GIRIS_HTML.replace("{{DON}}", '<a href="/">Tanıtım sayfasına dön</a>' if COK else "")
              .replace("{{FIRMA}}", "" if baslik == "Sipariş Paneli" else html.escape(baslik))
              .replace("{{ALT}}", html.escape(alt)).replace("{{NOT}}", html.escape(not_))
              .replace("{{HATA}}", f'<div class="hata" role="alert">{html.escape(hata)}</div>' if hata else "")
              .replace("{{FORM}}", form))
-    return HTMLResponse(sayfa, status_code=durum, headers={"Cache-Control": "no-store"})
+    return HTMLResponse(sayfa, status_code=durum, headers=sesli_panel.BASLIKLAR)
 
 
 def _giris_sayfasi(hata: str = "", durum: int = 200, eposta: str = "") -> HTMLResponse:
@@ -687,9 +707,9 @@ async def _form(request: Request) -> dict[str, str]:
 def giris_formu(request: Request):
     if COK:
         o = _oturum_kullanicisi(request)
-        if o:
+        if o:   # eski adreste oturumu açık kalan kişi, oturumu bitene kadar orada çalışır
             return RedirectResponse(_giris_sonrasi(*o, panel=_panel_yolu(request)), status_code=303)
-        return _giris_sayfasi()
+        return _yeni_adrese(request) or _giris_sayfasi()
     if oturum.cerez_coz(request.cookies.get(CEREZ)):
         return RedirectResponse("/panel", status_code=303)
     return _giris_sayfasi()
@@ -930,8 +950,27 @@ def cikis():
 
 # ------------------------------------------------------------------ genel
 @app.get("/")
-def kok():
-    return RedirectResponse("/demo" if ayar.DEMO_MODU else "/panel")
+def kok(request: Request):
+    if not COK:
+        return RedirectResponse("/demo" if ayar.DEMO_MODU else "/panel")
+    return _yeni_adrese(request) or HTMLResponse(TANITIM_HTML, headers={**sesli_panel.BASLIKLAR, "Cache-Control": "public, max-age=300"})
+
+
+@app.get("/robots.txt")
+def robots():
+    if not COK:
+        raise HTTPException(404)
+    # /giris bilerek yok: taranmazsa sayfadaki noindex görülmez
+    kapali = "".join(f"Disallow: {y}\n" for y in ("/panel", "/secim", "/sesli", "/yonetim", "/admin"))
+    return PlainTextResponse(f"User-agent: *\n{kapali}\nSitemap: {TANITIM_ADRESI}/sitemap.xml\n")
+
+
+@app.get("/sitemap.xml")
+def site_haritasi():
+    if not COK:
+        raise HTTPException(404)
+    return Response('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                    f"<url><loc>{TANITIM_ADRESI}/</loc></url></urlset>\n", media_type="application/xml")
 
 
 @app.get("/saglik")
@@ -1116,10 +1155,16 @@ def _telegram_basligi(anahtar: str) -> str:
     return hmac.new(ayar.SIFRELEME_ANAHTARI.encode(), f"telegram:{anahtar}".encode(), hashlib.sha256).hexdigest()
 
 
+def _mesaj_tabani() -> str:
+    """Botların ve Kapso'nun yazdığı adres. Kişilerin gördüğü PANEL_ADRESI değişse de bu sabit kalabilir: teknisyen botun
+    adresini bununla karşılaştırır, farklıysa yeniden kurar."""
+    return ayar.WEBHOOK_ADRESI or ayar.PANEL_ADRESI
+
+
 def _webhook_adresi(f: dict) -> str | None:
     """Firmanın botunun olması gereken mesaj adresi."""
     gizli = f.get("telegram_anahtar")
-    return f"{ayar.PANEL_ADRESI}/webhook/telegram/{gizli}" if gizli and ayar.PANEL_ADRESI else None
+    return f"{_mesaj_tabani()}/webhook/telegram/{gizli}" if gizli and _mesaj_tabani() else None
 
 
 def _webhook_yenile(f: dict) -> None:
@@ -2403,7 +2448,7 @@ def _numara_esle(f: dict, taban_adres: str, kim: str, ipucu: str | None = None) 
         kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim, "numara_id": pid}, None, hata="numara başka bir firmaya bağlı")
         return {"durum": "baska_firmada"}
     try:
-        w = kapso.webhook_kur(ayar.KAPSO_API_KEY, pid, f"{ayar.PANEL_ADRESI or taban_adres}/webhook/kapso", ayar.KAPSO_WEBHOOK_SECRET)
+        w = kapso.webhook_kur(ayar.KAPSO_API_KEY, pid, f"{_mesaj_tabani() or taban_adres}/webhook/kapso", ayar.KAPSO_WEBHOOK_SECRET)
     except Exception as e:
         kok_depo.log("numara_esle", {"firma": f["id"], "kim": kim, "numara_id": pid}, None, hata=f"webhook kurulamadı: {type(e).__name__}: {e}")
         return {"durum": "webhook_hatasi"}
@@ -2709,7 +2754,7 @@ async def yonetim_firma_numara(firma_id: str, request: Request, kul: dict = Depe
         if sahip_musteri and sahip_musteri != f.get("kapso_musteri_id"):
             return _dogrulama_cevabi(DogrulamaHatasi({"kapso_numara_id": "Bu numara Kapso'da başka bir müşteri kaydına bağlı."}))
         try:
-            kapso.webhook_kur(ayar.KAPSO_API_KEY, numara, f"{ayar.PANEL_ADRESI or str(request.base_url).rstrip('/')}/webhook/kapso",
+            kapso.webhook_kur(ayar.KAPSO_API_KEY, numara, f"{_mesaj_tabani() or str(request.base_url).rstrip('/')}/webhook/kapso",
                               ayar.KAPSO_WEBHOOK_SECRET)
         except Exception as e:
             kok_depo.log("firma_numara", {"firma": f["id"], "yonetici": kul["eposta"]}, None, hata=f"webhook kurulamadı: {e}")
@@ -2759,7 +2804,7 @@ def _telegram_bagla(f: dict, anahtar: str, kim: str, taban_adres: str, mevcudu_k
         if d["id"] != f["id"] and (d.get("telegram_bot_adi") or "").lower() == ad.lower() and d.get("telegram_bot_gizli"):
             return _dogrulama_cevabi(DogrulamaHatasi({"anahtar": f"@{ad} botu {d['ad']} firmasına bağlı."}))
     gizli = f.get("telegram_anahtar") or secrets.token_urlsafe(32)
-    adres = f"{ayar.PANEL_ADRESI or taban_adres}/webhook/telegram/{gizli}"
+    adres = f"{_mesaj_tabani() or taban_adres}/webhook/telegram/{gizli}"
     try:
         telegram.webhook_kur(anahtar, adres, _telegram_basligi(gizli))
     except Exception as e:
@@ -3078,7 +3123,7 @@ def yonetim_kapso_numaralari(firma_id: str, kul: dict = Depends(orkeflow_yetki))
 def yonetim_kapso_olay_bildirimi(request: Request, kul: dict = Depends(orkeflow_yetki)):
     """Kapso'da proje düzeyinde webhook: numara bağlanınca/kopunca /webhook/kapso/proje'ye haber gelir. Bir kez kurulur;
     tekrar basmak yeni kayıt açmaz."""
-    adres = f"{ayar.PANEL_ADRESI or str(request.base_url).rstrip('/')}/webhook/kapso/proje"
+    adres = f"{_mesaj_tabani() or str(request.base_url).rstrip('/')}/webhook/kapso/proje"
     try:
         d = kapso.proje_webhook_kur(ayar.KAPSO_API_KEY, adres, ayar.KAPSO_WEBHOOK_SECRET)
     except Exception as e:

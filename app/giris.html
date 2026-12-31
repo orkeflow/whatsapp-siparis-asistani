@@ -7,17 +7,23 @@
 <title>{{ALT}} · Tezgah</title>
 <link rel="icon" type="image/png" href="/varlik/{{V}}/panel/amblem.png">
 <link rel="stylesheet" href="/varlik/{{V}}/panel/degiskenler.css">
+<link rel="stylesheet" href="/varlik/{{V}}/tanitim/ortak.css">
 <script>try { if (localStorage.getItem("tezgah-tema") === "koyu") document.documentElement.dataset.tema = "koyu"; } catch (e) {}</script>
 <style>
+  /* renkler tanıtım sayfasıyla aynı; koyu görünüm seçimi panelden gelir */
+  :root { --sayfa: var(--krem); --marka: var(--turuncu); --marka-ustu: var(--turuncu-ustu); --marka-yazi: var(--murekkep); --baglanti: var(--turuncu-koyu); --halka: rgb(230 83 29 / .25); }
+  [data-tema="koyu"] { --sayfa: #121212; --baglanti: #FF9A6B; }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; align-content: center; gap: 24px; padding: 32px 16px; background: var(--sayfa); color: var(--yazi); font: 14px/1.5 Inter, system-ui, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  body { margin: 0; background: var(--sayfa); color: var(--yazi); font: 400 16px/1.5 Barlow, system-ui, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  .giris { min-height: 100dvh; display: grid; justify-items: center; align-content: center; gap: 24px; padding: 32px 16px; }
+  .tanit { display: none; }
   h1, p { margin: 0; }
   a { color: var(--baglanti); text-underline-offset: 3px; }
   :focus-visible { outline: 2px solid var(--marka); outline-offset: 2px; }
-  .marka { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; line-height: 1.2; }
-  .marka small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; color: var(--soluk-zemin); }
+  .marka { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; line-height: 1.2; }
+  .marka small { display: block; margin-top: 2px; font-size: 14px; font-weight: 400; color: var(--soluk-zemin); }
   main { width: 100%; max-width: 384px; padding: 24px; background: var(--kart); border: 1px solid var(--cizgi); border-radius: var(--kose); box-shadow: var(--golge); }
-  h1 { font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -.015em; text-align: center; text-wrap: balance; }
+  h1 { font-size: 24px; font-weight: 700; line-height: 1.25; letter-spacing: -.015em; text-align: center; text-wrap: balance; }
   .firma { margin-top: 4px; color: var(--soluk-zemin); text-align: center; overflow-wrap: anywhere; }
   .firma:empty { display: none; }
   h1 + .firma { margin-bottom: 24px; }
@@ -25,20 +31,41 @@
   label { display: block; margin-bottom: 8px; font-weight: 500; }
   .alan + .alan { margin-top: 18px; }
   .sifre { position: relative; }
-  input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--cizgi-koyu); border-radius: var(--kose-k); background: var(--kart); box-shadow: var(--golge); color: var(--yazi); font: inherit; font-size: 16px; transition: border-color .15s, box-shadow .15s; }
+  input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--cizgi-koyu); border-radius: var(--kose-k); background: var(--kart); box-shadow: var(--golge); color: var(--yazi); font: inherit; font-size: 16px; transition: border-color .15s, box-shadow .15s; }
   .sifre input { padding-right: 72px; }
   input:focus { outline: none; border-color: var(--marka); box-shadow: 0 0 0 3px var(--halka); }
-  .goster { position: absolute; right: 4px; top: 4px; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--soluk-zemin); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+  .goster { position: absolute; right: 4px; top: 4px; height: 36px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--soluk-zemin); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
   .goster:hover { background: var(--ustune); color: var(--yazi); }
-  button.gir { width: 100%; height: 40px; margin-top: 24px; border: 0; border-radius: var(--kose-k); background: var(--marka); color: var(--marka-yazi); font: inherit; font-weight: 550; cursor: pointer; transition: background-color .15s; }
+  button.gir { width: 100%; height: 46px; margin-top: 24px; border: 0; border-radius: var(--kose-k); background: var(--marka); color: var(--marka-yazi); font: inherit; font-weight: 600; cursor: pointer; transition: background-color .15s; }
   button.gir:hover { background: var(--marka-ustu); }
-  .bilgi, .hata { margin-bottom: 18px; padding: 10px 12px; border: 1px solid var(--cizgi); border-radius: var(--kose-k); background: var(--ic); font-size: 13.5px; }
+  .bilgi, .hata { margin-bottom: 18px; padding: 10px 12px; border: 1px solid var(--cizgi); border-radius: var(--kose-k); background: var(--ic); font-size: 15px; }
   .hata { border-color: color-mix(in srgb, currentColor 22%, transparent); background: var(--hata-acik); color: var(--hata-yazi); }
-  footer { max-width: 384px; color: var(--soluk-zemin); font-size: 12.5px; text-align: center; overflow-wrap: anywhere; }
+  footer { max-width: 384px; color: var(--soluk-zemin); font-size: 14px; text-align: center; overflow-wrap: anywhere; }
+  footer a { display: inline-block; margin-top: 6px; padding-block: 4px; }
+  @media (min-width: 900px) {
+    body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+    .giris > .marka { display: none; }
+    .tanit { position: sticky; top: 0; height: 100dvh; min-height: 620px; display: flex; flex-direction: column; padding: 40px clamp(32px, 4vw, 64px) 48px; background: var(--grafit); color: var(--krem); }
+    .tanit .marka small { color: #C9C6BE; }
+    .tanit p.soz { max-width: 9.5em; margin-top: auto; font-size: clamp(38px, 4.4vw, 68px); font-weight: 700; line-height: 1.02; letter-spacing: -.022em; text-wrap: balance; }
+    .kenar { margin: 40px calc(-1 * clamp(32px, 4vw, 64px)) 0; padding: 0 clamp(32px, 4vw, 64px); border-top: 14px solid var(--turuncu); }
+    .kenar .fis { margin-top: -26px; rotate: -2.5deg; }
+  }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
+<aside class="tanit" aria-hidden="true">
+  <div class="marka"><img src="/varlik/{{V}}/panel/amblem.png" alt="" width="40" height="40"><span>Tezgah<small>by Orkeflow</small></span></div>
+  <p class="soz">Bayiniz yazar, siz onaylarsınız.</p>
+  <div class="kenar"><div class="fis"><div>
+    <p class="no"><span>Yeni sipariş</span><span>SP-261207-001</span></p>
+    <p class="bayi">Akın Toptan</p>
+    <dl><div><dt>Ayçiçek Yağı 5 L</dt><dd>5 koli</dd></div><div><dt>Makarna Burgu 500 g</dt><dd>3 koli</dd></div></dl>
+    <p class="toplam"><span>Genel toplam</span><span>6.183 TL</span></p>
+  </div></div></div>
+</aside>
+<div class="giris">
 <div class="marka"><img src="/varlik/{{V}}/panel/amblem.png" alt="" width="36" height="36"><span>Tezgah<small>by Orkeflow</small></span></div>
 <main>
   <h1>{{ALT}}</h1>
@@ -46,6 +73,7 @@
   {{HATA}}
   {{FORM}}
 </main>
-<footer>{{NOT}}</footer>
+<footer>{{NOT}}<br>{{DON}}</footer>
+</div>
 </body>
 </html>
